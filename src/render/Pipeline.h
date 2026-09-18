@@ -64,21 +64,55 @@ public:
         std::array<glm::vec4, kMaxDynamicLights> dynamicLightColorIntensity{};
         // English countryside daylight, in linear colour. Shared by direct
         // light, sky rendering, fog, and reflection misses (basic.frag).
-        // Sun-to-ambient sits near 4:1 -- real broken-cloud daylight is
-        // roughly 4-6:1 sun:sky illuminance. The earlier 0.72/0.30 (~2.4:1)
-        // left everything in the midtones: a flat, low-contrast image whose
-        // shadows read as uniform teal blobs. The ACES curve in
-        // tonemap.frag absorbs the brighter sunlit end.
-        glm::vec4 sunColor{1.0f, 0.96f, 0.88f, 1.45f};  // rgb, intensity
+        //
+        // Calibrated against late-afternoon reference photographs of sunlit
+        // pasture (see docs/). What matters is not the raw sun:ambient ratio
+        // but the ratio of the two terms as they actually land on flat
+        // ground: the sun is multiplied by N.L, and at this scene's ~31
+        // degree solar elevation that costs it a factor of ~0.51, so the
+        // nominal 4:1 above was really about 2.7:1 on the grass. Shadowed
+        // grass therefore sat at ~0.75x the brightness of sunlit grass after
+        // tonemapping -- shadows you could barely find, nothing like the
+        // reference photos, where shaded turf reads at roughly 0.15-0.2x the
+        // linear luminance of turf in full sun.
+        //
+        // 2.6 puts the direct term at ~1.33 on flat ground against ~0.3 of
+        // sky fill: ~4.4:1 where it counts, and it lands sunlit grass near
+        // sRGB 175 in the green channel (the reference photos measure
+        // 185-195) instead of the ~110 it read at 1.45. The ACES curve in
+        // tonemap.frag absorbs the brighter sunlit end; the sky and clouds
+        // are independent of this value, so raising it also restores the
+        // reference photos' relationship where sunlit grass is *brighter*
+        // than the blue sky behind it, which the old level had inverted.
+        glm::vec4 sunColor{1.0f, 0.96f, 0.88f, 2.6f};  // rgb, intensity
         // Sunny-day cumulus sky, matched against a Malvern-area summer
         // reference photo: a genuinely blue zenith (the old 0.18/0.29/0.43
-        // tonemapped to a milky grey-blue wash), a pale but still-blue
-        // horizon, and HDR-bright cloud tops (above 1.0 so the ACES curve
-        // rolls them off as sunlit white) over the blue-grey bases that
-        // skyColor() derives from skyHorizon for dense-cloud cores.
-        glm::vec4 skyZenith{0.06f, 0.185f, 0.52f, 0.0f};
-        glm::vec4 skyHorizon{0.46f, 0.56f, 0.68f, 0.0f};
-        glm::vec4 ambientColor{0.72f, 0.81f, 0.89f, 0.34f};
+        // tonemapped to a milky grey-blue wash), a still-blue horizon, and
+        // HDR-bright cloud tops (above 1.0 so the ACES curve rolls them off
+        // as sunlit white) over the blue-grey bases that skyColor() derives
+        // from skyHorizon for dense-cloud cores.
+        //
+        // skyHorizon was the pale end of that gradient (0.46/0.56/0.68), and
+        // since gameplay cameras spend most of their sky pixels in the lower
+        // half of the dome, that pale tone -- not the blue zenith -- was
+        // what the sky actually looked like: it tonemapped to ~(201,209,216),
+        // a near-neutral wash. Deepened to match the reference photos'
+        // band just above the treeline, which measures ~(150,185,220) sRGB;
+        // these values tonemap to ~(155,184,214). Note the change is mostly
+        // one of *saturation*, not brightness -- red and green come down,
+        // blue barely moves.
+        //
+        // This also feeds skyAmbientTint and the fog colour, both of which
+        // wanted it: a paler sky fills shadows with a greyer, flatter light
+        // and hazes mid-distance ground toward near-white.
+        glm::vec4 skyZenith{0.055f, 0.175f, 0.52f, 0.0f};
+        glm::vec4 skyHorizon{0.22f, 0.34f, 0.60f, 0.0f};
+        // Fill strength raised alongside sunColor's intensity, but by much
+        // less than the sun (0.34 -> 0.38, vs 1.45 -> 2.6): the gap between
+        // them is exactly the shadow contrast, and the old ratio had far too
+        // little. Kept off zero-ish values deliberately -- reference-photo
+        // shade is a rich, cool, clearly-readable green, not black.
+        glm::vec4 ambientColor{0.72f, 0.81f, 0.89f, 0.38f};
         // Cloud brightness just above 1.0: sunlit white against the blue
         // sky once ACES rolls it off, without losing the soft wispy shapes
         // (the original 0.82 tone read as grey haze on the bluer sky).
@@ -87,7 +121,14 @@ public:
         // perspective desaturation carries part of the depth cue -- the fog
         // term only needs to finish the fade into the sky, not sell the
         // whole distance impression by itself.
-        glm::vec4 atmosphere{45.0f, 0.0030f, 0.25f, 0.006f};  // fog start/density, UV scale, sun radius
+        //
+        // Start distance pushed out 45 -> 75. Fog blends toward the sky
+        // colour, which is far brighter than grass, so every unit of it
+        // lifts shadowed ground much more than lit ground and eats the
+        // shadow contrast directly. At the old 45 it was already acting
+        // across the middle of an ordinary gameplay framing; the reference
+        // photos show no visible haze at all on turf out to ~60m.
+        glm::vec4 atmosphere{75.0f, 0.0030f, 0.25f, 0.006f};  // fog start/density, UV scale, sun radius
         glm::vec4 weaponEffects{0}; // x: active ground scorch count
         std::array<glm::vec4, 16> scorchPositionRadius{};
         std::array<glm::vec4, 16> scorchParameters{}; // x: opacity

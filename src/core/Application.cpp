@@ -326,11 +326,15 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     swapchain_ = std::make_unique<Swapchain>(*context_, window_);
     commands_ = std::make_unique<CommandContext>(*context_);
     historyBuffer_ = std::make_unique<HistoryBuffer>(*context_, *commands_, swapchain_->extent());
-    // Clears to 1.0: "fully open, no foliage occlusion sampled yet" -- the
-    // same safe-default reasoning as historyBuffer_'s clear value.
+    // Clears to 0.0: this buffer holds basic.frag's canopy occlusion
+    // FRACTION (0 = open sky, 1 = every leaf ray blocked), not a light
+    // transmission, so "nothing sampled yet" is zero -- same safe-default
+    // reasoning as historyBuffer_'s clear value, opposite polarity. See
+    // foliageTransmission() in basic.frag for why the accumulated quantity
+    // is the linear fraction rather than the shaped transmission.
     foliageHistoryBuffer_ = std::make_unique<HistoryBuffer>(
         *context_, *commands_, swapchain_->extent(), VK_FORMAT_R16_SFLOAT,
-        VkClearColorValue{{1.0f, 0.0f, 0.0f, 0.0f}});
+        VkClearColorValue{{0.0f, 0.0f, 0.0f, 0.0f}});
     hdrTarget_ = std::make_unique<ResolveTarget>(*context_, swapchain_->extent(),
                                                   VK_FORMAT_R16G16B16A16_SFLOAT);
     velocityTarget_ =
@@ -4238,7 +4242,7 @@ void Application::drawFrame() {
 
     VkRenderingAttachmentInfo foliageHistoryAttachment = sceneAttachment(
         foliageHistoryBuffer_->msaaImageView(), foliageHistoryBuffer_->imageView(currentFrame_));
-    foliageHistoryAttachment.clearValue.color.float32[0] = 1.0f;  // neutral: fully open, no foliage above
+    foliageHistoryAttachment.clearValue.color.float32[0] = 0.0f;  // neutral: zero canopy occlusion above
 
     // Cleared to zero: "no motion" wherever nothing draws (sky, gaps),
     // matching the existing zero-velocity convention for static geometry.

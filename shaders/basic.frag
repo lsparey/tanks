@@ -146,8 +146,22 @@ vec3 skyGradient(vec3 dir) {
 // sky-tied directional effect visible while keeping most of the original
 // warmth.
 const float kSkyTintStrength = 0.4;
+//
+// The zenith/horizon blend is NOT a straight remap of n.y. What this term
+// wants is the average sky a surface sees over its whole visible hemisphere,
+// cosine-weighted -- and even a surface pointing straight up sees mostly
+// mid-elevation sky, not the zenith point. Integrating skyGradient's
+// pow(dir.y, 0.42) against a cosine lobe over the upper hemisphere gives
+// (1/2.42)/(1/2) = 0.83, not 1.0, so mapping an up-facing normal to raw
+// skyZenith overstated the deepest, most saturated blue on the dome. That
+// showed up directly in shaded grass, which lost most of its red and read as
+// a flat dark blue-green rather than the cool but still clearly green shade
+// of the reference photographs. The endpoints below are that integral's
+// value at each extreme; the shape between them stays the original linear
+// ramp, which is close enough for a fill term.
 vec3 skyAmbientTint(vec3 n) {
-    vec3 skyMix = mix(frame.skyHorizon.rgb, frame.skyZenith.rgb, n.y * 0.5 + 0.5);
+    vec3 skyMix = mix(frame.skyHorizon.rgb, frame.skyZenith.rgb,
+                      mix(0.30, 0.83, n.y * 0.5 + 0.5));
     vec3 luma = vec3(0.299, 0.587, 0.114);
     float skyLuma = dot(skyMix, luma);
     float baseLuma = dot(frame.ambientColor.rgb, luma);
@@ -339,18 +353,41 @@ const int kShadowSamples = 3;
 // along each shadow boundary), so spending more rays there barely affects
 // overall cost while cleaning up exactly the noisy region.
 const int kShadowEdgeExtraSamples = 5;
-const float kConeAngle = 0.05;
-const float kFoliageConeAngle = 0.16;
+// Angular radius of the sun disc the shadow rays sample, in radians. The
+// real sun subtends about 0.0093 rad across, i.e. a 0.00465 radius, so the
+// old 0.05 was over ten times life size: a tree crown 12m up cast a metre-
+// wide penumbra where the reference photographs show under 15cm, which is
+// why canopy shadows read as soft grey smudges rather than the dappled,
+// clearly-edged shapes in those photos. Kept ~3x physical rather than exact
+// so the few-sample estimate below still has something to average over and
+// the sparse foliage proxy's gaps don't alias into hard stipple.
+const float kConeAngle = 0.015;
+// Foliage's own cone stays wider than the solid one -- a crown really is a
+// fuzzy, many-gapped occluder, so its penumbra is genuinely broader than the
+// sun's disc alone would give -- but 0.16 (9 degrees) was smearing a whole
+// canopy's worth of structure into one flat average. The leaf ray count in
+// main() went up at the same time, which is what lets a cone this tight
+// resolve dappling instead of stippling it.
+const float kFoliageConeAngle = 0.035;
 const float kFoliageTransmission = 0.05;
 
 // Match AccelerationStructure::Instance masks. Solid occluders keep their
 // narrow sun cone. Foliage has a separate, wider cone and partial
 // transmission.
 //
-// Returns the two factors SEPARATELY (x: solid visibility, y: foliage
-// transmission) rather than pre-multiplied, because they get temporally
-// smoothed independently in main() -- see that block's comment for why a
-// combined value can't be filtered with one policy.
+// Returns the two factors SEPARATELY (x: solid visibility, y: canopy
+// occlusion FRACTION -- 0 open sky, 1 every leaf ray blocked) rather than
+// pre-multiplied, because they get temporally smoothed independently in
+// main() -- see that block's comment for why a combined value can't be
+// filtered with one policy.
+//
+// y is deliberately the raw occluded-ray fraction, not a transmission: the
+// extinction curve that turns it into one (foliageTransmission below) is
+// convex, so exponentiating per frame and *then* averaging is not the same
+// as averaging and then exponentiating -- by Jensen's inequality the former
+// is biased bright, and with only a handful of leaf rays per frame that bias
+// is large. Accumulating the linear fraction and shaping it once, after the
+// temporal blend in main(), removes the bias entirely.
 vec2 traceSoftShadow(vec3 origin, vec3 lightDir, float tMax, float noiseSeed,
                      int sampleCount, int edgeExtraSamples, int leafSampleCount) {
     vec3 t, b;
@@ -378,14 +415,14 @@ vec2 traceSoftShadow(vec3 origin, vec3 lightDir, float tMax, float noiseSeed,
         }
         solidVisibility = sum / float(totalSamples);
     }
-    if (frame.treeShadowParams.x > .5) return vec2(solidVisibility, 1.0);
+    if (frame.treeShadowParams.x > .5) return vec2(solidVisibility, 0.0);
 
-    // Foliage transmission is irrelevant when a solid occluder already
-    // blocks everything -- skip its rays. Its history simply holds at
-    // whatever it last read while this stays true; harmless since the
-    // product with solidVisibility reads as full shadow regardless, and it
-    // resumes updating the moment solid visibility recovers.
-    if (solidVisibility < 0.001) return vec2(0.0, 1.0);
+    // Foliage occlusion is irrelevant when a solid occluder already blocks
+    // everything -- skip its rays. Its history simply holds at whatever it
+    // last read while this stays true; harmless since the product with
+    // solidVisibility reads as full shadow regardless, and it resumes
+    // updating the moment solid visibility recovers.
+    if (solidVisibility < 0.001) return vec2(0.0, 0.0);
 
     // Two canopy samples keep the broad penumbra from becoming stippled at
     // range, where temporal accumulation fills in the remaining coverage;
@@ -410,18 +447,40 @@ vec2 traceSoftShadow(vec3 origin, vec3 lightDir, float tMax, float noiseSeed,
     // making canopy shadow more visible, since it shrinks the contrast
     // between shadowed and unshadowed ground instead of widening it.
     //
-    // The sparse, conservative leaf proxy (real gaps between sprays, each
-    // inset well inside its spray's actual occupancy) means a point under
-    // genuine canopy usually sees only a fraction of its few leaf-masked
-    // rays register a hit, not all of them -- avgVisibility rarely reaches
-    // 0 even directly under a dense crown. Raising it to a power leaves the
-    // two anchor cases alone (0 stays 0, 1 stays 1) while pulling every
-    // partial hit rate -- the common case under real foliage -- down much
-    // closer to the fully-occluded end, so canopy shade reads as clearly
-    // darker instead of a faint tint on top of full sun.
     float avgVisibility = leafVisibility / float(leafSampleCount);
-    float shaped = avgVisibility * avgVisibility * (3.0 - 2.0 * avgVisibility);
-    return vec2(solidVisibility, mix(kFoliageTransmission, 1.0, shaped));
+    return vec2(solidVisibility, 1.0 - avgVisibility);
+}
+
+// Canopy occlusion fraction -> sunlight transmission.
+//
+// The leaf proxy the rays above hit is a deliberately CONSERVATIVE stand-in
+// for the real crown: one small octahedron per leaf spray, each shrunk until
+// it fits strictly inside that spray's voxel occupancy (see
+// appendLeafSprayProxy in Mesh.cpp, and the containment assertions in
+// TreeMeshTest). Its silhouette is therefore only a fraction of the foliage
+// actually there -- an octahedron inscribed at 0.4-0.6 of a spray's radii
+// projects well under a third of that spray's own outline, before counting
+// the gaps left between sprays. A point standing in genuine full canopy
+// shade sees a hit rate around a third to a half, not 1.0.
+//
+// Treating that hit rate as if it were literal coverage (the old code
+// mapped it through a smoothstep and lerped to full sun) is what left tree
+// shade reading as a faint grey tint: a third of the rays blocked came out
+// near 0.7 transmission, where the reference photographs show shaded turf
+// receiving more like 0.1-0.2 of full sun.
+//
+// Beer-Lambert instead. The ray hit rate is a sample of optical depth
+// rather than of coverage, so the honest mapping is exponential, and the
+// proxy's known under-representation lands in one place -- the extinction
+// coefficient -- rather than being spread across a hand-shaped curve.
+// kFoliageExtinction is set so a fully-blocked reading goes essentially
+// black (exp(-5.5) ~ 0.004, floored at kFoliageTransmission) while the
+// ~0.35 hit rate typical of real crown shade lands near 0.15. Both anchor
+// cases stay exact: open sky (0 hits) is untouched full sun.
+const float kFoliageExtinction = 5.5;
+float foliageTransmission(float occlusionFraction) {
+    return max(exp(-kFoliageExtinction * clamp(occlusionFraction, 0.0, 1.0)),
+               kFoliageTransmission);
 }
 
 const int kAOSamples = 4;
@@ -1029,13 +1088,31 @@ void main() {
     // the near gameplay area keeps the original quality. AO's 0.35-unit
     // contact detail is too small to see at long range, so it can disappear
     // entirely beyond 45 units without changing the readable image.
-    int shadowSamples = currentViewDist < 18.0 ? kShadowSamples
+    // The fully ray-traced mode (F6 / --tree-shadows rays) is the quality
+    // mode and is explicitly aimed at hardware well above the Arc A370M this
+    // project's other budgets are tuned for, so it gets a much larger ray
+    // allowance than the mapped-shadow modes' distance LOD allows. It is
+    // also the mode that most needs one: it is the only path where canopy
+    // occlusion comes from rays rather than a prefiltered shadow map, and a
+    // 2-ray estimate of a gappy leaf proxy is exactly the input that leaves
+    // tree shade looking like flat noise no matter how long it accumulates.
+    bool rayQuality = frame.treeShadowParams.x < .5;
+    int shadowSamples = rayQuality ? (currentViewDist < 45.0 ? kShadowSamples + 1 : kShadowSamples)
+                       : currentViewDist < 18.0 ? kShadowSamples
                        : currentViewDist < 45.0 ? 2 : 1;
-    int shadowEdgeSamples = currentViewDist < 18.0 ? kShadowEdgeExtraSamples
+    int shadowEdgeSamples = rayQuality ? (currentViewDist < 45.0 ? kShadowEdgeExtraSamples + 3
+                                                                 : kShadowEdgeExtraSamples)
+                           : currentViewDist < 18.0 ? kShadowEdgeExtraSamples
                            : currentViewDist < 45.0 ? 2 : 0;
-    int aoSamples = currentViewDist < 18.0 ? kAOSamples
+    int aoSamples = rayQuality ? (currentViewDist < 45.0 ? kAOSamples + 2 : kAOSamples)
+                  : currentViewDist < 18.0 ? kAOSamples
                   : currentViewDist < 45.0 ? 1 : 0;
-    int leafSamples = currentViewDist < 18.0 ? 4 : 2;
+    // Leaf rays especially: these sample the canopy's optical depth, and
+    // foliageTransmission turns that estimate into an exponential, so their
+    // count sets how finely quantized crown shade is before the temporal
+    // filter ever sees it. Two rays can only ever say "none, half or all".
+    int leafSamples = rayQuality ? (currentViewDist < 45.0 ? 10 : 6)
+                    : currentViewDist < 18.0 ? 4 : 2;
     bool shadowsEnabled = frame.windTime.z > 0.5;
     // Tree leaves in the mapped-shadow modes skip their per-pixel ray
     // queries entirely: canopy self-shadowing (the dominant lighting cue on
@@ -1051,13 +1128,16 @@ void main() {
     // Skip the ray queries entirely rather than just discarding their
     // result -- the point of the toggle is to measure/avoid their cost, not
     // just their visual effect.
-    // x: solid-occluder visibility. y: foliage transmission. Kept separate
-    // rather than pre-multiplied -- see the temporal-blend comment below for
-    // why one combined value can't be filtered with a single policy.
+    // x: solid-occluder visibility. y: canopy occlusion fraction. Kept
+    // separate rather than pre-multiplied -- see the temporal-blend comment
+    // below for why one combined value can't be filtered with a single
+    // policy. The y term stays a linear occluded-ray fraction all the way
+    // through the temporal blend and only becomes a transmission at the very
+    // end, via foliageTransmission -- see that function's comment.
     vec2 rawShadowFoliage = shadowsEnabled && !foliageRaysSkipped
         ? traceSoftShadow(rayOrigin, toLight, kShadowTMax, noiseSeed, shadowSamples, shadowEdgeSamples,
                           leafSamples)
-        : vec2(1.0);
+        : vec2(1.0, 0.0);
     float rawSolid = rawShadowFoliage.x;
     float rawFoliage = rawShadowFoliage.y;
     // A different derived seed so AO's samples aren't identical to shadow's.
@@ -1097,7 +1177,8 @@ void main() {
     // shadow/AO reprojection below is enabled -- see computeScreenVelocity.
     outVelocity = computeScreenVelocity();
     float solidFactor = rawSolid;
-    float foliageFactor = rawFoliage;
+    // Accumulated canopy occlusion fraction, not yet a light transmission.
+    float foliageOcclusion = rawFoliage;
     float aoFactor = rawAO;
     float shadowDisagreementHistory = 0.0;
     // foliageRaysSkipped also skips the whole history read/blend: with the
@@ -1272,10 +1353,14 @@ void main() {
                 // second at 30fps to settle from a cold start, which is fine
                 // for a value that then stays put.
                 const float kFoliageHistoryAlpha = 0.06;
-                foliageFactor = mix(historyFoliageSample, rawFoliage, kFoliageHistoryAlpha);
+                foliageOcclusion = mix(historyFoliageSample, rawFoliage, kFoliageHistoryAlpha);
             }
         }
     }
+    // Shape the accumulated occlusion fraction into an actual sunlight
+    // transmission, once, after all temporal averaging -- see
+    // foliageTransmission's comment for why the order matters.
+    float foliageFactor = foliageTransmission(foliageOcclusion);
     // Current-frame mapped visibility never enters screen-space history.
     if (frame.treeShadowParams.x > .5)
         foliageFactor = shadowsEnabled ? mappedTreeShadow(fragWorldPos, normal, toLight) : 1.0;
@@ -1291,7 +1376,9 @@ void main() {
     // written for a reason that had nothing to do with the actual surface.
     outShadowHistory = shadowsEnabled ? vec4(solidFactor, aoFactor, currentViewDist, shadowDisagreementHistory)
                                       : vec4(solidFactor, aoFactor, 50000.0, 0.0);
-    outFoliageHistory = foliageFactor;
+    // History carries the linear occlusion fraction, matching what
+    // historyFoliageSample is blended as above.
+    outFoliageHistory = foliageOcclusion;
 
     // Diffuse-only bump: applied after the shadow/AO rays (which stay on the
     // true geometric normal -- perturbing their origin bias or hemisphere
@@ -1718,9 +1805,16 @@ void main() {
     // desaturation so even the far edge keeps some of its own colour; the
     // fog mix below then carries the final fade into the sky. Skips the sky
     // and unlit (boundary-line) paths, which returned earlier.
-    const float kAerialStart = 25.0;
+    // Start pushed out 25 -> 55 and the ceiling trimmed 0.5 -> 0.4. Real
+    // aerial perspective over a few tens of metres of clear air is
+    // negligible; at the old start the ramp was already desaturating grass
+    // barely past the chase camera, which is most of why sunlit turf read as
+    // a muted olive rather than the vivid yellow-green of the reference
+    // photos. The recession cue this exists for happens at hillside and
+    // treeline distance, not at the player's feet.
+    const float kAerialStart = 55.0;
     const float kAerialDensity = 0.0045;
-    const float kAerialMax = 0.5;
+    const float kAerialMax = 0.4;
     float aerialT = (1.0 - exp(-max(currentViewDist - kAerialStart, 0.0) * kAerialDensity)) * kAerialMax;
     float resultLuma = dot(result, vec3(0.2126, 0.7152, 0.0722));
     result = mix(result, vec3(resultLuma) * vec3(0.95, 0.99, 1.06), aerialT);
