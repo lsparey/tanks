@@ -17,7 +17,7 @@ layout(set = 0, binding = 0) uniform FrameUBO {
     vec4 dynamicLightPosRadius[MAX_DYNAMIC_LIGHTS];
     vec4 dynamicLightColorIntensity[MAX_DYNAMIC_LIGHTS];
     vec4 sunColor;
-    vec4 skyZenith;
+    vec4 skyZenith;  // w: one-bounce indirect lighting enabled (rays mode only)
     vec4 skyHorizon;
     vec4 ambientColor;
     vec4 cloudColor;
@@ -27,7 +27,7 @@ layout(set = 0, binding = 0) uniform FrameUBO {
     vec4 scorchParameters[16];
     mat4 treeShadowMatrices[3];
     vec4 treeShadowWidths; // xyz: full world widths, w: depth range
-    vec4 treeShadowParams; // x: 0 rays/1 PCF/2 PCSS, y: resolution, z: reset history, w: AO enabled
+    vec4 treeShadowParams; // x: 0 ray traced/1 shadow maps (PCSS), y: resolution, z: reset history, w: AO enabled
     // Last frame's tank world matrices, for the motion-vector buffer --
     // [0]=player, [1]=opponent -- see basic.vert and Pipeline::FrameUBO's
     // comment.

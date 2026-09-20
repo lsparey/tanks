@@ -105,6 +105,8 @@ public:
         // This also feeds skyAmbientTint and the fog colour, both of which
         // wanted it: a paler sky fills shadows with a greyer, flatter light
         // and hazes mid-distance ground toward near-white.
+        // skyZenith.w: one-bounce indirect lighting enabled (basic.frag's
+        // traceIndirect; only honoured in the ray-traced tree-shadow mode).
         glm::vec4 skyZenith{0.055f, 0.175f, 0.52f, 0.0f};
         glm::vec4 skyHorizon{0.22f, 0.34f, 0.60f, 0.0f};
         // Fill strength raised alongside sunColor's intensity, but by much
@@ -134,7 +136,7 @@ public:
         std::array<glm::vec4, 16> scorchParameters{}; // x: opacity
         std::array<glm::mat4, 3> treeShadowMatrices{};
         glm::vec4 treeShadowWidths{36.f,100.f,300.f,600.f};
-        glm::vec4 treeShadowParams{2.f,2048.f,1.f,1.f};
+        glm::vec4 treeShadowParams{1.f,2048.f,1.f,1.f}; // x: 1 = shadow maps (default), 0 = ray traced
         // Last frame's tank world matrices, for the motion-vector buffer
         // (see basic.vert/frag). Each tank's pose is a stateful spring/
         // rigid-body simulation, not a pure function of time, so this can't
@@ -252,7 +254,10 @@ public:
     VkPipeline treeShadowHandle() const { return treeShadowPipeline_; }
     void updateTreeShadowDescriptor(VkImageView view, VkSampler sampler);
     VkPipeline foliageDepthHandle() const { return foliageDepthPipeline_; }
-    VkPipeline foliageHandle() const { return foliagePipeline_; }
+    // gi selects the variant with basic.frag's kGlobalIllumination
+    // specialization constant set -- see Pipeline.cpp for why the indirect
+    // gather has to be compiled out of the default variant entirely.
+    VkPipeline foliageHandle(bool gi = false) const { return gi ? giFoliagePipeline_ : foliagePipeline_; }
     // highA/highB and lowA/lowB are only sampled/blended when a draw's
     // PushConstants::heightBlend is nonzero (terrain). terrainControl is an
     // optional fifth terrain-only lookup and terrainFields an optional sixth
@@ -266,7 +271,7 @@ public:
     void updateHistoryDescriptor(size_t frameIndex, VkImageView historyView, VkSampler historySampler,
                                   VkImageView foliageHistoryView, VkSampler foliageHistorySampler);
 
-    VkPipeline handle() const { return pipeline_; }
+    VkPipeline handle(bool gi = false) const { return gi ? giPipeline_ : pipeline_; }
     VkPipeline effectsHandle() const { return effectsPipeline_; }
     VkPipelineLayout layout() const { return pipelineLayout_; }
     VkDescriptorSet descriptorSet() const { return descriptorSet_; }
@@ -302,6 +307,9 @@ private:
     Buffer foliageDrawBuffer_;
     VkPipeline foliagePipeline_ = VK_NULL_HANDLE;
     VkPipeline foliageDepthPipeline_ = VK_NULL_HANDLE;
+    // One-bounce indirect lighting variants of pipeline_/foliagePipeline_.
+    VkPipeline giPipeline_ = VK_NULL_HANDLE;
+    VkPipeline giFoliagePipeline_ = VK_NULL_HANDLE;
     VkDescriptorPool descriptorPool_ = VK_NULL_HANDLE;
     VkDescriptorSet descriptorSet_ = VK_NULL_HANDLE;
     std::array<VkDescriptorSet, CommandContext::kFramesInFlight> tlasDescriptorSets_{};

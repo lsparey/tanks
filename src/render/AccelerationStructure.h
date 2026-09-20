@@ -44,9 +44,15 @@ public:
         static constexpr uint8_t kFoliageMask = 0x02;
         static constexpr uint8_t kTreeBarkMask = 0x04;
         static constexpr uint8_t kReflectionMask = 0x08;
+        // Coarse surface class, carried to the shader as the instance's
+        // custom index so basic.frag's one-bounce indirect rays can pick an
+        // approximate albedo for whatever they hit without any per-BLAS
+        // vertex-colour fetch. Matches indirectHitAlbedo() in basic.frag.
+        enum Material : uint8_t { kNeutral = 0, kTerrain = 1, kFoliage = 2, kBark = 3, kRock = 4 };
         VkDeviceAddress blasAddress;
         glm::mat4 transform;  // world matrix, same as used for rasterization
         uint8_t mask = kSolidMask;
+        uint8_t material = kNeutral;
     };
 
     // Top-level: built from a list of BLAS-address + world-transform pairs.

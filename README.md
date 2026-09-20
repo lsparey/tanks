@@ -100,7 +100,7 @@ used a different configuration.
 For a controlled Release comparison:
 
 ```bash
-./out/runtime-release/tanks --seed 7331 --view trees --tree-shadows soft --tree-lod-benchmark
+./out/runtime-release/tanks --seed 7331 --view trees --tree-shadows maps --tree-lod-benchmark
 ```
 
 The benchmark freezes wind and camera, runs previous/reduced/far/hidden and
@@ -289,7 +289,7 @@ the swapchain and dependent render targets are recreated automatically.
 | `F3` | Toggle HUD diagnostics, performance summary in the window title, and detailed terminal reports |
 | `F4` | Reset performance samples for a new measurement |
 | `F5` | Toggle shadows and ambient occlusion together |
-| `F6` | Cycle tree shadows: filtered maps → soft maps → legacy rays |
+| `F6` | Toggle tree shadows: shadow maps ↔ ray traced |
 | `F7` | Toggle ambient occlusion independently while shadows are enabled |
 | `F8` | Toggle tree LOD; off forces full-detail bark and foliage |
 | `F9` | Toggle reflected-geometry rays; retain sky reflections |
@@ -496,12 +496,14 @@ objects retain ray-traced sun shadows. Tree proxies remain in AO/reflections.
 Try the tree reference camera in the optimized build:
 
 ```bash
-./out/runtime-release/tanks --seed 7331 --view trees --tree-shadows soft --profile
+./out/runtime-release/tanks --seed 7331 --view trees --tree-shadows maps --profile
 ```
 
-Press **F6** to compare stable PCF maps, contact-hardening PCSS maps and the
-previous ray/proxy experiment. Alternatively, launch with `--tree-shadows maps`, `--tree-shadows soft`, or
-`--tree-shadows rays`. F6 resets performance warmup and lighting history. **F7** helps
+Press **F6** to switch between the two tree-shadow modes: contact-hardening
+PCSS shadow maps (the default) and fully ray-traced shadows, which trace the
+same LOD1 leaf meshes the cascades draw. Alternatively, launch with
+`--tree-shadows maps` or `--tree-shadows rays` (`soft` is still accepted as an
+alias for `maps`). F6 resets performance warmup and lighting history. **F7** helps
 separate AO noise from sun shadows; **F5** remains the master shadows/AO toggle.
 GPU reports include `tree shadows` for map generation; map sampling cost is
 included in the terrain/foreground/scenery shading stages.
@@ -510,16 +512,19 @@ For matched captures, add `--shadow-preview` (fixed 1/60 simulation steps) and
 optionally `--freeze-wind`. Neither flag fires weapons. For example:
 
 ```bash
-./out/runtime-release/tanks --seed 7331 --view trees --tree-shadows soft --shadow-preview --freeze-wind --screenshot screenshots/tree-soft.png --screenshot-frame 180
+./out/runtime-release/tanks --seed 7331 --view trees --tree-shadows maps --shadow-preview --freeze-wind --screenshot screenshots/tree-soft.png --screenshot-frame 180
 ```
 
-Soft PCSS maps were selected after the user compared all three modes on the
-Arc A370M: they looked best, with no noticeable performance difference between
-modes. This is an interactive observation, not a measured timing result.
+PCSS maps were selected after comparing them against plain PCF maps on the
+Arc A370M: they looked better at the same cost, so the PCF "stable maps" mode
+was removed on 2026-09-20. The ray-traced mode was rebuilt the same day to
+trace the real leaf geometry rather than sparse proxies; in stills it matches
+the maps' dappling at ~39 vs ~46 ms GPU on the trees view, but its caster is
+static while the foliage sways, so the maps remain the default.
 The shadow maps add one 48 MiB depth array, shared under the existing serialized
 frame submission. PCSS has a bounded filter radius; nearest-depth tree maps
 approximate opaque coverage, not transmission through multiple leaf layers.
-The old ray path and its history attachments remain available for comparison.
+The ray path and its history attachments remain available via F6.
 The filter reuses shared texels through texture gathers. Matched Arc A370M
 captures measured 11–14% less foliage-lighting GPU time and 5–6% less total
 GPU time, with at most two 8-bit colour levels of image difference outside the

@@ -26,6 +26,24 @@ function(compile_shaders TARGET_NAME)
             VERBATIM
         )
         list(APPEND SHADER_OUTPUTS ${SHADER_OUTPUT})
+        if(SHADER_SOURCE STREQUAL "basic.frag")
+            # Second build of the lighting shader with the one-bounce indirect
+            # gather compiled in (see basic.frag's kGlobalIllumination for
+            # why this must be a separate module rather than a specialization
+            # constant). Pipeline loads it for its GI pipeline variants.
+            set(GI_OUTPUT "${CMAKE_SOURCE_DIR}/shaders/basic_gi.frag.spv")
+            add_custom_command(
+                OUTPUT ${GI_OUTPUT}
+                COMMAND ${GLSLC_EXECUTABLE} ${SHADER_OPTIONS} -DGLOBAL_ILLUMINATION ${SHADER_INPUT} -o ${GI_OUTPUT}
+                DEPENDS ${SHADER_INPUT}
+                    "${CMAKE_SOURCE_DIR}/shaders/frame.glsl"
+                    "${CMAKE_SOURCE_DIR}/shaders/tree_wind.glsl"
+                    "${CMAKE_SOURCE_DIR}/shaders/tree_shadow_filter.glsl"
+                COMMENT "Compiling shader ${SHADER_SOURCE} (GLOBAL_ILLUMINATION)"
+                VERBATIM
+            )
+            list(APPEND SHADER_OUTPUTS ${GI_OUTPUT})
+        endif()
     endforeach()
 
     add_custom_target(${TARGET_NAME}_shaders DEPENDS ${SHADER_OUTPUTS})

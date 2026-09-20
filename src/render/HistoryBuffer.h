@@ -9,10 +9,10 @@
 // multi-sample shadow/AO/foliage-transmission terms computed in basic.frag.
 // The default four-channel (R16G16B16A16_SFLOAT: shadow value, AO value,
 // view-distance, disagreement history) format holds the shadow/AO buffer;
-// a second, single-channel (R16_SFLOAT) instance holds the independently
-// (fixed-alpha) smoothed foliage-transmission factor -- see basic.frag's
-// comment on why that value needs its own history slot instead of sharing
-// this one's adaptive blend. The view-distance channel (measured from the
+// a second four-channel instance holds the independently (fixed-alpha)
+// smoothed canopy occlusion fraction (R) and one-bounce indirect irradiance
+// (GBA) -- see basic.frag's comment on why those values need their own
+// history slot instead of sharing this one's adaptive blend. The view-distance channel (measured from the
 // camera at write time) lets the shader reject reprojected samples whose
 // stored distance doesn't match what the current fragment's world position
 // should measure -- i.e. a different surface was there last frame

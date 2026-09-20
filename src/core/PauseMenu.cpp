@@ -73,7 +73,7 @@ std::string graphicsValue(GraphicsRow row, const Graphics& g) {
     switch (row) {
         case GraphicsRow::Shadows: return onOff(g.shadows);
         case GraphicsRow::TreeShadows:
-            return g.treeShadowMode == 0 ? "RAY TRACED" : g.treeShadowMode == 1 ? "STABLE MAPS" : "SOFT MAPS";
+            return g.treeShadowMode == 0 ? "RAY TRACED" : "SHADOW MAPS";
         case GraphicsRow::AmbientOcclusion: return onOff(g.ambientOcclusion);
         case GraphicsRow::TreeDetail: return g.fullTreeDetail ? "FULL" : "REDUCED";
         case GraphicsRow::Reflections: return onOff(g.reflections);

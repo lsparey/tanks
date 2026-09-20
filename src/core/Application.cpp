@@ -326,14 +326,18 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     swapchain_ = std::make_unique<Swapchain>(*context_, window_);
     commands_ = std::make_unique<CommandContext>(*context_);
     historyBuffer_ = std::make_unique<HistoryBuffer>(*context_, *commands_, swapchain_->extent());
-    // Clears to 0.0: this buffer holds basic.frag's canopy occlusion
-    // FRACTION (0 = open sky, 1 = every leaf ray blocked), not a light
-    // transmission, so "nothing sampled yet" is zero -- same safe-default
-    // reasoning as historyBuffer_'s clear value, opposite polarity. See
-    // foliageTransmission() in basic.frag for why the accumulated quantity
-    // is the linear fraction rather than the shaped transmission.
+    // R holds basic.frag's canopy occlusion FRACTION (0 = open sky, 1 =
+    // every leaf ray blocked), not a light transmission, so "nothing sampled
+    // yet" is zero -- same safe-default reasoning as historyBuffer_'s clear
+    // value, opposite polarity. See foliageTransmission() in basic.frag for
+    // why the accumulated quantity is the linear fraction rather than the
+    // shaped transmission. GBA hold the accumulated one-bounce indirect
+    // irradiance (linear HDR RGB, see traceIndirect); zero there is likewise
+    // "no light gathered yet". Four channels rather than a fifth history
+    // image: both terms use a small fixed blend alpha and share the same
+    // reprojection/validity taps, so they filter identically.
     foliageHistoryBuffer_ = std::make_unique<HistoryBuffer>(
-        *context_, *commands_, swapchain_->extent(), VK_FORMAT_R16_SFLOAT,
+        *context_, *commands_, swapchain_->extent(), VK_FORMAT_R16G16B16A16_SFLOAT,
         VkClearColorValue{{0.0f, 0.0f, 0.0f, 0.0f}});
     hdrTarget_ = std::make_unique<ResolveTarget>(*context_, swapchain_->extent(),
                                                   VK_FORMAT_R16G16B16A16_SFLOAT);
@@ -859,6 +863,11 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
         std::array<Mesh::Geometry,3> bark;
         Mesh::FoliageGeometry foliage;
         Mesh::Geometry proxy, distantBark;
+        // Ray-traced canopy occluder: the whole crown voxelised at the
+        // middle raster voxel size, without bark (the bark BLAS covers the
+        // trunk separately). Unlike the per-spray octahedron proxies this
+        // has the crown's real silhouette -- see the BLAS build site below.
+        Mesh::Geometry leafShadow;
         std::array<Mesh::Geometry,2> reflections;
     };
     std::array<std::future<TreeGeometry>, kTreeVariantCount> treeJobs;
@@ -878,6 +887,7 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
             }
             geometry.foliage = Mesh::treeFoliageGeometry(leafTint, tree);
             geometry.proxy = Mesh::treeLeafGeometry(leafTint, tree, 3);
+            geometry.leafShadow = Mesh::treeLeafGeometry(leafTint, tree, 1);
             geometry.distantBark = Mesh::treeDistantBarkGeometry(barkTint,tree);
             // Whole-crown meshes for reflection rays only. Merge the canopy
             // across bough boundaries and keep the original near ray proxy.
@@ -933,6 +943,7 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
             treeFoliageMeshes_.push_back(upload(geometry.foliage.mesh));
             treeFoliageGroups_.push_back(std::move(geometry.foliage.groups));
             treeLeafProxyMeshes_.push_back(upload(geometry.proxy));
+            treeLeafShadowMeshes_.push_back(upload(geometry.leafShadow));
             for (int lod=0; lod<2; ++lod)
                 treeReflectionMeshes_[lod].push_back(upload(geometry.reflections[lod]));
         }
@@ -1236,6 +1247,7 @@ void Application::cleanup() noexcept {
     sceneAS_.reset();
     for (auto& meshes : treeReflectionBLAS_) meshes.clear();
     treeLeafBLAS_.clear();
+    treeLeafShadowBLAS_.clear();
     treeBarkBLAS_.clear();
     rockBLAS_.clear();
     shellBLAS_.reset();
@@ -1271,6 +1283,7 @@ void Application::cleanup() noexcept {
     distantTreeBarkMeshes_.clear();
     for (auto& meshes : treeReflectionMeshes_) meshes.clear();
     treeLeafProxyMeshes_.clear();
+    treeLeafShadowMeshes_.clear();
     mediumTreeBarkMeshes_.clear();
     treeFoliageMeshes_.clear();
     treeFoliageGroups_.clear();
@@ -1435,6 +1448,9 @@ void Application::mainLoop() {
             bool aoKey = glfwGetKey(window_, GLFW_KEY_F7) == GLFW_PRESS;
             if (aoKey && !prevAoKeyDown_) toggleAmbientOcclusion();
             prevAoKeyDown_ = aoKey;
+            bool giKey = glfwGetKey(window_, GLFW_KEY_G) == GLFW_PRESS;
+            if (giKey && !prevGiKeyDown_) toggleGlobalIllumination();
+            prevGiKeyDown_ = giKey;
 
             bool treeLodKey = glfwGetKey(window_, GLFW_KEY_F8) == GLFW_PRESS;
             if (treeLodKey && !prevTreeLodKeyDown_) toggleTreeDetail();
@@ -1859,8 +1875,8 @@ void Application::toggleShadows() {
 }
 
 void Application::cycleTreeShadows() {
-    setTreeShadowMode((treeShadowMode_ + 1) % 3);
-    const char* names[] = {"legacy rays", "stable maps (PCF)", "soft maps (PCSS)"};
+    setTreeShadowMode((treeShadowMode_ + 1) % 2);
+    const char* names[] = {"ray traced", "shadow maps (PCSS)"};
     std::cout << "Tree shadows: " << names[treeShadowMode_] << " (F6 cycles)\n";
     profiler_.clear();
     performanceWarmup_ = 60;
@@ -1872,6 +1888,17 @@ void Application::toggleAmbientOcclusion() {
     aoEnabled_ = !aoEnabled_;
     shadowHistoryReset_ = true;
     std::cout << "Ambient occlusion " << (aoEnabled_ ? "on" : "off") << " (F7 toggles)\n";
+}
+
+void Application::toggleGlobalIllumination() {
+    giEnabled_ = !giEnabled_;
+    shadowHistoryReset_ = true;
+    profiler_.clear();
+    performanceWarmup_ = 60;
+    gpuTimingInitialized_ = false;
+    gpuTimestampsReady_.fill(false);
+    std::cout << "Global illumination " << (giEnabled_ ? "on" : "off")
+              << " (G toggles; ray-traced tree shadow mode only)\n";
 }
 
 void Application::toggleTreeDetail() {
@@ -2225,9 +2252,10 @@ void Application::spawnTrees() {
 void Application::spawnRocks() {
     // Cluster/rock counts kept in check against the scene's TLAS instance
     // capacity (SceneAccelerationStructure::kMaxInstances = 576): worst case
-    // here is 16*6=96 rocks; combined with trees (100*2=200 instances, bark
-    // + leaves each) and the terrain/tank/boxes/shells baseline (well under
-    // 30), plus 160 animated gear instances, leaves headroom under the cap.
+    // here is 16*6=96 rocks; combined with trees (100*3=300 instances at
+    // most: bark, crown hull, and a reflection proxy for near trees) and the
+    // terrain/tank/boxes/shells baseline (well under 30), plus 160 animated
+    // gear instances, leaves headroom under the cap.
     constexpr int kClusterCount = 16;
     constexpr float kEdgeMargin = 3.0f;
     constexpr float kMinDistanceFromSpawn = 6.0f;
@@ -3081,6 +3109,20 @@ void Application::buildAccelerationStructures() {
         treeLeafBLAS_.push_back(std::make_unique<AccelerationStructure>(
             AccelerationStructure::buildBLAS(*context_, *commands_, *mesh)));
     }
+    // Canopy occlusion (shadow, AO and indirect rays) traces the crown hull
+    // rather than the spray proxies above. The proxies are built to sit
+    // strictly INSIDE each spray (TreeMeshTest asserts it) so that a
+    // reflection ray never finds leaf where the raster crown shows none --
+    // but that same containment means they project to well under a third of
+    // the crown's real outline, and no amount of shading-side compensation
+    // recovers the shape the raster shadow cascades get from the true
+    // geometry. The hull is the same representation the middle raster LOD
+    // draws, so ray shadows now agree with what is visibly there. Roughly
+    // 7-10k triangles per variant -- smaller than the proxies it replaces.
+    for (const auto& mesh : treeLeafShadowMeshes_) {
+        treeLeafShadowBLAS_.push_back(std::make_unique<AccelerationStructure>(
+            AccelerationStructure::buildBLAS(*context_, *commands_, *mesh)));
+    }
 
     for (int lod=0; lod<2; ++lod)
         for (const auto& mesh : treeReflectionMeshes_[lod])
@@ -3120,8 +3162,9 @@ void Application::appendTankRayInstances(const Tank& tank, std::vector<Accelerat
 
 std::vector<AccelerationStructure::Instance> Application::gatherRayTracingInstances() {
     std::vector<AccelerationStructure::Instance> instances;
-    instances.push_back({terrain_->blasAddress(), glm::mat4(1.0f)});
     using RayInstance = AccelerationStructure::Instance;
+    instances.push_back({terrain_->blasAddress(), glm::mat4(1.0f), RayInstance::kSolidMask,
+                         RayInstance::kTerrain});
     const auto extent = swapchain_->extent();
     const float pixelScale = std::abs(camera_.projMatrix(float(extent.width)/extent.height)[1][1])
         * extent.height * .5f;
@@ -3148,24 +3191,32 @@ std::vector<AccelerationStructure::Instance> Application::gatherRayTracingInstan
                 tree.reflectionLod = 0;
         }
         uint8_t barkMask = treeOcclusionNeeded ? RayInstance::kTreeBarkMask : 0;
-        uint8_t leafMask = treeOcclusionNeeded ? RayInstance::kFoliageMask : 0;
+        // Occlusion rays see the crown hull; reflection rays keep the
+        // conservative spray proxies -- see the BLAS build comment.
+        uint8_t leafShadowMask = treeOcclusionNeeded ? RayInstance::kFoliageMask : 0;
+        uint8_t leafProxyMask = 0;
         if (reflectionRaysEnabled_ && tree.reflectionLod == 0) {
             barkMask |= RayInstance::kReflectionMask;
-            leafMask |= RayInstance::kReflectionMask;
+            leafProxyMask |= RayInstance::kReflectionMask;
             performanceSample_.treeReflectionTriangles += double(farTreeBarkMeshes_[variant]->indexCount()/3)
                 + treeLeafProxyMeshes_[variant]->indexCount()/3;
         }
-        if (barkMask) instances.push_back({treeBarkBLAS_[variant]->deviceAddress(),placement,barkMask});
-        if (leafMask) instances.push_back({treeLeafBLAS_[variant]->deviceAddress(),placement,leafMask});
+        if (barkMask) instances.push_back({treeBarkBLAS_[variant]->deviceAddress(),placement,barkMask,
+                                           RayInstance::kBark});
+        if (leafShadowMask) instances.push_back({treeLeafShadowBLAS_[variant]->deviceAddress(),placement,
+                                                 leafShadowMask,RayInstance::kFoliage});
+        if (leafProxyMask) instances.push_back({treeLeafBLAS_[variant]->deviceAddress(),placement,
+                                                leafProxyMask,RayInstance::kFoliage});
         if (reflectionRaysEnabled_ && tree.reflectionLod > 0) {
             const size_t lod = static_cast<size_t>(tree.reflectionLod-1);
             instances.push_back({treeReflectionBLAS_[lod][variant]->deviceAddress(),placement,
-                                 RayInstance::kReflectionMask});
+                                 RayInstance::kReflectionMask,RayInstance::kFoliage});
             performanceSample_.treeReflectionTriangles += treeReflectionMeshes_[lod][variant]->indexCount()/3;
         }
     }
     for (const auto& rock : rocks_) {
-        instances.push_back({rockBLAS_[rock.meshVariant]->deviceAddress(), rock.worldMatrix()});
+        instances.push_back({rockBLAS_[rock.meshVariant]->deviceAddress(), rock.worldMatrix(),
+                             RayInstance::kSolidMask, RayInstance::kRock});
     }
     appendTankRayInstances(*tank_, instances);
     if (hasOpponent_) appendTankRayInstances(*opponentTank_, instances);
@@ -3787,6 +3838,7 @@ void Application::drawFrame() {
         2.f*TreeShadowCascades::kHalfWidths[1],2.f*TreeShadowCascades::kHalfWidths[2],TreeShadowCascades::kDepthRange);
     ubo.treeShadowParams = glm::vec4(float(treeShadowMode_),float(TreeShadowCascades::kResolution),
                                     shadowHistoryReset_ ? 1.f : 0.f, aoEnabled_ ? 1.f : 0.f);
+    ubo.skyZenith.w = giEnabled_ ? 1.f : 0.f;
     pipeline_->updateFrameUBO(ubo);
     shadowHistoryReset_ = false;
 
@@ -4242,7 +4294,7 @@ void Application::drawFrame() {
 
     VkRenderingAttachmentInfo foliageHistoryAttachment = sceneAttachment(
         foliageHistoryBuffer_->msaaImageView(), foliageHistoryBuffer_->imageView(currentFrame_));
-    foliageHistoryAttachment.clearValue.color.float32[0] = 0.0f;  // neutral: zero canopy occlusion above
+    foliageHistoryAttachment.clearValue.color = {{0.0f, 0.0f, 0.0f, 0.0f}};  // zero canopy occlusion, zero indirect
 
     // Cleared to zero: "no motion" wherever nothing draws (sky, gaps),
     // matching the existing zero-velocity convention for static geometry.
@@ -4286,7 +4338,7 @@ void Application::drawFrame() {
     VkRect2D scissor{{0, 0}, extent};
     vkCmdSetScissor(frame.commandBuffer, 0, 1, &scissor);
 
-    vkCmdBindPipeline(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_->handle());
+    vkCmdBindPipeline(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_->handle(giPipelineActive()));
     VkDescriptorSet descriptorSet = pipeline_->descriptorSet();
     vkCmdBindDescriptorSets(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
                              pipeline_->layout(), 0, 1, &descriptorSet, 0, nullptr);
@@ -4520,7 +4572,7 @@ void Application::drawFrame() {
     // An opaque depth pass resolves foliage visibility before ray queries.
     // The lighting pass uses equal-depth testing and can reject hidden leaves early.
     uint32_t foliageTimestamp = 9;
-    for (VkPipeline foliagePass : {pipeline_->foliageDepthHandle(), pipeline_->foliageHandle()}) {
+    for (VkPipeline foliagePass : {pipeline_->foliageDepthHandle(), pipeline_->foliageHandle(giPipelineActive())}) {
         vkCmdBindPipeline(frame.commandBuffer,VK_PIPELINE_BIND_POINT_GRAPHICS,foliagePass);
         for (size_t variant=0;variant<treeVariantCount;++variant) {
             const auto& batch=foliageBatches[variant];
@@ -4550,7 +4602,7 @@ void Application::drawFrame() {
         vkCmdWriteTimestamp2(frame.commandBuffer, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                              gpuTimestampPool_, timestampBase + foliageTimestamp++);
     }
-    vkCmdBindPipeline(frame.commandBuffer,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline_->handle());
+    vkCmdBindPipeline(frame.commandBuffer,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline_->handle(giPipelineActive()));
 
     // Rocks: one culled, instanced draw per geometry/material/LOD group.
     for (size_t group = 0; group < rockBatches.size(); ++group) {
@@ -4737,7 +4789,7 @@ void Application::drawFrame() {
                             VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(pc),&pc);
         trackMarkMesh_->bindAndDraw(frame.commandBuffer);
     }
-    vkCmdBindPipeline(frame.commandBuffer,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline_->handle());
+    vkCmdBindPipeline(frame.commandBuffer,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline_->handle(giPipelineActive()));
     vkCmdWriteTimestamp2(frame.commandBuffer, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                          gpuTimestampPool_, timestampBase + 5);
 

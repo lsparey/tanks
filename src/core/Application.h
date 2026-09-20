@@ -87,8 +87,14 @@ public:
     enum class TreeLodMode { Reduced, Previous, Far, Hidden, Full };
     void setTreeLodMode(TreeLodMode mode);
     void beginTreeLodBenchmark();
-    // 0: legacy rays, 1: stable PCF maps, 2: contact-hardening PCSS maps.
+    // 0: ray traced (basic.frag traces the LOD1 leaf meshes), 1: shadow maps
+    // (contact-hardening PCSS cascades). The intermediate PCF "stable maps"
+    // mode was dropped on 2026-09-20: same cost as PCSS, visibly worse.
     void setTreeShadowMode(int mode) { treeShadowMode_ = mode; shadowHistoryReset_ = true; }
+    void setGlobalIllumination(bool enabled) { giEnabled_ = enabled; shadowHistoryReset_ = true; }
+    // The GI pipeline variants only do anything in the ray-traced tree
+    // shadow mode (basic.frag gates on both), so don't pay for them elsewhere.
+    bool giPipelineActive() const { return giEnabled_ && treeShadowMode_ == 0 && shadowsEnabled_; }
     // App-local deterministic driving check (fixed timestep, forward drive
     // held between fixed frames) for inspecting temporal artifacts --
     // ghosting/trails behind the moving tank -- in automated captures,
@@ -190,6 +196,7 @@ private:
     void toggleShadows();
     void cycleTreeShadows();
     void toggleAmbientOcclusion();
+    void toggleGlobalIllumination();
     void toggleTreeDetail();
     void toggleReflections();
     void toggleAntiAliasing();
@@ -203,10 +210,16 @@ private:
     // default off -- there is no in-game key for this, so with the menu
     // skipped (no --menu flag) the audio device is never opened at all.
     bool soundEnabled_ = false;
-    int treeShadowMode_ = 2;
+    int treeShadowMode_ = 1;
     bool prevTreeShadowKeyDown_ = false;
     bool aoEnabled_ = true;
     bool prevAoKeyDown_ = false;
+    // One-bounce ray-traced indirect lighting (basic.frag's traceIndirect),
+    // only active in the ray-traced tree-shadow mode. Off by default: it is
+    // the most expensive thing in that already-expensive quality path.
+    // --gi enables it from the command line; G toggles in game.
+    bool giEnabled_ = false;
+    bool prevGiKeyDown_ = false;
     bool reflectionRaysEnabled_ = true;
     bool prevReflectionKeyDown_ = false;
     bool prevVelocityDebugKeyDown_ = false;
@@ -344,6 +357,10 @@ private:
     std::vector<std::unique_ptr<Mesh>> farTreeBarkMeshes_;
     std::vector<std::unique_ptr<Mesh>> distantTreeBarkMeshes_; // visible low-cost LOD 2
     std::vector<std::unique_ptr<Mesh>> treeLeafProxyMeshes_;
+    // Whole-crown voxel hull used as the ray-traced canopy occluder -- see
+    // the build site in loadTrees for why this replaced the spray proxies in
+    // that role (the proxies remain the reflection-ray representation).
+    std::vector<std::unique_ptr<Mesh>> treeLeafShadowMeshes_;
     std::array<std::vector<std::unique_ptr<Mesh>>,2> treeReflectionMeshes_;
     std::vector<std::unique_ptr<Mesh>> shrubMeshes_;  // small pool of distinct bush shapes
     std::vector<std::unique_ptr<Mesh>> grassClumpMeshes_;  // grass tufts, then waterside reed clumps
@@ -469,7 +486,8 @@ private:
     std::vector<std::unique_ptr<AccelerationStructure>> rockBLAS_;  // one inset proxy per rock variant
     std::vector<std::unique_ptr<AccelerationStructure>> treeBarkBLAS_;  // one per treeBarkMeshes_ variant
     std::array<std::vector<std::unique_ptr<AccelerationStructure>>,2> treeReflectionBLAS_;
-    std::vector<std::unique_ptr<AccelerationStructure>> treeLeafBLAS_;  // one per treeFoliageMeshes_ variant
+    std::vector<std::unique_ptr<AccelerationStructure>> treeLeafBLAS_;  // spray proxies, reflections only
+    std::vector<std::unique_ptr<AccelerationStructure>> treeLeafShadowBLAS_;  // crown hulls, shadow/AO/GI occlusion
     std::unique_ptr<SceneAccelerationStructure> sceneAS_;
     std::unique_ptr<TreeShadowMap> treeShadowMap_;
     // The light-space matrix each shadow cascade was last actually rendered

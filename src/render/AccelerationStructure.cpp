@@ -24,7 +24,10 @@ VkAccelerationStructureInstanceKHR toVkInstance(const AccelerationStructure::Ins
                                                  uint32_t index) {
     VkAccelerationStructureInstanceKHR inst{};
     inst.transform = toVkTransform(instance.transform);
-    inst.instanceCustomIndex = index;
+    // The list index was never read by a shader; the slot carries the
+    // coarse material class instead (see Instance::Material).
+    (void)index;
+    inst.instanceCustomIndex = instance.material;
     inst.mask = instance.mask;
     inst.instanceShaderBindingTableRecordOffset = 0;
     inst.flags = 0;

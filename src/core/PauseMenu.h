@@ -20,7 +20,7 @@ enum class Page { Root, Controls, Graphics, Help };
 enum class GraphicsRow { Shadows, TreeShadows, AmbientOcclusion, TreeDetail, Reflections, AntiAliasing, Sound, Count };
 struct Graphics {
     bool shadows = true;
-    int treeShadowMode = 2;  // 0 rays, 1 stable maps, 2 soft maps (see Application::setTreeShadowMode)
+    int treeShadowMode = 1;  // 0 ray traced, 1 shadow maps (see Application::setTreeShadowMode)
     bool ambientOcclusion = true;
     bool fullTreeDetail = false;
     bool reflections = true;

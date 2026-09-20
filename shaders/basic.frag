@@ -7,6 +7,21 @@
 // lets the driver remove terrain, tank, water and effect paths at pipeline
 // creation; the leaf lighting, ray budgets and history remain shared below.
 layout(constant_id = 0) const bool kTreeFoliage = false;
+// One-bounce indirect lighting compiled in (see traceIndirect). A
+// preprocessor define -- CompileShaders.cmake builds this file twice, the
+// second time as basic_gi.frag.spv with GLOBAL_ILLUMINATION set -- rather
+// than a uniform branch or a specialization constant, because on the Intel
+// driver the mere presence of the gather code doubled the cost of every
+// fragment even when it could never execute (measured 58 -> 114 ms on the
+// trees view with a spec constant fixed to false; the driver did not strip
+// it), and an earlier form with a nested ray query inside the gather loop
+// made the shader thirty times slower. Pipeline loads the GI module for its
+// GI pipeline variants; the default shader contains none of this code.
+#ifdef GLOBAL_ILLUMINATION
+const bool kGlobalIllumination = true;
+#else
+const bool kGlobalIllumination = false;
+#endif
 
 layout(location = 0) in vec3 fragNormal;
 layout(location = 1) in vec3 fragColor;
@@ -45,8 +60,9 @@ layout(set = 1, binding = 4) uniform sampler2D terrainControlTex;
 layout(set = 1, binding = 5) uniform sampler2D terrainFieldTex;
 layout(set = 2, binding = 0) uniform accelerationStructureEXT sceneTLAS;
 layout(set = 3, binding = 0) uniform sampler2D historyShadow;
-// Independently-smoothed foliage-transmission factor -- see traceSoftShadow
-// and the temporal-accumulation block in main() for why this can't share
+// Independently-smoothed ray history: R canopy occlusion fraction (see
+// traceSoftShadow), GBA one-bounce indirect irradiance (see traceIndirect).
+// See the temporal-accumulation block in main() for why neither can share
 // historyShadow's adaptive blend.
 layout(set = 3, binding = 1) uniform sampler2D historyFoliage;
 
@@ -80,9 +96,9 @@ layout(location = 0) out vec4 outColor;
 // (see main()). w: 2-frame-smoothed shadow disagreement, used next frame to
 // tell a sustained real change from a one-frame noise spike (see main()).
 layout(location = 1) out vec4 outShadowHistory;
-// Fixed-alpha-smoothed foliage-transmission factor -- see the comment on
-// historyFoliage above.
-layout(location = 2) out float outFoliageHistory;
+// Fixed-alpha-smoothed canopy occlusion fraction (R) and indirect
+// irradiance (GBA) -- see the comment on historyFoliage above.
+layout(location = 2) out vec4 outRayHistory;
 // UV-space (current minus previous) motion vector -- resolved and consumed
 // by TonemapPass's debug visualization today; a future TAA blend pass will
 // read it for real. See the velocity computation below main()'s existing
@@ -358,10 +374,14 @@ const int kShadowEdgeExtraSamples = 5;
 // old 0.05 was over ten times life size: a tree crown 12m up cast a metre-
 // wide penumbra where the reference photographs show under 15cm, which is
 // why canopy shadows read as soft grey smudges rather than the dappled,
-// clearly-edged shapes in those photos. Kept ~3x physical rather than exact
-// so the few-sample estimate below still has something to average over and
-// the sparse foliage proxy's gaps don't alias into hard stipple.
-const float kConeAngle = 0.015;
+// clearly-edged shapes in those photos. Now close to life size: with the
+// real LOD1 leaf mesh as the canopy occluder (Application's
+// treeLeafShadowBLAS_) and the spatial history blur below removed, a
+// near-physical cone is what makes the dappling through a crown resolve as
+// individual leaf-sized patches of light rather than a soft wash --
+// matched side by side against the PCSS cascades at 0.006, where the two
+// are hard to tell apart (see out/rt-compare/filter-zoom.png, 20 Sep).
+const float kConeAngle = 0.006;
 // Foliage's own cone stays wider than the solid one -- a crown really is a
 // fuzzy, many-gapped occluder, so its penumbra is genuinely broader than the
 // sun's disc alone would give -- but 0.16 (9 degrees) was smearing a whole
@@ -400,7 +420,7 @@ vec2 traceSoftShadow(vec3 origin, vec3 lightDir, float tMax, float noiseSeed,
         float angle = u1 * 6.2831853;
         float radius = kConeAngle * sqrt(u2);
         vec3 direction = normalize(lightDir + radius * (cos(angle) * t + sin(angle) * b));
-        sum += traceShadow(origin, direction, tMax, frame.treeShadowParams.x > .5 ? 0x01u : 0x05u);
+        sum += traceShadow(origin, direction, tMax, frame.treeShadowParams.x > .5 ? 0x01u : 0x07u);
     }
     float solidVisibility = sum / float(sampleCount);
     if (solidVisibility > 0.001 && solidVisibility < 0.999) {
@@ -411,11 +431,24 @@ vec2 traceSoftShadow(vec3 origin, vec3 lightDir, float tMax, float noiseSeed,
             float angle = u1 * 6.2831853;
             float radius = kConeAngle * sqrt(u2);
             vec3 direction = normalize(lightDir + radius * (cos(angle) * t + sin(angle) * b));
-            sum += traceShadow(origin, direction, tMax, frame.treeShadowParams.x > .5 ? 0x01u : 0x05u);
+            sum += traceShadow(origin, direction, tMax, frame.treeShadowParams.x > .5 ? 0x01u : 0x07u);
         }
         solidVisibility = sum / float(totalSamples);
     }
-    if (frame.treeShadowParams.x > .5) return vec2(solidVisibility, 0.0);
+    // Tree crowns are traced as OPAQUE solid occluders above (mask 0x07:
+    // solid | foliage hull | bark), through the same tight sun cone and
+    // penumbra edge refinement as every other caster. This is the approach
+    // the original ray-traced shadows used (30 Aug - 3 Sep 2026, when the
+    // leaf meshes themselves sat in the TLAS) and it produced by far the
+    // most readable tree shade: crisp lobed outlines with real gaps of light
+    // through the canopy. The separate transmissive leaf loop below was
+    // added with the voxel trees, whose sparse inset spray proxies could not
+    // be traced as solid without vanishing; with the crown hull
+    // (treeLeafShadowBLAS_) as the occluder that compensation is no longer
+    // needed, and dropping it also removes ~10 rays per pixel (65 -> 35 ms
+    // on the A370M trees view). Kept compiled for the extinction experiment
+    // it documents; nothing reaches it in either mode.
+    return vec2(solidVisibility, 0.0);
 
     // Foliage occlusion is irrelevant when a solid occluder already blocks
     // everything -- skip its rays. Its history simply holds at whatever it
@@ -477,7 +510,11 @@ vec2 traceSoftShadow(vec3 origin, vec3 lightDir, float tMax, float noiseSeed,
 // black (exp(-5.5) ~ 0.004, floored at kFoliageTransmission) while the
 // ~0.35 hit rate typical of real crown shade lands near 0.15. Both anchor
 // cases stay exact: open sky (0 hits) is untouched full sun.
-const float kFoliageExtinction = 5.5;
+// Retuned from 5.5 once the occluder became the crown hull (see
+// Application's treeLeafShadowBLAS_): a hit rate now approximates real
+// coverage, so full coverage should land at a real canopy's ~0.1
+// transmission (exp(-2.3)), not at black.
+const float kFoliageExtinction = 2.3;
 float foliageTransmission(float occlusionFraction) {
     return max(exp(-kFoliageExtinction * clamp(occlusionFraction, 0.0, 1.0)),
                kFoliageTransmission);
@@ -522,6 +559,179 @@ float traceAO(vec3 origin, vec3 normal, float seedBase, int sampleCount, float r
     }
     return 1.0 - strength * (occlusion / float(sampleCount));
 }
+
+// ---------------------------------------------------------------------------
+// One-bounce indirect lighting (the "GI mode", frame.skyZenith.w).
+//
+// Replaces the analytic ambient term with a real cosine-weighted hemisphere
+// gather: each ray that escapes returns the sky's radiance in that direction
+// (so sky occlusion by a crown or a wall is measured, not guessed), and each
+// ray that lands on geometry returns that surface's sun-lit radiance -- its
+// approximate albedo times the direct sun it receives, decided by a second
+// shadow ray from the hit point. That second ray is what makes this a real
+// bounce rather than a tinted AO: ground next to a sunlit lawn receives warm
+// green bounce, ground under the same tree's shadow does not, because the
+// hit points there are themselves in shade.
+//
+// This is exactly the term the reference photographs were missing from the
+// analytic model. Their shaded turf is a cool but clearly *green* colour with
+// far more red in it than sky light alone can supply; that red is sunlit
+// grass a few metres away bouncing into the shade.
+
+// Radiance of the sky along an escaping ray. skyGradient is the dome's
+// colour as *drawn*; scaled here so that a flat, unoccluded surface gathers
+// the same total fill the analytic ambient term (skyAmbientTint *
+// ambientColor.w) gave it -- the whole scene's exposure was calibrated
+// against that level, and the point of this term is to redistribute the
+// fill by visibility and colour, not to change its overall amount. The
+// denominator is skyGradient's cosine-weighted hemisphere mean for an
+// up-facing normal (see skyAmbientTint's comment for that 0.83).
+//
+// Colour is tinted the same way skyAmbientTint tints the analytic fill --
+// only kSkyTintStrength of the way from ambientColor's tone toward the
+// dome's own colour -- not taken raw from skyGradient. The first version
+// used the raw dome colour and cooled the entire scene: shaded turf lost
+// red (R/G 0.37 -> 0.29 against the reference photos' ~0.47) and even
+// sunlit midtones picked up blue. That is the same finding skyAmbientTint's
+// comment records for the analytic term: the drawn dome is a saturated
+// zenith-to-horizon gradient, but the light a surface actually receives is
+// washed by the sun's aureole and horizon haze and is far less blue.
+vec3 skyRadiance(vec3 dir) {
+    const vec3 luma = vec3(0.299, 0.587, 0.114);
+    float baseLuma = dot(frame.ambientColor.rgb, luma);
+    vec3 hemisphereMean = mix(frame.skyHorizon.rgb, frame.skyZenith.rgb, 0.83);
+    // Directional brightness: this direction's share of the dome relative to
+    // the hemisphere mean, so a ray toward the bright horizon band gathers
+    // more than one toward the dark zenith, at unchanged total.
+    float directional = dot(skyGradient(dir), luma) / max(dot(hemisphereMean, luma), 0.001);
+    // Chroma: the dome colour luma-matched to ambientColor, then blended
+    // back toward ambientColor by the shared tint strength.
+    vec3 skyChroma = skyGradient(dir) * (baseLuma / max(dot(skyGradient(dir), luma), 0.001));
+    vec3 tinted = mix(frame.ambientColor.rgb, skyChroma, kSkyTintStrength);
+    return tinted * directional * frame.ambientColor.w;
+}
+
+// Approximate diffuse albedo of whatever a bounce ray hit, chosen by the
+// instance's material class (AccelerationStructure::Instance::Material).
+// Deliberately coarse: a bounce's colour matters, its texture does not.
+// Terrain is taken as grass -- the grass texture's midGreen stop
+// (GrassTextureGenerator) -- since pasture dominates every map; soil and
+// rock patches bounce a little too green as a result, which is invisible in
+// practice against the sun-lit direct term.
+vec3 indirectHitAlbedo(uint material) {
+    if (material == 1u) return vec3(0.085, 0.19, 0.06);    // terrain (grass)
+    if (material == 2u) return vec3(0.06, 0.16, 0.045);    // foliage
+    if (material == 3u) return vec3(0.14, 0.10, 0.07);     // bark
+    if (material == 4u) return vec3(0.32, 0.31, 0.29);     // rock
+    return vec3(0.30);                                     // tank, crates, shells
+}
+
+// How far a bounce ray looks before treating the direction as open. Well
+// past contact range so a crown 15m overhead still registers as sky
+// occlusion, but bounded: what matters for bounce is nearby sunlit ground,
+// and the far field is what the horizon fallback below stands in for.
+const float kIndirectRange = 30.0;
+// Fraction of direct sun a thin leaf passes to its underside as a warm
+// glow -- lets the underside of a canopy read as lit foliage rather than a
+// black ceiling when a bounce ray hits it from below.
+const float kLeafUndersideTransmit = 0.22;
+// Diffuse skylight a crown passes through to the ground beneath it. The hull
+// the gather rays hit is opaque, but a real canopy is not: leaves transmit a
+// good fraction of the sky above them, green-shifted, and that is most of
+// the light in a tree's shade on an overcast-bright day. Without this term
+// deep shade under the copse measured ~0.10 of sunlit turf against the
+// reference photos' ~0.15, and read as a grey-black pit rather than shade.
+const float kCanopySkyTransmit = 0.35;
+const vec3 kCanopyTransmitTint = vec3(0.72, 1.0, 0.55);
+
+#ifdef GLOBAL_ILLUMINATION
+// Structured as two sequential passes over a small fixed-size hit list
+// rather than one loop that traces a bounce ray and then immediately a
+// shadow ray from its hit point. The one-loop form has two rayQueryEXT
+// objects live at the same time, and on the Intel driver that made the
+// WHOLE shader ~30x slower for every pixel -- including pixels that never
+// took this branch. With the phases separated, each loop body holds
+// exactly one query, like every other trace helper in this file.
+const int kMaxIndirectSamples = 4;
+vec3 traceIndirect(vec3 origin, vec3 normal, float seedBase, int sampleCount) {
+    vec3 toLight = normalize(-frame.lightDir.xyz);
+    sampleCount = min(sampleCount, kMaxIndirectSamples);
+
+    // Phase 1: hemisphere rays. Escapes are resolved immediately; hits are
+    // recorded for phase 2.
+    vec3 sum = vec3(0.0);
+    vec3 hitPos[kMaxIndirectSamples];
+    vec3 hitNormal[kMaxIndirectSamples];
+    vec3 hitAlbedo[kMaxIndirectSamples];
+    float hitLeaf[kMaxIndirectSamples];
+    bool hit[kMaxIndirectSamples];
+    for (int i = 0; i < kMaxIndirectSamples; ++i) {
+        hit[i] = false;
+        if (i >= sampleCount) continue;
+        // Its own irrational offsets so these don't correlate with the
+        // shadow or AO sample sets sharing this seed.
+        float u1 = fract(seedBase + float(i) * 0.4142135624);
+        float u2 = fract(seedBase * 1.7320508076 + float(i) * 0.2360679775);
+        vec3 dir = cosineSampleHemisphere(normal, u1, u2);
+
+        rayQueryEXT rayQuery;
+        rayQueryInitializeEXT(rayQuery, sceneTLAS, gl_RayFlagsOpaqueEXT, 0x07u, origin, 0.001, dir,
+                              kIndirectRange);
+        while (rayQueryProceedEXT(rayQuery)) {}
+        if (rayQueryGetIntersectionTypeEXT(rayQuery, true) == gl_RayQueryCommittedIntersectionNoneEXT) {
+            if (dir.y >= 0.0) {
+                sum += skyRadiance(dir);
+            } else {
+                // Escaped downward: distant open ground beyond the range.
+                // Treat it as flat sunlit grass under this same sky.
+                sum += indirectHitAlbedo(1u) *
+                       (frame.sunColor.rgb * frame.sunColor.w * max(toLight.y, 0.0) +
+                        skyAmbientTint(vec3(0.0, 1.0, 0.0)) * frame.ambientColor.w);
+            }
+            continue;
+        }
+        vec3 positions[3];
+        rayQueryGetIntersectionTriangleVertexPositionsEXT(rayQuery, true, positions);
+        mat4x3 objectToWorld = rayQueryGetIntersectionObjectToWorldEXT(rayQuery, true);
+        vec3 p0 = objectToWorld * vec4(positions[0], 1.0);
+        vec3 p1 = objectToWorld * vec4(positions[1], 1.0);
+        vec3 p2 = objectToWorld * vec4(positions[2], 1.0);
+        vec3 n = normalize(cross(p1 - p0, p2 - p0));
+        // Face the surface toward the arriving ray: the triangle winding of
+        // a hull or a leaf lamina says nothing about which side we came from.
+        if (dot(n, dir) > 0.0) n = -n;
+        uint material = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rayQuery, true));
+        hit[i] = true;
+        hitPos[i] = origin + dir * rayQueryGetIntersectionTEXT(rayQuery, true);
+        hitNormal[i] = n;
+        hitAlbedo[i] = indirectHitAlbedo(material);
+        hitLeaf[i] = material == 2u ? 1.0 : 0.0;
+        // Sky seen through a crown, attenuated -- see kCanopySkyTransmit.
+        if (material == 2u && dir.y > 0.0)
+            sum += skyRadiance(dir) * kCanopySkyTransmit * kCanopyTransmitTint;
+    }
+
+    // Phase 2: shade each hit point -- N.L, then a shadow ray to find out
+    // whether it is actually lit. Skipped when the point faces away from
+    // the sun; the answer is already zero.
+    for (int i = 0; i < kMaxIndirectSamples; ++i) {
+        if (!hit[i]) continue;
+        float ndl = max(dot(hitNormal[i], toLight), 0.0);
+        float lit = ndl > 0.0 ? traceShadow(hitPos[i] + hitNormal[i] * 0.02, toLight, 500.0, 0x07u) : 0.0;
+        vec3 direct = frame.sunColor.rgb * frame.sunColor.w * ndl * lit;
+        // Thin foliage seen from below: sunlight on the far side leaks
+        // through as a warm glow. The canopy above is its own occluder here,
+        // so no shadow ray is needed for this part.
+        direct += hitLeaf[i] * frame.sunColor.rgb * frame.sunColor.w * kLeafUndersideTransmit *
+                  max(dot(-hitNormal[i], toLight), 0.0);
+        // The hit point's own sky fill, as the analytic term would estimate
+        // it -- a second bounce stand-in so shade-on-shade isn't pure black.
+        vec3 fill = skyAmbientTint(hitNormal[i]) * frame.ambientColor.w;
+        sum += hitAlbedo[i] * (direct + fill);
+    }
+    return sum / float(sampleCount);
+}
+#endif  // GLOBAL_ILLUMINATION
 
 // This shader writes raw linear HDR color (no tonemap, no exposure) into a
 // ResolveTarget; shaders/tonemap.frag is now the single place that maps the
@@ -684,7 +894,7 @@ void main() {
         if (alpha < .002) alpha = 0.0;
         outColor = vec4(color, alpha);
         outShadowHistory = vec4(0);
-        outFoliageHistory = 1.0;
+        outRayHistory = vec4(0.0);
         // Never lands: the effects pipeline write-masks the velocity
         // attachment (see Pipeline.cpp) so these translucent cards keep the
         // opaque background's velocity underneath -- the standard TAA
@@ -699,7 +909,7 @@ void main() {
         vec3 direction = normalize(fragWorldPos - frame.cameraPos.xyz);
         outColor = vec4(skyColor(direction), 1.0);
         outShadowHistory = vec4(1.0, 1.0, length(fragWorldPos - frame.cameraPos.xyz), 0.0);
-        outFoliageHistory = 1.0;
+        outRayHistory = vec4(0.0);
         // Real reprojection velocity, not zero: under camera rotation the
         // sky visibly moves across the screen, and a zero velocity would
         // make TAA blend the un-moved previous sky into it (smearing).
@@ -1050,7 +1260,7 @@ void main() {
     if (unlit > 0.5) {
         outColor = vec4(albedo, finalAlpha);
         outShadowHistory = vec4(1.0, 1.0, 50000.0, 0.0);
-        outFoliageHistory = 1.0;
+        outRayHistory = vec4(0.0);
         // Real reprojection velocity: this path covers both genuinely
         // static geometry (the boundary wall) and transient quads (dust
         // puffs, impact flashes). Camera-motion reprojection is exactly
@@ -1114,6 +1324,12 @@ void main() {
     int leafSamples = rayQuality ? (currentViewDist < 45.0 ? 10 : 6)
                     : currentViewDist < 18.0 ? 4 : 2;
     bool shadowsEnabled = frame.windTime.z > 0.5;
+    // One-bounce indirect (see traceIndirect): rays-mode only, and the
+    // single most expensive thing in it -- each sample is a closest-hit
+    // query plus, on a hit, a shadow ray. Four per pixel near, two far, with
+    // the temporal filter doing the rest.
+    bool giEnabled = kGlobalIllumination && rayQuality && shadowsEnabled && frame.skyZenith.w > 0.5;
+    int giSamples = giEnabled ? (currentViewDist < 45.0 ? 4 : 2) : 0;
     // Tree leaves in the mapped-shadow modes skip their per-pixel ray
     // queries entirely: canopy self-shadowing (the dominant lighting cue on
     // foliage) already comes from mappedTreeShadow below, and leaves are
@@ -1142,7 +1358,18 @@ void main() {
     float rawFoliage = rawShadowFoliage.y;
     // A different derived seed so AO's samples aren't identical to shadow's.
     float aoSeed = fract(noiseSeed * 2.718281828 + 0.31415926);
-    float rawAO = shadowsEnabled && !foliageRaysSkipped && frame.treeShadowParams.w > .5 ? traceAO(rayOrigin, rayNormal, aoSeed, aoSamples, kAORadius, kAOStrength) : 1.0;
+    // Contact AO is subsumed by the indirect gather when that is on: a
+    // bounce ray that lands on the tank's underside a few centimetres away
+    // returns that dark surface's radiance instead of sky, which is the
+    // same darkening measured properly rather than as a scalar.
+    float rawAO = shadowsEnabled && !foliageRaysSkipped && !giEnabled && frame.treeShadowParams.w > .5
+        ? traceAO(rayOrigin, rayNormal, aoSeed, aoSamples, kAORadius, kAOStrength) : 1.0;
+    vec3 rawIndirect = vec3(0.0);
+#ifdef GLOBAL_ILLUMINATION
+    float giSeed = fract(noiseSeed * 3.1415926 + 0.7071067);
+    if (giEnabled && !foliageRaysSkipped)
+        rawIndirect = traceIndirect(rayOrigin, rayNormal, giSeed, giSamples);
+#endif
 
     // Temporal accumulation: blend this frame's noisy few-sample estimates
     // with history reprojected from last frame, so both terms converge
@@ -1179,6 +1406,8 @@ void main() {
     float solidFactor = rawSolid;
     // Accumulated canopy occlusion fraction, not yet a light transmission.
     float foliageOcclusion = rawFoliage;
+    // Accumulated one-bounce indirect irradiance (linear HDR).
+    vec3 indirect = rawIndirect;
     float aoFactor = rawAO;
     float shadowDisagreementHistory = 0.0;
     // foliageRaysSkipped also skips the whole history read/blend: with the
@@ -1208,10 +1437,18 @@ void main() {
             float distDiff = abs(historySample.z - expectedPrevDist);
             float tolerance = max(0.05 * expectedPrevDist, 0.15);
             if (distDiff < tolerance) {
-                float historyFoliageSample = texture(historyFoliage, prevUV).r;
-                if (frame.treeShadowParams.x < .5) {
-                    // Retain the previous recursive history filter only for
-                    // the legacy comparison. Mapped tree shadows bypass it.
+                vec4 historyRaySample = texture(historyFoliage, prevUV);
+                // The +/-6 texel spatial taps that used to run here in the
+                // ray mode are gone: SHADOW_REDESIGN.md already flagged the
+                // recursive blur (each frame's average fed back into history)
+                // as a credible cause of the mushy tree shade, and the 20 Sep
+                // comparison confirmed it -- with the taps the LOD1 leaf mesh
+                // still read as a soft blob; without them, at the same ray
+                // budget, the dappling matches the PCSS cascades. Temporal
+                // accumulation alone carries the noise now; the mapped modes
+                // never used these taps.
+                if (false) {
+                    // Retained for reference only -- see above.
                     vec2 texelSize = 6.0 / vec2(textureSize(historyShadow, 0));
                     vec2 shadowAoSum = historySample.xy;
                     float tapWeight = 1.0;
@@ -1219,30 +1456,30 @@ void main() {
                     // offsets and the same validity test (both textures are
                     // reprojected with the identical prevUV, so a tap that's
                     // across a depth edge for one is across it for the other).
-                    float foliageSum = historyFoliageSample;
+                    vec4 foliageSum = historyRaySample;
                     float foliageWeight = 1.0;
                     vec4 tapRight = texture(historyShadow, prevUV + vec2(texelSize.x, 0.0));
                     if (abs(tapRight.z - expectedPrevDist) < tolerance) {
                         shadowAoSum += tapRight.xy; tapWeight += 1.0;
-                        foliageSum += texture(historyFoliage, prevUV + vec2(texelSize.x, 0.0)).r; foliageWeight += 1.0;
+                        foliageSum += texture(historyFoliage, prevUV + vec2(texelSize.x, 0.0)); foliageWeight += 1.0;
                     }
                     vec4 tapLeft = texture(historyShadow, prevUV - vec2(texelSize.x, 0.0));
                     if (abs(tapLeft.z - expectedPrevDist) < tolerance) {
                         shadowAoSum += tapLeft.xy; tapWeight += 1.0;
-                        foliageSum += texture(historyFoliage, prevUV - vec2(texelSize.x, 0.0)).r; foliageWeight += 1.0;
+                        foliageSum += texture(historyFoliage, prevUV - vec2(texelSize.x, 0.0)); foliageWeight += 1.0;
                     }
                     vec4 tapUp = texture(historyShadow, prevUV + vec2(0.0, texelSize.y));
                     if (abs(tapUp.z - expectedPrevDist) < tolerance) {
                         shadowAoSum += tapUp.xy; tapWeight += 1.0;
-                        foliageSum += texture(historyFoliage, prevUV + vec2(0.0, texelSize.y)).r; foliageWeight += 1.0;
+                        foliageSum += texture(historyFoliage, prevUV + vec2(0.0, texelSize.y)); foliageWeight += 1.0;
                     }
                     vec4 tapDown = texture(historyShadow, prevUV - vec2(0.0, texelSize.y));
                     if (abs(tapDown.z - expectedPrevDist) < tolerance) {
                         shadowAoSum += tapDown.xy; tapWeight += 1.0;
-                        foliageSum += texture(historyFoliage, prevUV - vec2(0.0, texelSize.y)).r; foliageWeight += 1.0;
+                        foliageSum += texture(historyFoliage, prevUV - vec2(0.0, texelSize.y)); foliageWeight += 1.0;
                     }
                     historySample.xy = shadowAoSum / tapWeight;
-                    historyFoliageSample = foliageSum / foliageWeight;
+                    historyRaySample = foliageSum / foliageWeight;
                 }
 
                 // Adaptive blend rate: the depth check only catches a
@@ -1353,7 +1590,15 @@ void main() {
                 // second at 30fps to settle from a cold start, which is fine
                 // for a value that then stays put.
                 const float kFoliageHistoryAlpha = 0.06;
-                foliageOcclusion = mix(historyFoliageSample, rawFoliage, kFoliageHistoryAlpha);
+                foliageOcclusion = mix(historyRaySample.r, rawFoliage, kFoliageHistoryAlpha);
+                // Indirect: same reasoning as foliage -- a 2-4 ray estimate
+                // of a hemisphere integral is far too noisy to trust per
+                // frame, and the quantity it estimates changes slowly. The
+                // tank is the exception: its reprojection is approximate and
+                // its lighting genuinely moves with it, so it takes a faster
+                // blend and accepts some residual noise.
+                float giAlpha = isTank ? 0.35 : 0.10;
+                indirect = mix(historyRaySample.gba, rawIndirect, giAlpha);
             }
         }
     }
@@ -1376,9 +1621,9 @@ void main() {
     // written for a reason that had nothing to do with the actual surface.
     outShadowHistory = shadowsEnabled ? vec4(solidFactor, aoFactor, currentViewDist, shadowDisagreementHistory)
                                       : vec4(solidFactor, aoFactor, 50000.0, 0.0);
-    // History carries the linear occlusion fraction, matching what
-    // historyFoliageSample is blended as above.
-    outFoliageHistory = foliageOcclusion;
+    // History carries the linear occlusion fraction and the indirect
+    // irradiance, matching what historyRaySample is blended as above.
+    outRayHistory = vec4(foliageOcclusion, indirect);
 
     // Diffuse-only bump: applied after the shadow/AO rays (which stay on the
     // true geometric normal -- perturbing their origin bias or hemisphere
@@ -1438,7 +1683,8 @@ void main() {
     // comment) instead of a flat constant, so a fragment's fill light now
     // visibly relates to the sky above it -- the same procedural sky the
     // dome, fog and reflections all already read from.
-    vec3 ambientFill = skyAmbientTint(litNormal) * frame.ambientColor.w * aoFactor;
+    vec3 ambientFill = giEnabled ? indirect
+                                 : skyAmbientTint(litNormal) * frame.ambientColor.w * aoFactor;
     vec3 lighting = ambientFill + frame.sunColor.rgb * frame.sunColor.w * diffuse;
     if (materialType > 1.5 && materialType < 2.5) {
         // Thin-leaf transmission: sunlight behind the surface produces a

@@ -19,9 +19,11 @@ float filterTreeCascade(int cascade, vec3 world, vec3 normal, vec3 toLight) {
     vec2 uv = clip.xy * 0.5 + 0.5;
     float receiver = clip.z - 0.002 / frame.treeShadowWidths.w;
     float radius = 1.0;
-    if (frame.treeShadowParams.x > 1.5) {
+    {
         // Directional-light PCSS: world penumbra = angular radius *
         // blocker/receiver separation. Depth is linear in these maps.
+        // (Always on: the plain-PCF "stable maps" mode this used to be
+        // gated against was removed -- same cost, visibly worse.)
         float searchRadius = clamp(35.0 * tan(frame.atmosphere.w) / texelWorld, 1.0, 8.0);
         float blockerSum = 0.0;
         float blockers = 0.0;

@@ -34,7 +34,8 @@ std::optional<Application::ScreenshotRequest> parseScreenshotRequest(int argc, c
 int main(int argc, char** argv) {
     try {
         bool profile = false;
-        int treeShadowMode = 2;
+        int treeShadowMode = 1;
+        bool globalIllumination = false;
         bool shadowPreview = false, freezeWind = false, drivePreview = false;
         auto treeLodMode = Application::TreeLodMode::Reduced;
         bool treeLodBenchmark = false;
@@ -77,15 +78,17 @@ int main(int argc, char** argv) {
             if (std::strcmp(argv[i], "--freeze-wind") == 0) freezeWind = true;
             if (std::strcmp(argv[i], "--drive-preview") == 0) drivePreview = true;
             if (std::strcmp(argv[i], "--tree-shadows") == 0) {
-                if (++i >= argc) throw std::runtime_error("--tree-shadows requires maps, soft, or rays");
-                if (std::strcmp(argv[i], "maps") == 0) treeShadowMode = 1;
-                else if (std::strcmp(argv[i], "soft") == 0) treeShadowMode = 2;
+                if (++i >= argc) throw std::runtime_error("--tree-shadows requires maps or rays");
+                // "soft" is the pre-2026-09-20 name for the PCSS maps and is
+                // still accepted so existing benchmark commands keep working.
+                if (std::strcmp(argv[i], "maps") == 0 || std::strcmp(argv[i], "soft") == 0) treeShadowMode = 1;
                 else if (std::strcmp(argv[i], "rays") == 0) treeShadowMode = 0;
-                else throw std::runtime_error("--tree-shadows requires maps, soft, or rays");
+                else throw std::runtime_error("--tree-shadows requires maps or rays");
             }
             if (std::strcmp(argv[i], "--menu") == 0) showTerrainMenu = true;
             if (std::strcmp(argv[i], "--no-menu") == 0) noMenu = true;
             if (std::strcmp(argv[i], "--profile") == 0) profile = true;
+            if (std::strcmp(argv[i], "--gi") == 0) globalIllumination = true;
             if (std::strcmp(argv[i], "--static-tracks") == 0) animateTracks = false;
             if (std::strcmp(argv[i], "--weapon-preview") == 0) weaponPreview = true;
             if (std::strcmp(argv[i], "--match") == 0) matchEnabled = true;
@@ -173,6 +176,7 @@ int main(int argc, char** argv) {
                         landform.value_or(MacroTerrain::Landform::Mixed), terrainResolution.value_or(257), *refinementPasses, showTerrainMenu,
                         matchEnabled);
         app.setTreeShadowMode(treeShadowMode);
+        app.setGlobalIllumination(globalIllumination);
         app.setShadowPreview(shadowPreview,freezeWind);
         app.setDrivePreview(drivePreview);
         app.setMatchPreview(matchPreview);
