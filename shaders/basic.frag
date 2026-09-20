@@ -1562,9 +1562,36 @@ void main() {
                     // sustained for longer, which quantization blips aren't
                     // and a real change (the tank driving under a tree, its
                     // own shadow sweeping past) still is.
-                    shadowDisagreementHistory = mix(historySample.w, shadowDisagreement, 0.25);
+                    // EMA rate and ramp both recalibrated 2026-09-20 for the sun
+                    // cone's move from 0.05 (then 0.015) rad down to near-
+                    // physical 0.006. At the old width a moving hard edge (the
+                    // tank's own shadow sweeping over static ground) produced a
+                    // genuinely gradual multi-frame ramp in the RAW per-frame
+                    // estimate -- the design assumption this classifier is
+                    // built on, described above -- so its ~4-5 frame
+                    // convergence lagged only a fraction of that already-
+                    // gradual transition, and the mismatch wasn't visible. At
+                    // 0.006 rad the true transition is close to a single-frame
+                    // step, so the same convergence speed showed up as a
+                    // visibly fading trail behind the tank (a converging
+                    // sequence like 0.59 -> 0.18 -> 0.08 -> 0.05 of the way to
+                    // the new value, each step clearly visible against a hard
+                    // shadow edge) -- reported as ghosting.
+                    //
+                    // Faster EMA and a steeper ramp reach full trust within
+                    // about a frame for a real full-magnitude step. This is
+                    // safe against reintroducing the original "noisy penumbra
+                    // edges" bug the dead zone exists to prevent because the
+                    // near-range solid-shadow path now traces up to 12 rays
+                    // per pixel (see rayQuality in main()), well above the 5
+                    // this classifier was originally tuned against -- a single
+                    // noisy sample's worth of disagreement, damped by the EMA,
+                    // still lands inside the dead zone (see the worked
+                    // examples this comment used to justify 0.25/0.15/4.0,
+                    // now 0.4/0.07/6.0 against the new sample counts).
+                    shadowDisagreementHistory = mix(historySample.w, shadowDisagreement, 0.4);
                     shadowAlpha =
-                        mix(0.08, 0.9, clamp((shadowDisagreementHistory - 0.15) * 4.0, 0.0, 1.0));
+                        mix(0.08, 0.9, clamp((shadowDisagreementHistory - 0.07) * 6.0, 0.0, 1.0));
                 }
                 shadowAlpha = max(shadowAlpha, fragFoliageFade.w);
                 solidFactor = mix(historySample.x, rawSolid, shadowAlpha);
