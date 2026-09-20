@@ -1407,8 +1407,24 @@ void Application::mainLoop() {
         lastFrameTime_ = now;
         if (pauseMenuOpen_) deltaTime = 0.0f;
         // Bound float phase precision without a discontinuity: every wind
-        // frequency completes an integer number of cycles in 128 seconds.
-        if (!freezeWind_) windTime_ = std::fmod(windTime_ + static_cast<double>(deltaTime), 128.0);
+        // frequency (RasterInstance.h's treeWind, fundamental 2*pi/128) completes
+        // an integer number of cycles in 128 seconds, and therefore also in any
+        // integer multiple of 128 -- so the wrap period itself can be widened
+        // without touching wind sway at all. It has to be: shaders/basic.frag's
+        // kCloudDrift (cloud UV scroll, driven by this same windTime.x) needs
+        // 128 seconds' worth of drift to land on a whole number of texture
+        // tiles too, or the sky/cloud-shadow pattern visibly snaps back at
+        // every wrap. 0.0045/0.0011 UV per second don't divide evenly into
+        // 128 (0.576 and 0.141 tiles) at any usable precision; 50x128 = 6400
+        // gives fine enough resolution to round to within 1% of the original
+        // tuned drift while landing exactly on 29 and 7 whole tiles -- see
+        // kCloudDrift's comment for the matching arithmetic. The extra
+        // headroom this adds to windTime.x's magnitude (ULP near 6400s is
+        // still under a millisecond) is far below what any wind frequency's
+        // phase could visibly show.
+        constexpr double kWindTimeWrapPeriod = 6400.0;
+        if (!freezeWind_)
+            windTime_ = std::fmod(windTime_ + static_cast<double>(deltaTime), kWindTimeWrapPeriod);
 
         input_->update();
         if (pauseMenuOpen_) updatePauseMenu();

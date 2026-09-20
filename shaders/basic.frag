@@ -256,7 +256,19 @@ float valueNoise2D(vec2 p) {
 // field exactly. Roughly aligned with the smoke/foliage wind direction
 // (+x dominant); ~1 world unit of shadow travel per second -- ambient
 // motion, not weather-front speed.
-const vec2 kCloudDrift = vec2(0.0045, 0.0011);
+//
+// Must be an exact multiple of 1/6400 (Application.cpp's windTime.x wrap
+// period) in each component, or the two modes disagree: this term is a
+// LINEAR function of a value (frame.windTime.x) that itself wraps back to
+// 0 every 6400 seconds of active play. If 6400 * kCloudDrift isn't a whole
+// number of texture tiles, the UV offset at t=6400 lands somewhere other
+// than its t=0 value, and both the sky and the ground cloud-shadow pattern
+// visibly snap backward at that instant -- reported 2026-09-20 as "the
+// cloud animation resets". 29/6400 and 7/6400 are the closest whole-tile
+// counts to the original 0.0045/0.0011 (within 1%), chosen once the wrap
+// period was widened to 6400 (50x128) specifically to give that resolution
+// -- see the wrap's own comment in Application.cpp.
+const vec2 kCloudDrift = vec2(29.0 / 6400.0, 7.0 / 6400.0);
 
 // One environment evaluation for both visible sky and reflection misses.
 // Colour is linear here; the final surface/sky output is tonemapped once.
