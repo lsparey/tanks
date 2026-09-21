@@ -174,13 +174,12 @@ int main(int argc, char** argv) {
         if (!view.empty() && !seed) seed = 7331;
         Application app(parseScreenshotRequest(argc, argv), profile, seed, view, originalTankModel, animateTracks, weaponPreview, valleyTerrain, terrainAttempts,
                         landform.value_or(MacroTerrain::Landform::Mixed), terrainResolution.value_or(257), *refinementPasses, showTerrainMenu,
-                        matchEnabled);
+                        matchEnabled, aiDifficulty);
         app.setTreeShadowMode(treeShadowMode);
         app.setGlobalIllumination(globalIllumination);
         app.setShadowPreview(shadowPreview,freezeWind);
         app.setDrivePreview(drivePreview);
         app.setMatchPreview(matchPreview);
-        app.setAiDifficulty(aiDifficulty);
         app.setTreeLodMode(treeLodMode);
         if (treeLodBenchmark) app.beginTreeLodBenchmark();
         app.run();

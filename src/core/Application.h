@@ -77,7 +77,7 @@ public:
                          bool valleyTerrain = false, uint32_t terrainAttempts = 1,
                          MacroTerrain::Landform landform = MacroTerrain::Landform::Mixed,
                          int terrainResolution = 257, int refinementPasses = 0, bool showTerrainMenu = false,
-                         bool matchEnabled = false);
+                         bool matchEnabled = false, float aiDifficulty = 1.0f);
     ~Application();
 
     Application(const Application&) = delete;
@@ -100,8 +100,6 @@ public:
     // ghosting/trails behind the moving tank -- in automated captures,
     // where desktop key injection is unavailable/unreliable.
     void setDrivePreview(bool enabled) { drivePreview_ = enabled; }
-    // Higher is easier (less opponent aim error) -- see OpponentAI::aimErrorRadians.
-    void setAiDifficulty(float difficulty) { aiDifficulty_ = difficulty; }
     // Deterministic full-match check in the style of setDrivePreview/
     // weaponPreview_: both tanks are AI-driven (see driveTankWithAI) with a
     // fixed timestep, for scripted regression/reproducibility captures.
@@ -125,9 +123,11 @@ private:
 
     void initialize(bool originalTankModel, bool animateTracks, bool weaponPreview,
                     bool valleyTerrain, uint32_t terrainAttempts, MacroTerrain::Landform landform,
-                    int terrainResolution, int refinementPasses, bool showTerrainMenu, bool matchEnabled);
+                    int terrainResolution, int refinementPasses, bool showTerrainMenu, bool matchEnabled,
+                    float aiDifficulty);
     bool selectTerrain(bool& valleyTerrain, MacroTerrain::Landform& landform,
-                       int& terrainResolution, int& refinementPasses, bool& matchEnabled);
+                       int& terrainResolution, int& refinementPasses, bool& matchEnabled,
+                       float& aiDifficulty);
     std::string menuTextInput_;
     void initWindow();
     void cleanup() noexcept;
@@ -448,6 +448,17 @@ private:
         float targetPower = 0.0f;
     };
     std::array<AiTurnState, 2> aiTurnState_;
+    // Seconds of continued driving still allowed for whoever just fired
+    // (the active combatant), reset to kPostFireDriveWindowSeconds each
+    // time a shot is recorded (see fireProjectile) and counted down once
+    // per frame regardless of which combatant is driving. Only matters
+    // during Phase::Resolving -- Phase::Turn's own movement is already
+    // unconditional -- so a shell that resolves quickly (the common single-
+    // shell case) rarely lets this run out before the turn ends anyway.
+    // Shared rather than per-combatant since only the active combatant can
+    // ever be mid-Resolving at a time.
+    static constexpr float kPostFireDriveWindowSeconds = 3.0f;
+    float postFireDriveWindow_ = 0.0f;
     bool weaponPreview_ = false;
     std::vector<TrackMark> trackMarks_;
     struct TrackTrailState {

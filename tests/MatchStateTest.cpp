@@ -71,12 +71,23 @@ int main() {
 
     // 3. Every mutator is a no-op outside its valid phase.
     {
-        // spendFuel: valid only in Turn.
+        // spendFuel: valid in Turn or Resolving (driving continues briefly
+        // after firing while a shell resolves -- see Application's
+        // postFireDriveWindow_), but not once the match is over.
         MatchState resolving;
         toResolving(resolving);
-        auto atResolving = snapshot(resolving);
+        float before = resolving.combatant(CombatantId::Player).fuelRemaining;
         resolving.spendFuel(5.0f);
-        require(snapshot(resolving) == atResolving, "spendFuel is a no-op in Resolving");
+        require(resolving.combatant(CombatantId::Player).fuelRemaining == before - 5.0f,
+                "spendFuel still applies in Resolving");
+
+        MatchState over;
+        toResolving(over);
+        over.applyDamage(CombatantId::Opponent, MatchState::kMaxHealth);
+        require(over.isGameOver(), "Test setup: match is over");
+        auto atGameOver = snapshot(over);
+        over.spendFuel(5.0f);
+        require(snapshot(over) == atGameOver, "spendFuel is a no-op once the match is over");
     }
     {
         // recordShotFired: valid only in Turn (already exercised landing in
@@ -342,9 +353,9 @@ int main() {
         float capacityBefore = m.combatant(CombatantId::Player).fuelCapacity;
         float remainingBefore = m.combatant(CombatantId::Player).fuelRemaining;
         m.collectPowerUp(CombatantId::Player, PowerUpType::MoreFuel);
-        require(m.combatant(CombatantId::Player).fuelCapacity == capacityBefore + 10.0f,
+        require(m.combatant(CombatantId::Player).fuelCapacity == capacityBefore + 20.0f,
                 "MoreFuel applies immediately to fuelCapacity");
-        require(m.combatant(CombatantId::Player).fuelRemaining == remainingBefore + 10.0f,
+        require(m.combatant(CombatantId::Player).fuelRemaining == remainingBefore + 20.0f,
                 "MoreFuel also tops up the current tank, usable this turn");
         require(m.combatant(CombatantId::Player).powerUps[static_cast<size_t>(PowerUpType::MoreFuel)] == 0,
                 "MoreFuel is never held in inventory");
@@ -412,8 +423,8 @@ int main() {
         m.collectPowerUp(CombatantId::Player, PowerUpType::IncreasedDamage);
         m.armPowerUp(PowerUpType::IncreasedDamage);
         m.consumeArmedPowerUp();
-        require(m.combatant(CombatantId::Player).damageMultiplier == 1.5f,
-                "IncreasedDamage scales this shot's damage");
+        require(m.combatant(CombatantId::Player).damageMultiplier == 2.0f,
+                "IncreasedDamage doubles this shot's damage");
         m.consumeArmedPowerUp();  // the next shot, with nothing newly armed
         require(m.combatant(CombatantId::Player).damageMultiplier == 1.0f,
                 "IncreasedDamage's bonus expires after one shot");

@@ -50,8 +50,9 @@ public:
     // for a first pass (a full 2*pi in-place pivot costs ~6.3 fuel out of
     // the default kDefaultFuelCapacity tank) -- revisit as real matches are
     // played; the first such revision raised the tank from 20 to 26 after
-    // play showed turns running dry ~30% too early.
-    static constexpr float kDefaultFuelCapacity = 26.0f;
+    // play showed turns running dry ~30% too early; the second raised it
+    // further, to 40, to try out a more generous starting budget.
+    static constexpr float kDefaultFuelCapacity = 40.0f;
     static constexpr float kFuelPerMeter = 1.0f;
     static constexpr float kFuelPerRadian = 1.0f;
     static float movementFuelCost(float forwardSpeed, float angularSpeed, float deltaTime) {
@@ -103,11 +104,13 @@ public:
     // Absent while in progress; the surviving combatant once the match ends.
     std::optional<CombatantId> winner() const;
 
-    // Valid only in Phase::Turn, on the active combatant. Negative amounts
-    // are treated as zero, and fuel clamps at zero rather than going
-    // negative -- reaching zero no longer changes phase (see
-    // Application's own fuel-remaining check before it allows driving);
-    // firing remains available regardless of remaining fuel.
+    // Valid in Phase::Turn or Phase::Resolving, on the active combatant --
+    // Resolving too because driving is allowed to continue briefly after
+    // firing while a shell is still in flight (see Application's
+    // postFireDriveWindow_). Negative amounts are treated as zero, and fuel
+    // clamps at zero rather than going negative -- reaching zero no longer
+    // changes phase (see Application's own fuel-remaining check before it
+    // allows driving); firing remains available regardless of remaining fuel.
     void spendFuel(float amount);
 
     // Valid only in Phase::Turn with a shell remaining: fires it, at any

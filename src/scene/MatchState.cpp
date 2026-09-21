@@ -17,7 +17,7 @@ std::optional<CombatantId> MatchState::winner() const {
 }
 
 void MatchState::spendFuel(float amount) {
-    if (phase_ != Phase::Turn) return;
+    if (phase_ != Phase::Turn && phase_ != Phase::Resolving) return;
     auto& active = combatants_[static_cast<size_t>(active_)];
     active.fuelRemaining = std::max(0.0f, active.fuelRemaining - std::max(0.0f, amount));
 }
@@ -61,8 +61,8 @@ void MatchState::collectPowerUp(CombatantId id, PowerUpType type) {
         case PowerUpType::MoreFuel:
             // Both the tank and the gauge: a fuel crate is fuel you can use
             // right now, not just a bigger tank next turn.
-            c.fuelCapacity += 10.0f;
-            c.fuelRemaining += 10.0f;
+            c.fuelCapacity += 20.0f;
+            c.fuelRemaining += 20.0f;
             break;
         case PowerUpType::TighterAccuracy:
             c.accuracyBonus += 0.5f;
@@ -96,7 +96,7 @@ void MatchState::consumeArmedPowerUp() {
     --count;
     switch (type) {
         case PowerUpType::IncreasedDamage:
-            active.damageMultiplier = 1.5f;
+            active.damageMultiplier = 2.0f;
             break;
         case PowerUpType::LargerSplash:
             active.splashRadiusMultiplier = 1.5f;

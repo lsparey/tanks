@@ -9,8 +9,9 @@
 #include <GLFW/glfw3.h>
 
 bool Application::selectTerrain(bool& valleyTerrain, MacroTerrain::Landform& landform,
-                                int& terrainResolution, int& refinementPasses, bool& matchEnabled) {
-    constexpr float width = 1024, height = 720;
+                                int& terrainResolution, int& refinementPasses, bool& matchEnabled,
+                                float& aiDifficulty) {
+    constexpr float width = 1024, height = 810;
     struct Mode { const char* title; const char* description; int erosion, passes; };
     constexpr Mode modes[] = {
         {"ORIGINAL TERRAIN - FAST", "CLASSIC HEIGHTMAP. NO EROSION SIMULATION.", 257, 0},
@@ -34,11 +35,17 @@ bool Application::selectTerrain(bool& valleyTerrain, MacroTerrain::Landform& lan
         {"FREEROAM", "DRIVE AND EXPLORE. NO OPPONENT AI OR TURN RULES."},
         {"1V1 MATCH", "TURN-BASED DUEL. FUEL, AIMING, DAMAGE, POWER-UPS."},
     };
+    struct DifficultyOption { const char* title; const char* description; float value; };
+    constexpr DifficultyOption difficulties[] = {
+        {"EASY", "MORE AIM ERROR", 0.5f},
+        {"MEDIUM", "BALANCED (DEFAULT)", 1.0f},
+        {"HARD", "TIGHT AIM + POWER-UPS", 2.5f},
+    };
     struct Rect {
         float x, y, w, h;
         bool contains(float px, float py) const { return px >= x && px < x+w && py >= y && py < y+h; }
     };
-    constexpr int kControlCount = 9;
+    constexpr int kControlCount = 12;
     std::array<Rect, kControlCount> controls{};
     for (int i = 0; i < 2; ++i) controls[i] = {232, 118.f + i * 56, 560, 48};
     // LANDFORM/SEED row sits right below the terrain-mode buttons above.
@@ -48,13 +55,15 @@ bool Application::selectTerrain(bool& valleyTerrain, MacroTerrain::Landform& lan
     // MATCH MODE buttons: same shape as the terrain-mode buttons above,
     // stacked below the LANDFORM/SEED row.
     for (int i = 0; i < 2; ++i) controls[5 + i] = {232, 358.f + i * 56, 560, 48};
-    controls[7] = {232, 506, 272, 44};
-    controls[8] = {688, 506, 104, 44};
+    // DIFFICULTY buttons: three across, same total width as the rows above.
+    for (int i = 0; i < 3; ++i) controls[7 + i] = {232 + i * 192.f, 482, 176, 44};
+    controls[10] = {232, 592, 272, 44};
+    controls[11] = {688, 592, 104, 44};
     // The menu opens on the fast/original terrain (no erosion simulation,
-    // near-instant load) and 1v1 Match, regardless of the CLI flags (which
-    // only automation runs set anyway). Advanced terrain and freeroam are
-    // each one click away.
-    int selected = 0, focus = 7, form = 0, matchModeSelected = 1;
+    // near-instant load), 1v1 Match and Medium difficulty, regardless of
+    // the CLI flags (which only automation runs set anyway). Advanced
+    // terrain, freeroam and the other difficulties are each one click away.
+    int selected = 0, focus = 10, form = 0, matchModeSelected = 1, difficultySelected = 1;
     std::string seed = std::to_string(worldSeed_);
     bool selectSeed = false, mouseWasDown = false;
     std::array<bool, GLFW_KEY_LAST + 1> keys{};
@@ -104,6 +113,7 @@ bool Application::selectTerrain(bool& valleyTerrain, MacroTerrain::Landform& lan
         if (activated == 4) { seed = std::to_string(std::random_device{}()); selectSeed = false; }
         if (activated == 5) matchModeSelected = 0;
         if (activated == 6) matchModeSelected = 1;
+        if (activated >= 7 && activated <= 9 && matchModeSelected == 1) difficultySelected = activated - 7;
         if (focus == 3) {
             if (key(GLFW_KEY_A) && (glfwGetKey(window_, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS ||
                                    glfwGetKey(window_, GLFW_KEY_RIGHT_CONTROL) == GLFW_PRESS)) selectSeed = true;
@@ -121,14 +131,15 @@ bool Application::selectTerrain(bool& valleyTerrain, MacroTerrain::Landform& lan
         uint32_t parsedSeed = 0;
         auto parsed = std::from_chars(seed.data(), seed.data() + seed.size(), parsedSeed);
         bool validSeed = parsed.ec == std::errc{} && parsed.ptr == seed.data() + seed.size();
-        if (activated == 8) { glfwSetWindowShouldClose(window_, GLFW_TRUE); break; }
-        if (activated == 7 && validSeed) {
+        if (activated == 11) { glfwSetWindowShouldClose(window_, GLFW_TRUE); break; }
+        if (activated == 10 && validSeed) {
             valleyTerrain = selected != 0;
             terrainResolution = modes[selected].erosion;
             refinementPasses = modes[selected].passes;
             landform = forms[form];
             worldSeed_ = parsedSeed;
             matchEnabled = matchModeSelected == 1;
+            aiDifficulty = difficulties[difficultySelected].value;
             glfwSetCharCallback(window_, nullptr);
             return true;
         }
@@ -153,8 +164,10 @@ bool Application::selectTerrain(bool& valleyTerrain, MacroTerrain::Landform& lan
             text("SELECT TERRAIN", 232, 52, 2.2f, white);
             text("ORIGINAL IS FASTEST. ADVANCED SIMULATES EROSION AND WATER.", 232, 84, 1.2f, muted);
             text("MATCH MODE", 232, 340, 1.5f, white);
+            text("DIFFICULTY", 232, 464, 1.5f, white);
             for (int i = 0; i < kControlCount; ++i) {
-                bool disabled = (i == 2 && selected == 0) || (i == 7 && !validSeed);
+                bool disabled = (i == 2 && selected == 0) || (i == 10 && !validSeed) ||
+                                ((i == 7 || i == 8 || i == 9) && matchModeSelected == 0);
                 Rect r = controls[i];
                 glm::vec3 border = !disabled && focus == i ? accent : glm::vec3(.15f,.17f,.19f);
                 quad(r, border);
@@ -170,6 +183,12 @@ bool Application::selectTerrain(bool& valleyTerrain, MacroTerrain::Landform& lan
                     text(matchModes[m].title,r.x+18,r.y+9,1.5f,disabled ? muted : (matchModeSelected == m ? accent : white));
                     text(matchModes[m].description,r.x+18,r.y+27,1.1f,muted);
                 }
+                if (i >= 7 && i <= 9) {
+                    int d = i - 7;
+                    if (difficultySelected == d) quad({r.x+1,r.y+1,4,r.h-2},accent);
+                    text(difficulties[d].title,r.x+16,r.y+9,1.3f,disabled ? muted : (difficultySelected == d ? accent : white));
+                    text(difficulties[d].description,r.x+16,r.y+27,0.9f,muted);
+                }
             }
             text("LANDFORM",232,232,1.1f,muted);
             text(selected == 0 ? "NOT USED" : formNames[form],246,263,1.4f,selected == 0 ? muted : white);
@@ -178,8 +197,8 @@ bool Application::selectTerrain(bool& valleyTerrain, MacroTerrain::Landform& lan
             text(seed.empty() ? "-" : seed,520,263,1.4f,white);
             text("RANDOM",712,264,1.3f,white);
             text(validSeed ? "TAB / ARROWS: FOCUS   ENTER: ACTIVATE   ESC: QUIT" : "ENTER A SEED FROM 0 TO 4294967295",232,300,1.2f,validSeed ? muted : warn);
-            text("START GAME",250,520,1.5f,validSeed ? accent : muted);
-            text("QUIT",723,520,1.5f,white);
+            text("START GAME",250,606,1.5f,validSeed ? accent : muted);
+            text("QUIT",723,606,1.5f,white);
         });
         glfwWaitEventsTimeout(1.0 / 30.0);
     }

@@ -288,12 +288,12 @@ Application::Application(std::optional<ScreenshotRequest> screenshotRequest, boo
                          std::optional<uint32_t> worldSeed, std::string referenceView,
                          bool originalTankModel, bool animateTracks, bool weaponPreview,
                          bool valleyTerrain, uint32_t terrainAttempts, MacroTerrain::Landform landform, int terrainResolution, int refinementPasses, bool showTerrainMenu,
-                         bool matchEnabled)
+                         bool matchEnabled, float aiDifficulty)
     : worldSeed_(worldSeed ? *worldSeed : std::random_device{}()),
       referenceView_(std::move(referenceView)), performanceReporting_(performanceReporting),
       screenshotRequest_(std::move(screenshotRequest)) {
     try {
-        initialize(originalTankModel, animateTracks, weaponPreview, valleyTerrain, terrainAttempts, landform, terrainResolution, refinementPasses, showTerrainMenu, matchEnabled);
+        initialize(originalTankModel, animateTracks, weaponPreview, valleyTerrain, terrainAttempts, landform, terrainResolution, refinementPasses, showTerrainMenu, matchEnabled, aiDifficulty);
     } catch (...) {
         cleanup();
         throw;
@@ -302,7 +302,7 @@ Application::Application(std::optional<ScreenshotRequest> screenshotRequest, boo
 
 void Application::initialize(bool originalTankModel, bool animateTracks, bool weaponPreview,
                              bool valleyTerrain, uint32_t terrainAttempts, MacroTerrain::Landform landform, int terrainResolution, int refinementPasses, bool showTerrainMenu,
-                             bool matchEnabled) {
+                             bool matchEnabled, float aiDifficulty) {
     auto loadingStart = std::chrono::steady_clock::now();
     weaponPreview_ = weaponPreview;
     initWindow();
@@ -374,15 +374,17 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
         tonemapPass_->updateSourceDescriptor(i, taaHistory_->imageView(i), taaHistory_->sampler());
     }
     if (showTerrainMenu) {
-        if (!selectTerrain(valleyTerrain, landform, terrainResolution, refinementPasses, matchEnabled)) return;
+        if (!selectTerrain(valleyTerrain, landform, terrainResolution, refinementPasses, matchEnabled, aiDifficulty)) return;
         // Time spent choosing settings is not loading time.
         loadingStart = std::chrono::steady_clock::now();
     }
-    // Either the menu's MATCH MODE choice (above) or, with no menu, the
-    // CLI --match flag passed straight through from main.cpp -- exactly one
-    // assignment point, so nothing can silently overwrite the other (see
-    // matchEnabled_'s own comment for why this used to be a footgun).
+    // Either the menu's MATCH MODE/DIFFICULTY choice (above) or, with no
+    // menu, the CLI --match/--ai-difficulty flags passed straight through
+    // from main.cpp -- exactly one assignment point each, so nothing can
+    // silently overwrite the other (see matchEnabled_'s own comment for why
+    // this used to be a footgun).
     matchEnabled_ = matchEnabled;
+    aiDifficulty_ = aiDifficulty;
     std::cout << "World seed: " << worldSeed_ << '\n';
     // Show the loading bar before textures, terrain and tank assets load so
     // the window remains responsive during the expensive
@@ -1406,6 +1408,10 @@ void Application::mainLoop() {
         float deltaTime = (weaponPreview_ || shadowPreview_ || drivePreview_ || matchPreview_) ? 1.0f/60.0f : static_cast<float>(now - lastFrameTime_);
         lastFrameTime_ = now;
         if (pauseMenuOpen_) deltaTime = 0.0f;
+        // Counts down once per frame regardless of which combatant is
+        // driving (see its own comment in Application.h); deltaTime is
+        // already zeroed above while paused, so this naturally pauses too.
+        if (postFireDriveWindow_ > 0.0f) postFireDriveWindow_ = std::max(0.0f, postFireDriveWindow_ - deltaTime);
         // Bound float phase precision without a discontinuity: every wind
         // frequency (RasterInstance.h's treeWind, fundamental 2*pi/128) completes
         // an integer number of cycles in 128 seconds, and therefore also in any
@@ -1578,10 +1584,14 @@ void Application::mainLoop() {
             // Driving further requires actual fuel remaining -- reaching
             // zero no longer changes phase (firing stays available either
             // way), so this is the only thing that stops movement once
-            // fuel runs out.
+            // fuel runs out. Also allowed briefly into Resolving (see
+            // postFireDriveWindow_'s own comment): a shot no longer freezes
+            // the tank in place the instant it's fired.
             bool driveEnabled = playerTurnActive &&
-                (!matchEnabled_ || (matchState_.phase() == Phase::Turn &&
-                                     matchState_.combatant(CombatantId::Player).fuelRemaining > 0.0f));
+                (!matchEnabled_ ||
+                 ((matchState_.phase() == Phase::Turn ||
+                   (matchState_.phase() == Phase::Resolving && postFireDriveWindow_ > 0.0f)) &&
+                  matchState_.combatant(CombatantId::Player).fuelRemaining > 0.0f));
             // The opponent is a moving obstacle once item 7 gives it real
             // driving -- appended fresh each frame (unlike the static
             // trees/rocks in obstacles_) rather than folded into it.
@@ -2999,14 +3009,32 @@ void Application::driveTankWithAI(Tank& self, Tank& opponent, CombatantId selfId
     // MatchState's Phase no longer distinguishes "still driving" from
     // "ready to aim" (see PLAN.md's "fire at any time" design change) --
     // the AI keeps its own drive-then-aim sequencing via turnState.arrived
-    // rather than relying on phase() for it.
-    if (matchState_.phase() == Phase::Turn && !turnState.arrived) {
+    // rather than relying on phase() for it. Driving is also allowed
+    // briefly into Resolving (see postFireDriveWindow_'s own comment): a
+    // shot no longer freezes the tank in place the instant it's fired, so
+    // this combatant can reposition once more before its turn actually
+    // ends (see the fire branch below, which re-clears `arrived` for
+    // exactly this).
+    bool canDriveThisFrame = matchState_.phase() == Phase::Turn ||
+        (matchState_.phase() == Phase::Resolving && postFireDriveWindow_ > 0.0f);
+    if (canDriveThisFrame && !turnState.arrived) {
         if (!turnState.moveTargetSet) {
             std::vector<glm::vec2> aliveCrates;
+            std::vector<PowerUpType> aliveCrateTypes;
             aliveCrates.reserve(boxes_.size());
-            for (const auto& box : boxes_)
-                if (box.alive) aliveCrates.push_back({box.position.x, box.position.z});
-            turnState.moveTarget = OpponentAI::chooseMoveTarget(selfXZ, opponentXZ, aliveCrates);
+            aliveCrateTypes.reserve(boxes_.size());
+            for (const auto& box : boxes_) {
+                if (box.alive) {
+                    aliveCrates.push_back({box.position.x, box.position.z});
+                    aliveCrateTypes.push_back(box.powerUp);
+                }
+            }
+            const auto& selfForTargeting = matchState_.combatant(selfId);
+            float selfFuelFraction = selfForTargeting.fuelCapacity > 0.0f
+                                          ? selfForTargeting.fuelRemaining / selfForTargeting.fuelCapacity
+                                          : 0.0f;
+            turnState.moveTarget = OpponentAI::chooseMoveTarget(
+                selfXZ, opponentXZ, aliveCrates, 45.0f, 40.0f, aliveCrateTypes, selfFuelFraction);
             turnState.moveTargetSet = true;
         }
         glm::vec2 toTarget = turnState.moveTarget - selfXZ;
@@ -3031,11 +3059,48 @@ void Application::driveTankWithAI(Tank& self, Tank& opponent, CombatantId selfId
     }
 
     if (matchState_.phase() == Phase::Turn && turnState.arrived) {
+        // A small fixed elevation (not aimed/solved) clears minor terrain
+        // right in front of the muzzle -- this game's design already
+        // commits range to shot power, not elevation (see PLAN.md's design
+        // decisions and item 4's landing-distance table), so this is a
+        // terrain-clearance margin, not a second aimed axis. Declared here
+        // (rather than after the aim-solve block below) so the power solve
+        // can account for it -- see solvePowerForDistance's own comment for
+        // why solving as if this were a level (zero-elevation) shot was a
+        // large, systematic overshoot under this game's weak gravity.
+        constexpr float kAiElevationTarget = 0.0523599f;  // ~3 degrees
+
         if (!turnState.aimSolved) {
+            // Arm whatever inventory power-up it's holding before solving
+            // this shot, the same as the player's manual `V` cycling
+            // (Application.cpp's playerControls handling) -- otherwise
+            // crates the AI drives over and collects just sit unused.
+            if (!matchState_.combatant(selfId).armedPowerUp) {
+                static constexpr std::array<PowerUpType, 3> kArmableTypes = {
+                    PowerUpType::IncreasedDamage, PowerUpType::LargerSplash, PowerUpType::AimAssist,
+                };
+                const auto& selfPowerUps = matchState_.combatant(selfId);
+                for (PowerUpType candidate : kArmableTypes) {
+                    if (selfPowerUps.powerUps[static_cast<size_t>(candidate)] > 0) {
+                        matchState_.armPowerUp(candidate);
+                        break;
+                    }
+                }
+            }
             float horizontalDistance = glm::length(opponentXZ - selfXZ);
-            float muzzleHeight = self.muzzleWorldPosition().y - self.position().y;
+            // Vertical drop from the muzzle to the target's own ground
+            // height, not just the muzzle's height above the shooter's own
+            // hull -- a shooter and target sitting at different terrain
+            // elevations (routine on hilly ground) otherwise get a
+            // systematically wrong power solve: too little power when the
+            // target is downhill, too much when it's uphill. May be
+            // negative (target above the muzzle); solvePowerForDistance
+            // handles that as long as kAiElevationTarget's fixed upward
+            // angle alone can still cover it.
+            float dropHeight = self.muzzleWorldPosition().y - opponent.position().y;
             turnState.targetPower = OpponentAI::solvePowerForDistance(
-                horizontalDistance, muzzleHeight, Projectile::kGravity, Tank::kMinShotSpeed, Tank::kMaxShotSpeed);
+                horizontalDistance, dropHeight, kAiElevationTarget, Projectile::kGravity,
+                Tank::kMinShotSpeed, Tank::kMaxShotSpeed);
             float error = OpponentAI::aimErrorRadians(
                 aiDifficulty_, matchState_.combatant(selfId).accuracyBonus);
             std::uniform_real_distribution<float> errorDist(-error, error);
@@ -3046,12 +3111,6 @@ void Application::driveTankWithAI(Tank& self, Tank& opponent, CombatantId selfId
             turnState.targetTurretYaw = std::remainder(desiredWorldYaw - hullYaw, kTwoPi);
             turnState.aimSolved = true;
         }
-        // A small fixed elevation (not aimed/solved) clears minor terrain
-        // right in front of the muzzle -- this game's design already
-        // commits range to shot power, not elevation (see PLAN.md's design
-        // decisions and item 4's landing-distance table), so this is a
-        // terrain-clearance margin, not a second aimed axis.
-        constexpr float kAiElevationTarget = 0.0523599f;  // ~3 degrees
 
         float yawError = std::remainder(turnState.targetTurretYaw - self.turretYaw(), kTwoPi);
         constexpr float kYawTolerance = 0.02f;
@@ -3082,15 +3141,20 @@ void Application::driveTankWithAI(Tank& self, Tank& opponent, CombatantId selfId
     selfObstacles.push_back({opponentXZ, opponentFootprintRadius_});
     self.update(controls, deltaTime, *terrain_, selfObstacles, boundaryHalfExtent_, selfWadeDepth);
 
-    if (matchState_.phase() != Phase::Turn) {
-        // Resolving (or the match just ended) -- nothing left to decide
-        // this frame.
-    } else if (!turnState.arrived) {
+    if (canDriveThisFrame && !turnState.arrived) {
         matchState_.spendFuel(MatchState::movementFuelCost(
             self.signedSpeed(), self.angularSpeed(), deltaTime));
-    } else if (turretAligned && elevationAligned && powerAligned) {
+    } else if (matchState_.phase() == Phase::Turn && turnState.arrived &&
+               turretAligned && elevationAligned && powerAligned) {
         fireProjectile(self, selfId);
         turnState.aimSolved = false;
+        // Re-open the movement phase for the post-fire driving window (see
+        // postFireDriveWindow_'s own comment) -- next frame this combatant
+        // is Resolving with a fresh window, so it needs `arrived` cleared
+        // to pick a new move target and drive again instead of sitting
+        // idle until the shell settles.
+        turnState.arrived = false;
+        turnState.moveTargetSet = false;
     }
 }
 
@@ -3099,6 +3163,7 @@ void Application::restartMatch() {
     tank_->placeAt(playerSpawnPosition_, playerSpawnForward_, *terrain_);
     if (hasOpponent_) opponentTank_->placeAt(opponentSpawnPosition_, opponentSpawnForward_, *terrain_);
     aiTurnState_ = {};
+    postFireDriveWindow_ = 0.0f;
     projectiles_.clear();
     boxes_.clear();
     spawnBoxes();
@@ -3361,7 +3426,10 @@ void Application::fireProjectile(Tank& firingTank, CombatantId firer) {
     // stable; moving it backward read as a zoom rather than firing impact.
     firingTank.applyGunRecoil(firingTank.shotPower());
 
-    if (feedsMatchState) matchState_.recordShotFired();
+    if (feedsMatchState) {
+        matchState_.recordShotFired();
+        postFireDriveWindow_ = kPostFireDriveWindowSeconds;
+    }
 }
 
 void Application::spawnGroundScorch(glm::vec3 point) {

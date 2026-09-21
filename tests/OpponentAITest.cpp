@@ -1,5 +1,7 @@
 #include "scene/OpponentAI.h"
+#include "scene/Projectile.h"
 
+#include <cmath>
 #include <stdexcept>
 #include <vector>
 
@@ -8,6 +10,29 @@ void require(bool condition, const char* message) {
 }
 
 bool close(glm::vec2 a, glm::vec2 b) { return glm::length(a - b) < 1e-4f; }
+
+// Independently verifies solvePowerForDistance's closed-form algebra by
+// numerically integrating the same ballistic motion Projectile uses (see
+// tests/ProjectileTest.cpp's own landingDistance()), rather than
+// re-deriving the same formula a second time -- that would just duplicate
+// whatever bug the derivation had, not catch it.
+float landingDistance(float speed, float dropHeight, float elevationRadians) {
+    Projectile shell;
+    shell.position = {0.0f, dropHeight, 0.0f};
+    shell.previousPosition = shell.position;
+    shell.velocity = {0.0f, speed * std::sin(elevationRadians), speed * std::cos(elevationRadians)};
+    shell.lifetimeRemaining = 1e6f;
+    constexpr float kStep = 1.0f / 240.0f;
+    float simulated = 0.0f;
+    while (shell.position.y > 0.0f) {
+        shell.update(kStep);
+        simulated += kStep;
+        if (simulated > 300.0f) throw std::runtime_error("shell did not land within a bounded simulation window");
+    }
+    float t = shell.previousPosition.y / (shell.previousPosition.y - shell.position.y);
+    glm::vec3 landing = glm::mix(shell.previousPosition, shell.position, t);
+    return glm::length(glm::vec2(landing.x, landing.z));
+}
 
 int main() {
     // chooseMoveTarget: no crates, far from the player -> close distance to
@@ -35,22 +60,76 @@ int main() {
         glm::vec2 target = OpponentAI::chooseMoveTarget({0, 0}, {50, 0}, crates, 20.0f, 40.0f);
         require(close(target, {10, 0}), "Out-of-range crate is ignored, falls back to closing distance");
     }
+    // Fuel-aware crate skip: a MoreFuel crate is skipped once selfFuelFraction
+    // is above threshold, when crate types are provided, leaving a farther
+    // non-fuel crate as the target instead.
+    {
+        std::vector<glm::vec2> crates = {{10, 0}, {20, 0}};
+        std::vector<PowerUpType> types = {PowerUpType::MoreFuel, PowerUpType::IncreasedDamage};
+        glm::vec2 target = OpponentAI::chooseMoveTarget({0, 0}, {200, 0}, crates, 45.0f, 40.0f, types, 0.8f);
+        require(close(target, {20, 0}), "A MoreFuel crate is skipped when fuel is already plentiful");
+    }
+    // ...but still sought when fuel is low.
+    {
+        std::vector<glm::vec2> crates = {{10, 0}, {20, 0}};
+        std::vector<PowerUpType> types = {PowerUpType::MoreFuel, PowerUpType::IncreasedDamage};
+        glm::vec2 target = OpponentAI::chooseMoveTarget({0, 0}, {200, 0}, crates, 45.0f, 40.0f, types, 0.2f);
+        require(close(target, {10, 0}), "A MoreFuel crate is still sought when fuel is low");
+    }
+    // ...and sought regardless of fuel when no crate types are given (the
+    // default), matching the original nearest-distance-only behavior.
+    {
+        std::vector<glm::vec2> crates = {{10, 0}, {20, 0}};
+        glm::vec2 target = OpponentAI::chooseMoveTarget({0, 0}, {200, 0}, crates, 45.0f, 40.0f, {}, 0.8f);
+        require(close(target, {10, 0}), "Without crate types, the nearest crate is always chosen");
+    }
 
     // solvePowerForDistance: monotonic in distance, clamped at both ends --
-    // mirrors item 4's own landing-distance monotonicity tests.
+    // mirrors item 4's own landing-distance monotonicity tests. Elevation
+    // 0 exactly reproduces the original level-shot algebra.
     {
-        constexpr float kMuzzleHeight = 1.5f, kGravity = 0.3f, kMinSpeed = 4.5f, kMaxSpeed = 45.0f;
+        constexpr float kDropHeight = 1.5f, kElevation = 0.0f, kGravity = 0.3f, kMinSpeed = 4.5f, kMaxSpeed = 45.0f;
         float previous = -1.0f;
         for (float distance : {5.0f, 20.0f, 50.0f, 90.0f, 140.0f}) {
-            float power = OpponentAI::solvePowerForDistance(distance, kMuzzleHeight, kGravity, kMinSpeed, kMaxSpeed);
+            float power = OpponentAI::solvePowerForDistance(distance, kDropHeight, kElevation, kGravity, kMinSpeed, kMaxSpeed);
             require(power >= 0.0f && power <= 1.0f, "Solved power stays within [0, 1]");
             require(power > previous, "Solved power is strictly monotonic in distance");
             previous = power;
         }
-        require(OpponentAI::solvePowerForDistance(0.0f, kMuzzleHeight, kGravity, kMinSpeed, kMaxSpeed) == 0.0f,
+        require(OpponentAI::solvePowerForDistance(0.0f, kDropHeight, kElevation, kGravity, kMinSpeed, kMaxSpeed) == 0.0f,
                 "A target at zero distance clamps to minimum power");
-        require(OpponentAI::solvePowerForDistance(10000.0f, kMuzzleHeight, kGravity, kMinSpeed, kMaxSpeed) == 1.0f,
+        require(OpponentAI::solvePowerForDistance(10000.0f, kDropHeight, kElevation, kGravity, kMinSpeed, kMaxSpeed) == 1.0f,
                 "A target far beyond the reachable range clamps to maximum power");
+    }
+    // At a fixed non-level elevation (the AI's actual fired elevation --
+    // see kAiElevationTarget), the solved speed must still land at
+    // (approximately) the requested horizontal distance -- this is the
+    // exact bug that made Hard-mode shots sail over the player: solving as
+    // if elevation were 0 while actually firing a few degrees up. Distances
+    // are chosen to keep the required speed inside [kMinSpeed, kMaxSpeed]
+    // (unclamped) for every dropHeight, so this isolates the algebra from
+    // the separate, expected min/max-power clamping tested above.
+    {
+        constexpr float kElevation = 0.0523599f;  // ~3 degrees, matches kAiElevationTarget
+        constexpr float kGravity = 0.3f, kMinSpeed = 4.5f, kMaxSpeed = 45.0f;
+        auto checkLands = [&](float dropHeight, float distance) {
+            float power = OpponentAI::solvePowerForDistance(distance, dropHeight, kElevation, kGravity, kMinSpeed, kMaxSpeed);
+            float speed = kMinSpeed + power * (kMaxSpeed - kMinSpeed);
+            float actual = landingDistance(speed, dropHeight, kElevation);
+            require(std::abs(actual - distance) < 0.5f,
+                    "Solved power lands within half a unit of the requested distance at a fixed elevation");
+        };
+        for (float dropHeight : {1.5f, 3.0f}) {
+            for (float distance : {30.0f, 50.0f, 80.0f}) checkLands(dropHeight, distance);
+        }
+        for (float distance : {50.0f, 80.0f}) checkLands(6.0f, distance);
+    }
+    // A target sitting too far above the muzzle for the fixed upward
+    // elevation alone to ever reach clamps to maximum power rather than
+    // computing a nonsensical (negative/NaN) required speed.
+    {
+        float power = OpponentAI::solvePowerForDistance(5.0f, -100.0f, 0.0523599f, 0.3f, 4.5f, 45.0f);
+        require(power == 1.0f, "An unreachably elevated target clamps to maximum power");
     }
 
     // aimErrorRadians: shrinks with difficulty and accuracyBonus, floored at zero.

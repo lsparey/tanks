@@ -7,15 +7,20 @@ namespace OpponentAI {
 
 glm::vec2 chooseMoveTarget(glm::vec2 myPosition, glm::vec2 playerPosition,
                             std::span<const glm::vec2> aliveCrates,
-                            float seekRadius, float engagementRange) {
+                            float seekRadius, float engagementRange,
+                            std::span<const PowerUpType> crateTypes, float selfFuelFraction) {
+    constexpr float kFuelSkipThreshold = 0.6f;
     const glm::vec2* nearestCrate = nullptr;
     float nearestCrateDistanceSq = seekRadius * seekRadius;
-    for (const auto& crate : aliveCrates) {
-        glm::vec2 delta = crate - myPosition;
+    for (size_t i = 0; i < aliveCrates.size(); ++i) {
+        if (i < crateTypes.size() && crateTypes[i] == PowerUpType::MoreFuel &&
+            selfFuelFraction > kFuelSkipThreshold)
+            continue;
+        glm::vec2 delta = aliveCrates[i] - myPosition;
         float distanceSq = glm::dot(delta, delta);
         if (distanceSq < nearestCrateDistanceSq) {
             nearestCrateDistanceSq = distanceSq;
-            nearestCrate = &crate;
+            nearestCrate = &aliveCrates[i];
         }
     }
     if (nearestCrate) return *nearestCrate;
@@ -27,10 +32,13 @@ glm::vec2 chooseMoveTarget(glm::vec2 myPosition, glm::vec2 playerPosition,
     return playerPosition - direction * engagementRange;
 }
 
-float solvePowerForDistance(float horizontalDistance, float muzzleHeight, float gravity,
+float solvePowerForDistance(float horizontalDistance, float dropHeight, float elevationRadians, float gravity,
                             float minShotSpeed, float maxShotSpeed) {
-    float fallTime = std::sqrt(std::max(0.0f, 2.0f * muzzleHeight / std::max(gravity, 1e-4f)));
-    float requiredSpeed = fallTime > 1e-4f ? horizontalDistance / fallTime : maxShotSpeed;
+    float cosElevation = std::cos(elevationRadians);
+    float effectiveDrop = dropHeight + horizontalDistance * std::tan(elevationRadians);
+    if (effectiveDrop <= 1e-4f || cosElevation <= 1e-4f) return 1.0f;  // unreachable at this elevation: max power
+    float requiredSpeed = horizontalDistance *
+        std::sqrt(std::max(gravity, 1e-4f) / (2.0f * cosElevation * cosElevation * effectiveDrop));
     float range = std::max(maxShotSpeed - minShotSpeed, 1e-4f);
     return std::clamp((requiredSpeed - minShotSpeed) / range, 0.0f, 1.0f);
 }
