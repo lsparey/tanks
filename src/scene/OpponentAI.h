@@ -35,11 +35,20 @@ namespace OpponentAI {
 // while a more impactful crate might be reachable instead. An empty span
 // (the default) disables this and falls back to pure nearest-distance,
 // matching the original behavior exactly.
+//
+// A crate within `opponentClearance` of the player is skipped entirely
+// (never targeted), even if it's the nearest one -- this function has no
+// obstacle avoidance, so a straight line to a crate sitting right next to
+// the player is a straight line into the player's own hull, which the
+// collision system then blocks; without this, the AI can get wedged
+// against the player, triggering repeated stuck-recovery and eventually
+// firing from point-blank range, where tiny position noise swings the
+// bearing wildly and even a perfect solver looks like it's aiming wrong.
 glm::vec2 chooseMoveTarget(glm::vec2 myPosition, glm::vec2 playerPosition,
                             std::span<const glm::vec2> aliveCrates,
                             float seekRadius = 45.0f, float engagementRange = 40.0f,
                             std::span<const PowerUpType> crateTypes = {},
-                            float selfFuelFraction = 0.0f);
+                            float selfFuelFraction = 0.0f, float opponentClearance = 8.0f);
 
 // Ballistic solve for a shot fired at a fixed `elevationRadians` -- this
 // game's design commits range to shot power, not elevation (this AI never

@@ -1,7 +1,10 @@
 #pragma once
 
 #include <functional>
+#include <optional>
+#include <random>
 #include <span>
+#include <utility>
 #include "TerrainWater.h"
 #include "CollisionSystem.h"
 
@@ -71,4 +74,22 @@ void validate(const Settings&);
 // no such cell exists. Throws if `result` isn't an accepted route (the same
 // precondition Reservation's constructor enforces).
 std::optional<Spawn> secondarySpawn(const Result& result, const TerrainSurface& ground);
+
+// Picks two spawns uniformly at random from the accepted result's component
+// (among its fully-clear, i.e. flags==0, cells), at least `minimumSeparation`
+// apart -- unlike analyze()'s own single deterministic centroid-nearest
+// candidate and secondarySpawn()'s single deterministic route-far-end
+// candidate, both always the same for a given terrain shape, this is for
+// callers that want spawn placement to vary between matches on the same
+// terrain. Each returned Spawn faces the other. Bounded random sampling
+// (maxAttempts pairs), not exhaustive over all pairs, so this can return
+// nullopt even when a valid pair technically exists but wasn't hit within
+// the attempt budget -- fine for its purpose (spawn variety, not a hard
+// guarantee); callers should fall back to analyze()'s own spawn +
+// secondarySpawn() in that case, both unaffected by this function. Also
+// nullopt if `result` isn't an accepted route or its component has fewer
+// than two clear cells.
+std::optional<std::pair<Spawn, Spawn>> randomSpawnPair(const Result& result, const TerrainSurface& ground,
+                                                        std::mt19937& rng, double minimumSeparation,
+                                                        int maxAttempts = 200);
 } // namespace TerrainPlayability

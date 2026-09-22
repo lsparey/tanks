@@ -60,6 +60,22 @@ int main() {
         glm::vec2 target = OpponentAI::chooseMoveTarget({0, 0}, {50, 0}, crates, 20.0f, 40.0f);
         require(close(target, {10, 0}), "Out-of-range crate is ignored, falls back to closing distance");
     }
+    // A crate sitting too close to the player is skipped entirely, even
+    // though it's the nearest one -- approaching it would mean driving into
+    // the player's own collision footprint. Falls back to the farther,
+    // clear crate instead.
+    {
+        std::vector<glm::vec2> crates = {{5, 0}, {-8, 0}};
+        glm::vec2 target = OpponentAI::chooseMoveTarget({0, 0}, {6, 0}, crates, 45.0f, 40.0f, {}, 0.0f, 8.0f);
+        require(close(target, {-8, 0}), "A crate too close to the player is skipped for a farther, clear one");
+    }
+    // ...but still sought once it's far enough from the player, or when
+    // opponentClearance is small enough not to exclude it.
+    {
+        std::vector<glm::vec2> crates = {{5, 0}, {-8, 0}};
+        glm::vec2 target = OpponentAI::chooseMoveTarget({0, 0}, {6, 0}, crates, 45.0f, 40.0f, {}, 0.0f, 0.5f);
+        require(close(target, {5, 0}), "A crate near the player is still sought once clearance allows it");
+    }
     // Fuel-aware crate skip: a MoreFuel crate is skipped once selfFuelFraction
     // is above threshold, when crate types are provided, leaving a farther
     // non-fuel crate as the target instead.

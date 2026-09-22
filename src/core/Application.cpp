@@ -300,6 +300,24 @@ Application::Application(std::optional<ScreenshotRequest> screenshotRequest, boo
     }
 }
 
+std::pair<TerrainPlayability::Spawn, TerrainPlayability::Spawn> Application::choosePairedSpawns(
+    const TerrainPlayability::Result& navigation, const TerrainSurface& ground) {
+    // Half the map's own world size, not half of boundaryHalfExtent's
+    // already-inset playable area -- "half a map width apart" as asked,
+    // a bit more generous than the inset boundary would give.
+    double minimumSeparation = double(ground.heightmap().worldSize) * 0.5;
+    std::mt19937 spawnRng(worldSeed_ ^ 0x5fa17u);
+    if (auto pair = TerrainPlayability::randomSpawnPair(navigation, ground, spawnRng, minimumSeparation))
+        return *pair;
+    // Fell back: no random pair at least half the map width apart was found
+    // within the attempt budget (e.g. a small or oddly-shaped playable
+    // component) -- the original deterministic pair remains valid.
+    std::cout << "Random spawn placement missed its separation target; using the default spawn pair\n";
+    auto opponentSpawn = TerrainPlayability::secondarySpawn(navigation, ground);
+    if (!opponentSpawn) throw std::runtime_error("accepted terrain route has no valid opponent spawn");
+    return {*navigation.spawn, *opponentSpawn};
+}
+
 void Application::initialize(bool originalTankModel, bool animateTracks, bool weaponPreview,
                              bool valleyTerrain, uint32_t terrainAttempts, MacroTerrain::Landform landform, int terrainResolution, int refinementPasses, bool showTerrainMenu,
                              bool matchEnabled, float aiDifficulty) {
@@ -670,59 +688,53 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     presentLoadingProgress(0.35f);
     if (const auto& water = terrain_->state().water) {
         waterMesh_ = WaterGenerator::buildMesh(*context_, *commands_, *water);
-        const auto& spawn = *terrain_->state().navigation->spawn;
+        // choosePairedSpawns randomizes both spawns within the certified
+        // component (at least half the map width apart) instead of always
+        // reusing analyze()'s single deterministic centroid-nearest
+        // candidate and secondarySpawn()'s route-far-end candidate --
+        // still guaranteed connected, dry and flat-enough, and still
+        // protected from scenery by the existing Reservation (seeded from
+        // every route cell, which covers the whole certified component's
+        // connectivity, not just the original two spawn cells).
+        auto [spawn, opponentSpawn] = choosePairedSpawns(*terrain_->state().navigation, terrain_->state().ground);
         spawnXZ_ = {spawn.position.x, spawn.position.z};
         playerSpawnPosition_ = spawn.position;
         playerSpawnForward_ = spawn.forward;
         tank_->placeAt(spawn.position, spawn.forward, *terrain_);
+        float spawnSeparation = glm::length(glm::vec2(spawn.position.x, spawn.position.z) -
+                                             glm::vec2(opponentSpawn.position.x, opponentSpawn.position.z));
         std::cout << "Terrain spawn: " << spawn.position.x << ", " << spawn.position.y << ", " << spawn.position.z
-                  << "; route " << terrain_->state().navigation->routeLength << " m\n";
-        // Reuses the same accepted route's far end (see
-        // TerrainPlayability::secondarySpawn) rather than a second
-        // independent search -- already guaranteed connected, dry,
-        // flat-enough and separated from the player by at least
-        // minimumRouteSpan, and already protected from scenery by the
-        // existing Reservation (which seeds its protected set from every
-        // route cell, not just the spawn). Throwing on nullopt matches
-        // this codebase's convention elsewhere (Reservation's constructor,
-        // TerrainSelection) of failing loud on an invalid accepted state
-        // rather than silently placing the opponent somewhere unsafe.
-        auto opponentSpawn = TerrainPlayability::secondarySpawn(*terrain_->state().navigation, terrain_->state().ground);
-        if (!opponentSpawn) throw std::runtime_error("accepted terrain route has no valid opponent spawn");
-        opponentSpawnXZ_ = {opponentSpawn->position.x, opponentSpawn->position.z};
-        opponentSpawnPosition_ = opponentSpawn->position;
-        opponentSpawnForward_ = opponentSpawn->forward;
-        opponentTank_->placeAt(opponentSpawn->position, opponentSpawn->forward, *terrain_);
+                  << "; spawns " << spawnSeparation << " m apart\n";
+        opponentSpawnXZ_ = {opponentSpawn.position.x, opponentSpawn.position.z};
+        opponentSpawnPosition_ = opponentSpawn.position;
+        opponentSpawnForward_ = opponentSpawn.forward;
+        opponentTank_->placeAt(opponentSpawn.position, opponentSpawn.forward, *terrain_);
         opponentFootprintRadius_ = float(terrain_->state().navigation->footprintRadius);
         hasOpponent_ = true;
-        std::cout << "Opponent spawn: " << opponentSpawn->position.x << ", " << opponentSpawn->position.y << ", "
-                  << opponentSpawn->position.z << "\n";
+        std::cout << "Opponent spawn: " << opponentSpawn.position.x << ", " << opponentSpawn.position.y << ", "
+                  << opponentSpawn.position.z << "\n";
     } else {
         legacyWaterField_ = WaterGenerator::computeFloodField(*terrain_, kWaterThreshold, kWaterMaxDepth);
         waterMesh_ = WaterGenerator::buildMesh(*context_, *commands_, *terrain_, legacyWaterField_);
         if (matchEnabled) {
             if (!legacyPlayability) throw std::logic_error("match mode requires a resolved legacy spawn search");
-            const auto& spawn = *legacyPlayability->spawn;
+            auto [spawn, opponentSpawn] = choosePairedSpawns(*legacyPlayability, terrain_->state().ground);
             spawnXZ_ = {spawn.position.x, spawn.position.z};
             playerSpawnPosition_ = spawn.position;
             playerSpawnForward_ = spawn.forward;
             tank_->placeAt(spawn.position, spawn.forward, *terrain_);
+            float spawnSeparation = glm::length(glm::vec2(spawn.position.x, spawn.position.z) -
+                                                 glm::vec2(opponentSpawn.position.x, opponentSpawn.position.z));
             std::cout << "Legacy terrain spawn: " << spawn.position.x << ", " << spawn.position.y << ", "
-                      << spawn.position.z << "; route " << legacyPlayability->routeLength << " m\n";
-            // selectLegacy already required this to succeed before accepting
-            // the candidate; the throw below matches the advanced branch's
-            // own defensive-but-practically-unreachable throw for the same
-            // theoretically-impossible case.
-            auto opponentSpawn = TerrainPlayability::secondarySpawn(*legacyPlayability, terrain_->state().ground);
-            if (!opponentSpawn) throw std::runtime_error("accepted legacy terrain route has no valid opponent spawn");
-            opponentSpawnXZ_ = {opponentSpawn->position.x, opponentSpawn->position.z};
-            opponentSpawnPosition_ = opponentSpawn->position;
-            opponentSpawnForward_ = opponentSpawn->forward;
-            opponentTank_->placeAt(opponentSpawn->position, opponentSpawn->forward, *terrain_);
+                      << spawn.position.z << "; spawns " << spawnSeparation << " m apart\n";
+            opponentSpawnXZ_ = {opponentSpawn.position.x, opponentSpawn.position.z};
+            opponentSpawnPosition_ = opponentSpawn.position;
+            opponentSpawnForward_ = opponentSpawn.forward;
+            opponentTank_->placeAt(opponentSpawn.position, opponentSpawn.forward, *terrain_);
             opponentFootprintRadius_ = float(legacyPlayability->footprintRadius);
             hasOpponent_ = true;
-            std::cout << "Legacy opponent spawn: " << opponentSpawn->position.x << ", " << opponentSpawn->position.y
-                      << ", " << opponentSpawn->position.z << "\n";
+            std::cout << "Legacy opponent spawn: " << opponentSpawn.position.x << ", " << opponentSpawn.position.y
+                      << ", " << opponentSpawn.position.z << "\n";
         }
     }
     float deepestWater = -1.0f;
@@ -2997,6 +3009,9 @@ void Application::driveTankWithAI(Tank& self, Tank& opponent, CombatantId selfId
         turnState.moveTargetSet = false;
         turnState.arrived = false;
         turnState.aimSolved = false;
+        turnState.unstuck = false;
+        turnState.stationarySeconds = 0.0f;
+        turnState.unstuckRecoverySeconds = 0.0f;
         return;
     }
 
@@ -3036,25 +3051,81 @@ void Application::driveTankWithAI(Tank& self, Tank& opponent, CombatantId selfId
             turnState.moveTarget = OpponentAI::chooseMoveTarget(
                 selfXZ, opponentXZ, aliveCrates, 45.0f, 40.0f, aliveCrateTypes, selfFuelFraction);
             turnState.moveTargetSet = true;
+            turnState.movementSeconds = 0.0f;
         }
         glm::vec2 toTarget = turnState.moveTarget - selfXZ;
         float distanceToTarget = glm::length(toTarget);
         constexpr float kArriveThreshold = 3.0f;
+        // However long stuck recovery (below) needs, this combatant isn't
+        // allowed to spend the whole match maneuvering around one obstacle
+        // -- past this much total time trying to reach the current target,
+        // give up on repositioning and just fire from wherever it is.
+        constexpr float kMaxMovementSeconds = 30.0f;
+        turnState.movementSeconds += deltaTime;
         // Out of fuel replaces the old auto-phase-transition-on-exhaustion:
         // stop trying to drive and switch to aiming from wherever it is.
         bool outOfFuel = matchState_.combatant(selfId).fuelRemaining <= 0.0f;
-        if (distanceToTarget > kArriveThreshold && !outOfFuel) {
-            glm::vec2 desiredHeading = toTarget / distanceToTarget;
-            glm::vec2 hullForward(self.forward().x, self.forward().z);
-            float currentYaw = std::atan2(hullForward.x, hullForward.y);
-            float desiredYaw = std::atan2(desiredHeading.x, desiredHeading.y);
-            float yawError = std::remainder(desiredYaw - currentYaw, kTwoPi);
-            constexpr float kYawTolerance = 0.05f;
-            if (yawError > kYawTolerance) controls.turn = 1.0f;
-            else if (yawError < -kYawTolerance) controls.turn = -1.0f;
-            controls.throttle = 1.0f;
+        bool gaveUp = turnState.movementSeconds >= kMaxMovementSeconds;
+        if (distanceToTarget > kArriveThreshold && !outOfFuel && !gaveUp) {
+            // Stuck recovery: chooseMoveTarget has no obstacle/tree
+            // awareness, so a straight line to the target can walk the
+            // tank's nose right into one (a rock, a tree). If a full second
+            // of commanded throttle hasn't produced any actual forward
+            // speed, stop fighting the same blocked heading -- reverse
+            // while turning a randomly chosen way for a couple of seconds
+            // instead (turning alone while still pushing forward often
+            // isn't enough; backing off first actually creates room to
+            // turn into), then drop back to normal yaw-toward-target
+            // driving and re-check from there.
+            constexpr float kStuckSpeedThreshold = 0.3f;
+            constexpr float kStuckSeconds = 1.0f;
+            constexpr float kUnstuckRecoverySeconds = 2.0f;
+            if (turnState.unstuck) {
+                turnState.unstuckRecoverySeconds -= deltaTime;
+                if (turnState.unstuckRecoverySeconds <= 0.0f) {
+                    turnState.unstuck = false;
+                    turnState.stationarySeconds = 0.0f;
+                }
+            } else if (std::abs(self.signedSpeed()) > kStuckSpeedThreshold) {
+                turnState.stationarySeconds = 0.0f;
+            } else {
+                turnState.stationarySeconds += deltaTime;
+                if (turnState.stationarySeconds >= kStuckSeconds) {
+                    turnState.unstuck = true;
+                    turnState.unstuckRecoverySeconds = kUnstuckRecoverySeconds;
+                    std::uniform_real_distribution<float> sideDist(0.0f, 1.0f);
+                    turnState.unstuckTurnDirection = sideDist(powerUpRng_) < 0.5f ? -1.0f : 1.0f;
+                }
+            }
+
+            if (turnState.unstuck) {
+                controls.turn = turnState.unstuckTurnDirection;
+                controls.throttle = -1.0f;
+            } else {
+                glm::vec2 desiredHeading = toTarget / distanceToTarget;
+                glm::vec2 hullForward(self.forward().x, self.forward().z);
+                float currentYaw = std::atan2(hullForward.x, hullForward.y);
+                float desiredYaw = std::atan2(desiredHeading.x, desiredHeading.y);
+                float yawError = std::remainder(desiredYaw - currentYaw, kTwoPi);
+                constexpr float kYawTolerance = 0.05f;
+                if (yawError > kYawTolerance) controls.turn = 1.0f;
+                else if (yawError < -kYawTolerance) controls.turn = -1.0f;
+                // Driving at full throttle regardless of how far off the
+                // desired heading is turns a large yaw error into a wide
+                // arc instead of a point turn -- with the target's bearing
+                // constantly shifting as it drives that arc, it can end up
+                // circling indefinitely instead of ever converging on a
+                // straight approach. Turn in place first when badly
+                // misaligned; only drive forward once roughly facing the
+                // target.
+                constexpr float kMaxYawErrorToThrottle = 0.6f;  // ~34 degrees
+                controls.throttle = std::abs(yawError) <= kMaxYawErrorToThrottle ? 1.0f : 0.0f;
+            }
         } else {
             turnState.arrived = true;
+            turnState.unstuck = false;
+            turnState.stationarySeconds = 0.0f;
+            turnState.unstuckRecoverySeconds = 0.0f;
         }
     }
 
@@ -3070,7 +3141,21 @@ void Application::driveTankWithAI(Tank& self, Tank& opponent, CombatantId selfId
         // large, systematic overshoot under this game's weak gravity.
         constexpr float kAiElevationTarget = 0.0523599f;  // ~3 degrees
 
-        if (!turnState.aimSolved) {
+        // The hull can still be actively turning from leftover angular
+        // momentum on the very frame it "arrives" (arrival is a pure
+        // distance check, not a heading/angular-velocity one -- see the
+        // movement block above), and that momentum only decays
+        // exponentially (Tank::update's angular drag), it isn't zeroed on
+        // arrival. Solving and locking a hull-relative target turret yaw
+        // while the hull is still drifting bakes in a direction that's
+        // correct at that instant but stale by the time the turret finishes
+        // catching up and fires -- this was the AI's "aims one way, fires
+        // another" bug. Wait for the hull to actually settle before
+        // solving at all, rather than solving once on arrival.
+        constexpr float kMaxAngularSpeedToAim = 0.05f;  // rad/s
+        bool hullSettled = self.angularSpeed() <= kMaxAngularSpeedToAim;
+
+        if (!turnState.aimSolved && hullSettled) {
             // Arm whatever inventory power-up it's holding before solving
             // this shot, the same as the player's manual `V` cycling
             // (Application.cpp's playerControls handling) -- otherwise
@@ -3087,7 +3172,30 @@ void Application::driveTankWithAI(Tank& self, Tank& opponent, CombatantId selfId
                     }
                 }
             }
-            float horizontalDistance = glm::length(opponentXZ - selfXZ);
+            // Only the random error itself is worth freezing for the whole
+            // shot (see aimErrorOffset's own comment) -- re-rolled every
+            // frame it would never let the turret converge.
+            float error = OpponentAI::aimErrorRadians(
+                aiDifficulty_, matchState_.combatant(selfId).accuracyBonus);
+            std::uniform_real_distribution<float> errorDist(-error, error);
+            turnState.aimErrorOffset = errorDist(powerUpRng_);
+            turnState.aimSolved = true;
+        }
+
+        // Nothing to aim/fire toward yet -- controls stay neutral (the hull
+        // is already stopped; it's just waiting out its own residual spin)
+        // until aimSolved actually has a real error roll to aim with.
+        if (turnState.aimSolved) {
+            // Bearing and power are recomputed every frame from LIVE
+            // positions/orientation, not cached from solve time -- either
+            // tank can still be sliding from residual momentum right when
+            // aiming starts (the shooter just stopped, or the target just
+            // finished its own turn), so caching a snapshot silently goes
+            // stale by fire time even with the hull-settle wait above.
+            // Continuously re-deriving both here means the shot always
+            // tracks where you actually are, right up until it fires.
+            glm::vec2 liveToOpponent = opponentXZ - selfXZ;
+            float horizontalDistance = glm::length(liveToOpponent);
             // Vertical drop from the muzzle to the target's own ground
             // height, not just the muzzle's height above the shooter's own
             // hull -- a shooter and target sitting at different terrain
@@ -3101,31 +3209,26 @@ void Application::driveTankWithAI(Tank& self, Tank& opponent, CombatantId selfId
             turnState.targetPower = OpponentAI::solvePowerForDistance(
                 horizontalDistance, dropHeight, kAiElevationTarget, Projectile::kGravity,
                 Tank::kMinShotSpeed, Tank::kMaxShotSpeed);
-            float error = OpponentAI::aimErrorRadians(
-                aiDifficulty_, matchState_.combatant(selfId).accuracyBonus);
-            std::uniform_real_distribution<float> errorDist(-error, error);
-            glm::vec2 toOpponent = opponentXZ - selfXZ;
-            float desiredWorldYaw = std::atan2(toOpponent.x, toOpponent.y) + errorDist(powerUpRng_);
+
+            float targetWorldYaw = std::atan2(liveToOpponent.x, liveToOpponent.y) + turnState.aimErrorOffset;
             glm::vec2 hullForward(self.forward().x, self.forward().z);
             float hullYaw = std::atan2(hullForward.x, hullForward.y);
-            turnState.targetTurretYaw = std::remainder(desiredWorldYaw - hullYaw, kTwoPi);
-            turnState.aimSolved = true;
+            float targetTurretYaw = std::remainder(targetWorldYaw - hullYaw, kTwoPi);
+            float yawError = std::remainder(targetTurretYaw - self.turretYaw(), kTwoPi);
+            constexpr float kYawTolerance = 0.02f;
+            turretAligned = std::abs(yawError) <= kYawTolerance;
+            if (!turretAligned) { if (yawError > 0.0f) controls.turretLeft = true; else controls.turretRight = true; }
+
+            float elevationError = kAiElevationTarget - self.gunElevation();
+            constexpr float kElevationTolerance = 0.01f;
+            elevationAligned = std::abs(elevationError) <= kElevationTolerance;
+            if (!elevationAligned) { if (elevationError > 0.0f) controls.elevateUp = true; else controls.elevateDown = true; }
+
+            float powerError = turnState.targetPower - self.shotPower();
+            constexpr float kPowerTolerance = 0.02f;
+            powerAligned = std::abs(powerError) <= kPowerTolerance;
+            if (!powerAligned) { if (powerError > 0.0f) controls.powerUp = true; else controls.powerDown = true; }
         }
-
-        float yawError = std::remainder(turnState.targetTurretYaw - self.turretYaw(), kTwoPi);
-        constexpr float kYawTolerance = 0.02f;
-        turretAligned = std::abs(yawError) <= kYawTolerance;
-        if (!turretAligned) { if (yawError > 0.0f) controls.turretLeft = true; else controls.turretRight = true; }
-
-        float elevationError = kAiElevationTarget - self.gunElevation();
-        constexpr float kElevationTolerance = 0.01f;
-        elevationAligned = std::abs(elevationError) <= kElevationTolerance;
-        if (!elevationAligned) { if (elevationError > 0.0f) controls.elevateUp = true; else controls.elevateDown = true; }
-
-        float powerError = turnState.targetPower - self.shotPower();
-        constexpr float kPowerTolerance = 0.02f;
-        powerAligned = std::abs(powerError) <= kPowerTolerance;
-        if (!powerAligned) { if (powerError > 0.0f) controls.powerUp = true; else controls.powerDown = true; }
     } else {
         turnState.aimSolved = false;
     }
@@ -3373,12 +3476,20 @@ void Application::fireProjectile(Tank& firingTank, CombatantId firer) {
     // baselines) are unaffected. Perturbed around two axes perpendicular to
     // the aim direction for a small cone of spread, not a single plane;
     // angles are small enough that adding radians directly (rather than
-    // tan(angle)) before renormalizing is an adequate approximation. The
-    // opponent's own aim error (see OpponentAI::aimErrorRadians) is baked
-    // into its solved aim direction before this is ever called, so this
-    // dispersion term applies equally on top of that, same as the player.
+    // tan(angle)) before renormalizing is an adequate approximation. Skipped
+    // entirely for the AI-controlled opponent: OpponentAI::aimErrorRadians
+    // is its one, deliberately difficulty-scaled error model (already baked
+    // into its solved aim direction before this is ever called), and its
+    // shot power is solved precisely for its fixed firing elevation (see
+    // OpponentAI::solvePowerForDistance) -- this generic dispersion doesn't
+    // know about either, so layering it on top just adds an unscaled wobble
+    // that doesn't shrink with difficulty, undermining the whole premise of
+    // a "harder" opponent (Hard difficulty is meant to aim precisely, not
+    // precisely-plus-random-static). The player keeps full 2-axis
+    // dispersion as before -- this is specifically about the AI's own,
+    // separately-modeled error.
     glm::vec3 aimDirection = firingTank.aimDirection();
-    if (matchEnabled_) {
+    if (matchEnabled_ && firer != CombatantId::Opponent) {
         float maxDispersion = glm::radians(
             MatchState::dispersionDegrees(matchState_.combatant(firer).accuracyBonus));
         if (maxDispersion > 0.0f) {
@@ -3639,8 +3750,19 @@ void Application::updateProjectilesAndCollisions(float deltaTime) {
 
     // Once every shell fired this turn has landed and settled, hand the
     // turn back to MatchState -- to the opponent AI if it just became
-    // their turn (see driveTankWithAI), or to the player otherwise.
-    if (matchEnabled_ && matchState_.phase() == Phase::Resolving && projectiles_.empty()) {
+    // their turn (see driveTankWithAI), or to the player otherwise. Also
+    // holds off while the post-fire drive window is still open and the
+    // shooter still has fuel to use it (see postFireDriveWindow_'s own
+    // comment): a fast, flat shot can physically land and settle well
+    // under 3 seconds after firing, and without this check that would end
+    // the whole turn (not just Resolving) the instant it did, switching
+    // activeCombatant() away and cutting the promised window short --
+    // driveEnabled/canDriveThisFrame gate actual movement on phase, not on
+    // this notification, so this is the one place that needs to know to
+    // wait for it too.
+    bool driveWindowOpen = postFireDriveWindow_ > 0.0f &&
+        matchState_.combatant(matchState_.activeCombatant()).fuelRemaining > 0.0f;
+    if (matchEnabled_ && matchState_.phase() == Phase::Resolving && projectiles_.empty() && !driveWindowOpen) {
         matchState_.notifyProjectilesSettled();
     }
 

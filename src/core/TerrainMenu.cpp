@@ -39,7 +39,13 @@ bool Application::selectTerrain(bool& valleyTerrain, MacroTerrain::Landform& lan
     constexpr DifficultyOption difficulties[] = {
         {"EASY", "MORE AIM ERROR", 0.5f},
         {"MEDIUM", "BALANCED (DEFAULT)", 1.0f},
-        {"HARD", "TIGHT AIM + POWER-UPS", 2.5f},
+        // 1000 rather than a merely "tight" value: OpponentAI::aimErrorRadians
+        // is 6/difficulty degrees, so this is ~0.006 degrees -- effectively
+        // always on target, since Hard is meant to remove the AI's own aim
+        // randomness entirely rather than just shrink it (see also
+        // fireProjectile's own comment on why the opponent skips the
+        // separate generic shot-dispersion mechanic entirely).
+        {"HARD", "ALWAYS ON TARGET + POWER-UPS", 1000.0f},
     };
     struct Rect {
         float x, y, w, h;

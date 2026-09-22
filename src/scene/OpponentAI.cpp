@@ -8,14 +8,18 @@ namespace OpponentAI {
 glm::vec2 chooseMoveTarget(glm::vec2 myPosition, glm::vec2 playerPosition,
                             std::span<const glm::vec2> aliveCrates,
                             float seekRadius, float engagementRange,
-                            std::span<const PowerUpType> crateTypes, float selfFuelFraction) {
+                            std::span<const PowerUpType> crateTypes, float selfFuelFraction,
+                            float opponentClearance) {
     constexpr float kFuelSkipThreshold = 0.6f;
+    float opponentClearanceSq = opponentClearance * opponentClearance;
     const glm::vec2* nearestCrate = nullptr;
     float nearestCrateDistanceSq = seekRadius * seekRadius;
     for (size_t i = 0; i < aliveCrates.size(); ++i) {
         if (i < crateTypes.size() && crateTypes[i] == PowerUpType::MoreFuel &&
             selfFuelFraction > kFuelSkipThreshold)
             continue;
+        glm::vec2 toPlayerFromCrate = aliveCrates[i] - playerPosition;
+        if (glm::dot(toPlayerFromCrate, toPlayerFromCrate) < opponentClearanceSq) continue;
         glm::vec2 delta = aliveCrates[i] - myPosition;
         float distanceSq = glm::dot(delta, delta);
         if (distanceSq < nearestCrateDistanceSq) {

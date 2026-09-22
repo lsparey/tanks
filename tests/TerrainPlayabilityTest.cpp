@@ -234,4 +234,46 @@ int main() {
         r.spawn = Spawn{0, 0, {}, {}};
         require(!secondarySpawn(r, groundGrid).has_value(), "fully blocked route did not report failure");
     }
+
+    // randomSpawnPair: unlike analyze()/secondarySpawn()'s single
+    // deterministic candidates, this should vary with the RNG while still
+    // respecting the component/clearness/separation constraints.
+    {
+        std::mt19937 rng(1234);
+        auto pair = randomSpawnPair(ready, flat.surface.ground(), rng, 15.0);
+        require(pair.has_value(), "achievable separation on a wide-open flat field was not found");
+        auto& [a, b] = *pair;
+        require(a.cell != b.cell && a.component == ready.spawn->component && b.component == ready.spawn->component,
+                "random pair left the certified component or reused a cell");
+        require(ready.flags[a.cell] == 0 && ready.flags[b.cell] == 0, "random pair cell is not fully clear");
+        require(glm::length(glm::vec2(a.position.x, a.position.z) - glm::vec2(b.position.x, b.position.z)) >= 15.0f,
+                "random pair violated the requested minimum separation");
+        require(a.position.y == flat.surface.ground().heightAt(a.position.x, a.position.z),
+                "random spawn uses stale ground height");
+        require(std::abs(glm::length(a.forward) - 1.0f) < 1e-5f && std::abs(glm::length(b.forward) - 1.0f) < 1e-5f,
+                "random pair forward is not a unit vector");
+        require(glm::dot(a.forward, glm::normalize(glm::vec2(b.position.x, b.position.z) - glm::vec2(a.position.x, a.position.z))) > 0.999f,
+                "random pair does not face its counterpart");
+
+        // Same seed, same inputs -> same pair: the caller needs this to stay
+        // reproducible under --seed/--match, the same way analyze() itself is.
+        std::mt19937 rngAgain(1234);
+        auto pairAgain = randomSpawnPair(ready, flat.surface.ground(), rngAgain, 15.0);
+        require(pairAgain.has_value() && pairAgain->first.cell == a.cell && pairAgain->second.cell == b.cell,
+                "identical seed/inputs produced a different pair");
+
+        // A separation the field can't possibly satisfy must fail, not
+        // silently return some closer pair.
+        std::mt19937 impossibleRng(1234);
+        require(!randomSpawnPair(ready, flat.surface.ground(), impossibleRng, 1e6).has_value(),
+                "unattainable separation was not reported as failure");
+
+        // A non-Ready result (no accepted spawn/component to draw from) must
+        // also fail rather than reading through a null spawn.
+        Result notReady;
+        notReady.status = Status::NoTraversableRegion;
+        std::mt19937 notReadyRng(1234);
+        require(!randomSpawnPair(notReady, flat.surface.ground(), notReadyRng, 1.0).has_value(),
+                "a non-Ready result should not yield a random spawn pair");
+    }
 }

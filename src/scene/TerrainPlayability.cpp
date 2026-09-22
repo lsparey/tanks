@@ -244,4 +244,33 @@ std::optional<Spawn> secondarySpawn(const Result& result, const TerrainSurface& 
     }
     return std::nullopt;
 }
+
+std::optional<std::pair<Spawn, Spawn>> randomSpawnPair(const Result& result, const TerrainSurface& ground,
+                                                        std::mt19937& rng, double minimumSeparation,
+                                                        int maxAttempts) {
+    if (result.status != Status::Ready || !result.spawn) return std::nullopt;
+    int q = result.resolution;
+    auto centres = quadCentres(ground, q);
+    auto centre = [&](uint32_t cell) { return glm::dvec2(centres[cell % q], centres[cell / q]); };
+    std::vector<uint32_t> clear;
+    int32_t component = int32_t(result.spawn->component);
+    for (uint32_t cell = 0; cell < result.flags.size(); ++cell)
+        if (result.flags[cell] == 0 && result.component[cell] == component) clear.push_back(cell);
+    if (clear.size() < 2) return std::nullopt;
+    std::uniform_int_distribution<size_t> pick(0, clear.size() - 1);
+    double minimumSeparationSq = minimumSeparation * minimumSeparation;
+    for (int attempt = 0; attempt < maxAttempts; ++attempt) {
+        uint32_t a = clear[pick(rng)], b = clear[pick(rng)];
+        if (a == b) continue;
+        glm::dvec2 pa = centre(a), pb = centre(b);
+        glm::dvec2 delta = pb - pa;
+        if (glm::dot(delta, delta) < minimumSeparationSq) continue;
+        auto toSpawn = [&](uint32_t cell, glm::dvec2 at, glm::dvec2 facing) {
+            return Spawn{cell, uint32_t(component), {float(at.x), ground.heightAt(float(at.x), float(at.y)), float(at.y)},
+                         glm::vec2(glm::normalize(facing))};
+        };
+        return std::pair{toSpawn(a, pa, delta), toSpawn(b, pb, -delta)};
+    }
+    return std::nullopt;
+}
 } // namespace TerrainPlayability

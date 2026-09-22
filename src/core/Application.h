@@ -128,6 +128,16 @@ private:
     bool selectTerrain(bool& valleyTerrain, MacroTerrain::Landform& landform,
                        int& terrainResolution, int& refinementPasses, bool& matchEnabled,
                        float& aiDifficulty);
+    // Player/opponent spawn pair for an accepted playability result: tries
+    // TerrainPlayability::randomSpawnPair first (seeded from worldSeed_) so
+    // spawns vary between matches instead of always landing at the same
+    // centroid-nearest/route-far-end cells for a given terrain shape, and
+    // falls back to navigation.spawn + secondarySpawn(navigation, ground)
+    // (throwing if that also fails, matching this codebase's convention of
+    // failing loud on an invalid accepted state) if no random pair at least
+    // half the map width apart was found within its attempt budget.
+    std::pair<TerrainPlayability::Spawn, TerrainPlayability::Spawn> choosePairedSpawns(
+        const TerrainPlayability::Result& navigation, const TerrainSurface& ground);
     std::string menuTextInput_;
     void initWindow();
     void cleanup() noexcept;
@@ -444,8 +454,34 @@ private:
         glm::vec2 moveTarget{0.0f};
         bool arrived = false;
         bool aimSolved = false;
-        float targetTurretYaw = 0.0f;
+        // The one thing actually worth freezing per shot: everything else
+        // (bearing, power) is recomputed live every frame from current
+        // positions/orientation (see driveTankWithAI's aim block) -- both
+        // the shooter's hull and the target can still be sliding from
+        // residual momentum (leftover turning/driving momentum, or just
+        // having finished a turn) when aiming starts, so caching anything
+        // derived from a single snapshot silently goes stale by fire time.
+        // Only the random error itself should stay fixed for the whole
+        // shot (re-rolling it every frame would mean it never converges).
+        float aimErrorOffset = 0.0f;
         float targetPower = 0.0f;
+        // Stuck recovery (see driveTankWithAI's movement block):
+        // stationarySeconds accumulates while commanded throttle isn't
+        // producing real forward speed -- chooseMoveTarget has no obstacle
+        // awareness, so a tree or rock can block the straight line to its
+        // target. Once it crosses the threshold, `unstuck` latches on a
+        // randomly chosen turn direction and reverses for
+        // unstuckRecoverySeconds (counted down from there) before trying
+        // forward again.
+        float stationarySeconds = 0.0f;
+        bool unstuck = false;
+        float unstuckTurnDirection = 1.0f;
+        float unstuckRecoverySeconds = 0.0f;
+        // Total time spent trying to reach the current moveTarget (reset
+        // whenever a fresh one is chosen) -- past kMaxMovementSeconds this
+        // combatant gives up repositioning and fires from wherever it is,
+        // so one stubborn obstacle can't stall its whole turn.
+        float movementSeconds = 0.0f;
     };
     std::array<AiTurnState, 2> aiTurnState_;
     // Seconds of continued driving still allowed for whoever just fired
@@ -453,11 +489,15 @@ private:
     // time a shot is recorded (see fireProjectile) and counted down once
     // per frame regardless of which combatant is driving. Only matters
     // during Phase::Resolving -- Phase::Turn's own movement is already
-    // unconditional -- so a shell that resolves quickly (the common single-
-    // shell case) rarely lets this run out before the turn ends anyway.
-    // Shared rather than per-combatant since only the active combatant can
-    // ever be mid-Resolving at a time.
-    static constexpr float kPostFireDriveWindowSeconds = 3.0f;
+    // unconditional. The projectile-cleanup code holds off calling
+    // MatchState::notifyProjectilesSettled() (which would otherwise end the
+    // whole turn, not just Resolving, the instant a shell lands and
+    // settles -- often well under this window) until this reaches zero or
+    // the shooter runs dry, so the window is a real elapsed-time grace
+    // period, not just whatever's left of the shell's flight time. Shared
+    // rather than per-combatant since only the active combatant can ever be
+    // mid-Resolving at a time.
+    static constexpr float kPostFireDriveWindowSeconds = 5.0f;
     float postFireDriveWindow_ = 0.0f;
     bool weaponPreview_ = false;
     std::vector<TrackMark> trackMarks_;
