@@ -1425,6 +1425,23 @@ read/write lifetimes and barriers together with the HDR/temporal pass design.
 - Acceptance: clean validation, stable history through resize/cuts and improved
   measured overlap. Dependent GPU temporal frames still require ordering.
 
+Status (2026-09-24): completed. The only host-written per-frame buffers
+(Pipeline's frame UBO, raster instances and foliage indirect draws, and the
+HUD's vertices) are now one per frame-in-flight slot, each with its own
+set-0 descriptor set; the TLAS already was. Every image shared across
+slots now orders against the previous frame's use on the queue instead of
+starting from TOP_OF_PIPE: scene colour/velocity after TAA/tonemap
+sampling, the history write slots and TAA history after the other slot's
+sampling (write-after-read), depth after the previous depth writes; the
+swapchain transition waits at the acquire stage and present signals cover
+ALL_COMMANDS. The CPU wait on the other slot's fence is gone. Debug runs
+with synchronization validation report no hazards (they did flag the
+swapchain acquire/present ordering, fixed here; note they did not flag a
+deliberately broken scene-target barrier either, so validation alone is not
+proof). Matched captures show no shadow-accumulation noise. Spawn camera
+now holds vsync (16.7 ms, GPU 15.0 ms, previously 17.0 ms); a
+`--match-preview` run fell from 20.3 to 17.8 ms.
+
 ### Refit the ray-tracing TLAS
 
 Benchmark legal fixed-slot TLAS update against rebuild, including subsequent

@@ -36,9 +36,10 @@ VkShaderModule loadShaderModule(VkDevice device, const char* relativePath) {
 }  // namespace
 
 HudRenderer::HudRenderer(VulkanContext& ctx, VkFormat colorFormat, VkFormat depthFormat)
-    : ctx_(ctx),
-      vertexBuffer_(ctx, kMaxVertices * sizeof(Vertex), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) {
+    : ctx_(ctx) {
+    for (size_t i = 0; i < CommandContext::kFramesInFlight; ++i)
+        vertexBuffers_.emplace_back(ctx, kMaxVertices * sizeof(Vertex), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
     VkPipelineLayoutCreateInfo layoutInfo{};
     layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
     VK_CHECK(vkCreatePipelineLayout(ctx_.device(), &layoutInfo, nullptr, &layout_));
@@ -162,13 +163,14 @@ HudRenderer::~HudRenderer() {
     if (layout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(ctx_.device(), layout_, nullptr);
 }
 
-void HudRenderer::render(VkCommandBuffer cmd) {
+void HudRenderer::render(VkCommandBuffer cmd, size_t frameIndex) {
     if (pending_.empty()) return;
 
-    vertexBuffer_.copyData(pending_.data(), pending_.size() * sizeof(Vertex));
+    Buffer& vertexBuffer = vertexBuffers_[frameIndex];
+    vertexBuffer.copyData(pending_.data(), pending_.size() * sizeof(Vertex));
 
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_);
-    VkBuffer buffers[] = {vertexBuffer_.handle()};
+    VkBuffer buffers[] = {vertexBuffer.handle()};
     VkDeviceSize offsets[] = {0};
     vkCmdBindVertexBuffers(cmd, 0, 1, buffers, offsets);
     vkCmdDraw(cmd, static_cast<uint32_t>(pending_.size()), 1, 0, 0);

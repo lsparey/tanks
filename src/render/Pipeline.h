@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <memory>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -252,10 +253,12 @@ public:
     Pipeline(const Pipeline&) = delete;
     Pipeline& operator=(const Pipeline&) = delete;
 
-    void updateFrameUBO(const FrameUBO& ubo);
-    void updateInstances(const std::vector<RasterInstance>& instances);
-    void updateFoliageDraws(const std::vector<VkDrawIndexedIndirectCommand>& draws);
-    VkBuffer foliageDrawBuffer() const { return foliageDrawBuffer_.handle(); }
+    // Per frame-in-flight slot (see frameBuffers_): write only the slot
+    // being recorded, and bind that slot's descriptorSet(frameIndex).
+    void updateFrameUBO(size_t frameIndex, const FrameUBO& ubo);
+    void updateInstances(size_t frameIndex, const std::vector<RasterInstance>& instances);
+    void updateFoliageDraws(size_t frameIndex, const std::vector<VkDrawIndexedIndirectCommand>& draws);
+    VkBuffer foliageDrawBuffer(size_t frameIndex) const { return frameBuffers_[frameIndex].foliageDraws->handle(); }
     VkPipeline treeShadowHandle() const { return treeShadowPipeline_; }
     void updateTreeShadowDescriptor(VkImageView view, VkSampler sampler);
     VkPipeline foliageDepthHandle() const { return foliageDepthPipeline_; }
@@ -279,7 +282,7 @@ public:
     VkPipeline handle(bool gi = false) const { return gi ? giPipeline_ : pipeline_; }
     VkPipeline effectsHandle() const { return effectsPipeline_; }
     VkPipelineLayout layout() const { return pipelineLayout_; }
-    VkDescriptorSet descriptorSet() const { return descriptorSet_; }
+    VkDescriptorSet descriptorSet(size_t frameIndex) const { return descriptorSets_[frameIndex]; }
     VkDescriptorSet tlasDescriptorSet(size_t frameIndex) const { return tlasDescriptorSets_[frameIndex]; }
     VkDescriptorSet historyDescriptorSet(size_t frameIndex) const {
         return historyDescriptorSets_[frameIndex];
@@ -307,16 +310,19 @@ private:
     VkPipeline pipeline_ = VK_NULL_HANDLE;
     VkPipeline effectsPipeline_ = VK_NULL_HANDLE;
 
-    Buffer uniformBuffer_;
-    Buffer instanceBuffer_;
-    Buffer foliageDrawBuffer_;
+    // Host-written every frame, so one set per frame-in-flight slot: the CPU
+    // can record frame N+1 while the GPU still reads frame N's copies.
+    struct FrameBuffers {
+        std::unique_ptr<Buffer> uniform, instances, foliageDraws;
+    };
+    std::array<FrameBuffers, CommandContext::kFramesInFlight> frameBuffers_;
     VkPipeline foliagePipeline_ = VK_NULL_HANDLE;
     VkPipeline foliageDepthPipeline_ = VK_NULL_HANDLE;
     // One-bounce indirect lighting variants of pipeline_/foliagePipeline_.
     VkPipeline giPipeline_ = VK_NULL_HANDLE;
     VkPipeline giFoliagePipeline_ = VK_NULL_HANDLE;
     VkDescriptorPool descriptorPool_ = VK_NULL_HANDLE;
-    VkDescriptorSet descriptorSet_ = VK_NULL_HANDLE;
+    std::array<VkDescriptorSet, CommandContext::kFramesInFlight> descriptorSets_{};
     std::array<VkDescriptorSet, CommandContext::kFramesInFlight> tlasDescriptorSets_{};
     std::array<VkDescriptorSet, CommandContext::kFramesInFlight> historyDescriptorSets_{};
 };

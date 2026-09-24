@@ -1129,7 +1129,7 @@ void Application::presentLoadingProgress(float fraction, const std::function<voi
     VkImage colorImage = swapchain_->image(imageIndex);
     VkImageMemoryBarrier2 toAttachment =
         imageBarrier(colorImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
-                    VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
+                    VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, 0,
                     VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                     VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
     VkDependencyInfo toAttachmentDep{};
@@ -1183,7 +1183,7 @@ void Application::presentLoadingProgress(float fraction, const std::function<voi
             hud_->addQuad({-kBarHalfWidth + fillHalfWidth, 0.0f}, {fillHalfWidth, kBarHalfHeight}, kFillColor);
         }
     }
-    hud_->render(frame.commandBuffer);
+    hud_->render(frame.commandBuffer, 0);
 
     vkCmdEndRendering(frame.commandBuffer);
 
@@ -1208,7 +1208,9 @@ void Application::presentLoadingProgress(float fraction, const std::function<voi
     VkSemaphoreSubmitInfo signalSemaphoreInfo{};
     signalSemaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
     signalSemaphoreInfo.semaphore = renderFinished;
-    signalSemaphoreInfo.stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+    // ALL_COMMANDS, not just colour output: the signal must also cover the
+    // present layout transition recorded at the very end of the buffer.
+    signalSemaphoreInfo.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
 
     VkCommandBufferSubmitInfo cmdBufferInfo{};
     cmdBufferInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
@@ -4215,22 +4217,16 @@ void Application::drawFrame() {
     VK_CHECK(vkWaitForFences(context_->device(), 1, &frame.inFlight, VK_TRUE, UINT64_MAX));
     performanceSample_.ms[FrameProfiler::FrameFence] = FrameProfiler::elapsedMs(phaseStart);
 
-    // Also wait on the OTHER frame-in-flight slot's fence before touching
-    // the history buffer. This slot's write target (historyBuffer_->image
-    // (currentFrame_)) was the OTHER slot's *read* input last frame (see
-    // updateHistoryDescriptor's readSlot = 1-i pairing); waiting only on
-    // this slot's own fence guarantees this slot's prior *write* finished,
-    // but says nothing about whether the other slot's GPU work (which reads
-    // this same image) has completed yet. Without this, that read can race
-    // with this frame's write to the same image -- a real write-after-read
-    // hazard that showed up as unstable, noisy shadow accumulation even
-    // while the camera/tank were both stationary. This serializes CPU scene
-    // preparation behind the preceding submission; the history-fence timing
-    // measures that cost before a future GPU-side synchronization change.
-    auto& otherFrame = commands_->frame(1 - currentFrame_);
-    phaseStart = FrameProfiler::Clock::now();
-    VK_CHECK(vkWaitForFences(context_->device(), 1, &otherFrame.inFlight, VK_TRUE, UINT64_MAX));
-    performanceSample_.ms[FrameProfiler::HistoryFence] = FrameProfiler::elapsedMs(phaseStart);
+    // No wait on the OTHER slot's fence: that used to serialize this
+    // frame's CPU preparation behind the previous frame's whole GPU run
+    // (leaving the GPU idle while the CPU recorded), only to protect images
+    // and buffers both slots share. Host-written buffers are now per slot
+    // (Pipeline's frame buffers, the HUD's vertices, the TLAS), and every
+    // shared image's first barrier this frame orders after the previous
+    // frame's use of it on the queue (see toAttachments and
+    // betweenScenesBarriers below). The history-fence timing stays in the
+    // profiler, now always ~0.
+    performanceSample_.ms[FrameProfiler::HistoryFence] = 0.0;
 
     // This slot's fence guarantees its previous timestamps are complete.
     // Read them before resetting/reusing the same query range below; no GPU
@@ -4432,7 +4428,7 @@ void Application::drawFrame() {
                                     shadowHistoryReset_ ? 1.f : 0.f, aoEnabled_ ? 1.f : 0.f);
     ubo.skyZenith.w = giEnabled_ ? 1.f : 0.f;
     ubo.rayBudget.x = float(rayQualityPreset_);
-    pipeline_->updateFrameUBO(ubo);
+    pipeline_->updateFrameUBO(currentFrame_, ubo);
     shadowHistoryReset_ = false;
 
     // Cull repeated static props and group their transforms by shared
@@ -4690,8 +4686,8 @@ void Application::drawFrame() {
             }
         }
     }
-    pipeline_->updateInstances(rasterInstances);
-    pipeline_->updateFoliageDraws(foliageDraws);
+    pipeline_->updateInstances(currentFrame_, rasterInstances);
+    pipeline_->updateFoliageDraws(currentFrame_, foliageDraws);
     performanceSample_.ms[FrameProfiler::Visibility] = FrameProfiler::elapsedMs(phaseStart);
     // Unjittered on purpose -- see FrameUBO::viewProjUnjittered's comment.
     // Only ubo.proj (rasterization) carries the TAA jitter; every consumer
@@ -4741,7 +4737,7 @@ void Application::drawFrame() {
     // always refers to an image in its declared readable layout.
     if ((shadowsEnabled_ && treeShadowMode_ != 0) || !treeShadowMap_->initialized()) {
         treeShadowMap_->begin(frame.commandBuffer);
-        VkDescriptorSet shadowFrameSet = pipeline_->descriptorSet();
+        VkDescriptorSet shadowFrameSet = pipeline_->descriptorSet(currentFrame_);
         vkCmdBindDescriptorSets(frame.commandBuffer,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline_->layout(),
                                 0,1,&shadowFrameSet,0,nullptr);
         vkCmdBindPipeline(frame.commandBuffer,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline_->treeShadowHandle());
@@ -4769,7 +4765,7 @@ void Application::drawFrame() {
                         for (uint32_t i=0; i<leaves.count;) {
                             uint32_t count = std::min(leaves.count-i,context_->maxIndirectDrawCount());
                             treeFoliageMeshes_[variant]->bindAndDrawIndirect(frame.commandBuffer,
-                                pipeline_->foliageDrawBuffer(),(leaves.first+i)*sizeof(VkDrawIndexedIndirectCommand),count);
+                                pipeline_->foliageDrawBuffer(currentFrame_),(leaves.first+i)*sizeof(VkDrawIndexedIndirectCommand),count);
                             i += count;
                         }
                     } else {
@@ -4814,26 +4810,35 @@ void Application::drawFrame() {
     // foliageHistoryWriteImage, the slot's previous content -- from 2 frames
     // ago -- was already handed off as history input last frame, so
     // oldLayout=UNDEFINED discarding it is fine.)
+    //
+    // No CPU fence orders this frame after the previous one any more (see
+    // the top of drawFrame), so each barrier's source scope is the previous
+    // frame's last use of the image on this same queue -- a pipeline barrier
+    // orders against everything submitted to the queue before it: TAA/
+    // tonemap sampling of hdr/velocity, the other slot's scene pass
+    // sampling this slot's history images (write-after-read), and the
+    // previous frame's depth writes (write-after-write).
     std::vector<VkImageMemoryBarrier2> toAttachments = {
         imageBarrier(hdrTarget_->image(), VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
-                     VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT,
+                     VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
                      0, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                      VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT),
         imageBarrier(velocityTarget_->image(), VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
-                     VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT,
+                     VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
                      0, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                      VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT),
         imageBarrier(swapchain_->depthImage(), VK_IMAGE_ASPECT_DEPTH_BIT,
                      VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
-                     VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
-                     VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT,
-                     VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT),
+                     VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                     VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                     VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                     VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT),
         imageBarrier(historyWriteImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
-                     VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT,
+                     VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
                      0, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                      VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT),
         imageBarrier(foliageHistoryWriteImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
-                     VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT,
+                     VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
                      0, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                      VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT),
     };
@@ -4842,8 +4847,8 @@ void Application::drawFrame() {
                               historyBuffer_->msaaImage(), foliageHistoryBuffer_->msaaImage()}) {
             toAttachments.push_back(imageBarrier(
                 image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
-                VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
-                VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                 VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT));
         }
     }
@@ -4944,7 +4949,7 @@ void Application::drawFrame() {
     VkRect2D scissor{{0, 0}, extent};
 
     vkCmdBindPipeline(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_->handle(giPipelineActive()));
-    VkDescriptorSet descriptorSet = pipeline_->descriptorSet();
+    VkDescriptorSet descriptorSet = pipeline_->descriptorSet(currentFrame_);
     vkCmdBindDescriptorSets(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
                              pipeline_->layout(), 0, 1, &descriptorSet, 0, nullptr);
 
@@ -5196,7 +5201,7 @@ void Application::drawFrame() {
                 for (uint32_t i=0;i<batch.count;) {
                     uint32_t count=std::min(batch.count-i,context_->maxIndirectDrawCount());
                     treeFoliageMeshes_[variant]->bindAndDrawIndirect(frame.commandBuffer,
-                        pipeline_->foliageDrawBuffer(),(batch.first+i)*sizeof(VkDrawIndexedIndirectCommand),count);
+                        pipeline_->foliageDrawBuffer(currentFrame_),(batch.first+i)*sizeof(VkDrawIndexedIndirectCommand),count);
                     i+=count;
                 }
             } else {
@@ -5528,8 +5533,10 @@ void Application::drawFrame() {
     // SHADER_READ_ONLY_OPTIMAL here too, ready to be the *other* slot's
     // input starting next frame.
     VkImageMemoryBarrier2 betweenScenesBarriers[] = {
+        // Source stage matches the acquire semaphore's wait stage, so the
+        // layout transition can't run before the image is actually ours.
         imageBarrier(colorImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
-                     VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
+                     VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, 0,
                      VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                      VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT),
         imageBarrier(hdrTarget_->image(), VK_IMAGE_ASPECT_COLOR_BIT,
@@ -5560,9 +5567,11 @@ void Application::drawFrame() {
         // off as the *other* slot's history input by now, so UNDEFINED is
         // safe to discard, same reasoning as the shadow/foliage history
         // slots above.
+        // Source scope: the previous frame's TAA pass, which sampled this
+        // slot as its history (write-after-read across frames).
         imageBarrier(taaHistory_->image(currentFrame_), VK_IMAGE_ASPECT_COLOR_BIT,
                      VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                     VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
+                     VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
                      VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                      VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT),
     };
@@ -5700,7 +5709,7 @@ void Application::drawFrame() {
     vkCmdBeginRendering(frame.commandBuffer, &hudRenderingInfo);
     vkCmdSetViewport(frame.commandBuffer, 0, 1, &hudViewport);
     vkCmdSetScissor(frame.commandBuffer, 0, 1, &scissor);
-    hud_->render(frame.commandBuffer);
+    hud_->render(frame.commandBuffer, currentFrame_);
 
     vkCmdEndRendering(frame.commandBuffer);
 
@@ -5766,7 +5775,9 @@ void Application::drawFrame() {
     VkSemaphoreSubmitInfo signalSemaphoreInfo{};
     signalSemaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
     signalSemaphoreInfo.semaphore = renderFinished;
-    signalSemaphoreInfo.stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+    // ALL_COMMANDS, not just colour output: the signal must also cover the
+    // present layout transition recorded at the very end of the buffer.
+    signalSemaphoreInfo.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
 
     VkCommandBufferSubmitInfo cmdBufferInfo{};
     cmdBufferInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;

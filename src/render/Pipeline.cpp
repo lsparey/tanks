@@ -25,15 +25,18 @@ std::vector<char> readFile(const std::string& path) {
 
 Pipeline::Pipeline(VulkanContext& ctx, VkFormat colorFormat, VkFormat depthFormat,
                    VkFormat historyFormat, VkFormat foliageHistoryFormat, VkFormat velocityFormat)
-    : ctx_(ctx),
-      uniformBuffer_(ctx, sizeof(FrameUBO), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
-                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT),
-      instanceBuffer_(ctx, sizeof(RasterInstance) * kMaxRasterInstances,
-                      VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-                      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT),
-      foliageDrawBuffer_(ctx, sizeof(VkDrawIndexedIndirectCommand) * kMaxRasterInstances,
-                      VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
-                      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) {
+    : ctx_(ctx) {
+    constexpr VkMemoryPropertyFlags kHostVisible =
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    for (auto& slot : frameBuffers_) {
+        slot.uniform = std::make_unique<Buffer>(ctx, sizeof(FrameUBO), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+                                                kHostVisible);
+        slot.instances = std::make_unique<Buffer>(ctx, sizeof(RasterInstance) * kMaxRasterInstances,
+                                                  VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, kHostVisible);
+        slot.foliageDraws = std::make_unique<Buffer>(
+            ctx, sizeof(VkDrawIndexedIndirectCommand) * kMaxRasterInstances, VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
+            kHostVisible);
+    }
     createDescriptorSetLayout();
     createMaterialSetLayout();
     createTLASSetLayout();
@@ -65,19 +68,21 @@ Pipeline::~Pipeline() {
         vkDestroyDescriptorSetLayout(ctx_.device(), descriptorSetLayout_, nullptr);
 }
 
-void Pipeline::updateFrameUBO(const FrameUBO& ubo) { uniformBuffer_.copyData(&ubo, sizeof(ubo)); }
+void Pipeline::updateFrameUBO(size_t frameIndex, const FrameUBO& ubo) {
+    frameBuffers_[frameIndex].uniform->copyData(&ubo, sizeof(ubo));
+}
 
-void Pipeline::updateInstances(const std::vector<RasterInstance>& instances) {
+void Pipeline::updateInstances(size_t frameIndex, const std::vector<RasterInstance>& instances) {
     if (instances.size() > kMaxRasterInstances) {
         throw std::runtime_error("raster instance transform capacity exceeded");
     }
     if (!instances.empty()) {
-        instanceBuffer_.copyData(instances.data(), sizeof(RasterInstance) * instances.size());
+        frameBuffers_[frameIndex].instances->copyData(instances.data(), sizeof(RasterInstance) * instances.size());
     }
 }
-void Pipeline::updateFoliageDraws(const std::vector<VkDrawIndexedIndirectCommand>& draws) {
+void Pipeline::updateFoliageDraws(size_t frameIndex, const std::vector<VkDrawIndexedIndirectCommand>& draws) {
     if (draws.size() > kMaxRasterInstances) throw std::runtime_error("foliage draw capacity exceeded");
-    if (!draws.empty()) foliageDrawBuffer_.copyData(draws.data(), draws.size()*sizeof(draws[0]));
+    if (!draws.empty()) frameBuffers_[frameIndex].foliageDraws->copyData(draws.data(), draws.size()*sizeof(draws[0]));
 }
 
 void Pipeline::createDescriptorSetLayout() {
@@ -174,58 +179,64 @@ void Pipeline::createDescriptorPoolAndSet() {
     constexpr uint32_t kTLASSets = CommandContext::kFramesInFlight;
     constexpr uint32_t kHistorySets = CommandContext::kFramesInFlight;
 
+    constexpr uint32_t kFrameSets = CommandContext::kFramesInFlight;
+
     VkDescriptorPoolSize poolSizes[4]{};
     poolSizes[0].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-    poolSizes[0].descriptorCount = 1;
+    poolSizes[0].descriptorCount = kFrameSets;
     poolSizes[1].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     // Each material set has four albedo bindings plus the terrain-control
     // and terrain-field lookups (see createMaterialSetLayout). Each history
     // set carries two bindings (shadow/AO buffer, foliage-transmission).
-    poolSizes[1].descriptorCount = kMaxMaterialSets * 6 + kHistorySets * 2 + 2;
+    poolSizes[1].descriptorCount = kMaxMaterialSets * 6 + kHistorySets * 2 + 2 * kFrameSets;
     poolSizes[2].type = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
     poolSizes[2].descriptorCount = kTLASSets;
     poolSizes[3].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    poolSizes[3].descriptorCount = 1;
+    poolSizes[3].descriptorCount = kFrameSets;
 
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
     poolInfo.poolSizeCount = 4;
     poolInfo.pPoolSizes = poolSizes;
-    poolInfo.maxSets = 1 + kMaxMaterialSets + kTLASSets + kHistorySets;
+    poolInfo.maxSets = kFrameSets + kMaxMaterialSets + kTLASSets + kHistorySets;
 
     VK_CHECK(vkCreateDescriptorPool(ctx_.device(), &poolInfo, nullptr, &descriptorPool_));
 
-    VkDescriptorSetAllocateInfo allocInfo{};
-    allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-    allocInfo.descriptorPool = descriptorPool_;
-    allocInfo.descriptorSetCount = 1;
-    allocInfo.pSetLayouts = &descriptorSetLayout_;
+    // One frame set per frame-in-flight slot, each pointing at that slot's
+    // own uniform/instance buffers, so recording the next frame never
+    // overwrites data the GPU may still be reading for the previous one.
+    for (size_t i = 0; i < frameBuffers_.size(); ++i) {
+        VkDescriptorSetAllocateInfo allocInfo{};
+        allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+        allocInfo.descriptorPool = descriptorPool_;
+        allocInfo.descriptorSetCount = 1;
+        allocInfo.pSetLayouts = &descriptorSetLayout_;
+        VK_CHECK(vkAllocateDescriptorSets(ctx_.device(), &allocInfo, &descriptorSets_[i]));
 
-    VK_CHECK(vkAllocateDescriptorSets(ctx_.device(), &allocInfo, &descriptorSet_));
+        VkDescriptorBufferInfo bufferInfos[2]{};
+        bufferInfos[0].buffer = frameBuffers_[i].uniform->handle();
+        bufferInfos[0].offset = 0;
+        bufferInfos[0].range = sizeof(FrameUBO);
+        bufferInfos[1].buffer = frameBuffers_[i].instances->handle();
+        bufferInfos[1].offset = 0;
+        bufferInfos[1].range = frameBuffers_[i].instances->size();
 
-    VkDescriptorBufferInfo bufferInfos[2]{};
-    bufferInfos[0].buffer = uniformBuffer_.handle();
-    bufferInfos[0].offset = 0;
-    bufferInfos[0].range = sizeof(FrameUBO);
-    bufferInfos[1].buffer = instanceBuffer_.handle();
-    bufferInfos[1].offset = 0;
-    bufferInfos[1].range = instanceBuffer_.size();
+        VkWriteDescriptorSet writes[2]{};
+        writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        writes[0].dstSet = descriptorSets_[i];
+        writes[0].dstBinding = 0;
+        writes[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+        writes[0].descriptorCount = 1;
+        writes[0].pBufferInfo = &bufferInfos[0];
+        writes[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        writes[1].dstSet = descriptorSets_[i];
+        writes[1].dstBinding = 1;
+        writes[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        writes[1].descriptorCount = 1;
+        writes[1].pBufferInfo = &bufferInfos[1];
 
-    VkWriteDescriptorSet writes[2]{};
-    writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    writes[0].dstSet = descriptorSet_;
-    writes[0].dstBinding = 0;
-    writes[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-    writes[0].descriptorCount = 1;
-    writes[0].pBufferInfo = &bufferInfos[0];
-    writes[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    writes[1].dstSet = descriptorSet_;
-    writes[1].dstBinding = 1;
-    writes[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    writes[1].descriptorCount = 1;
-    writes[1].pBufferInfo = &bufferInfos[1];
-
-    vkUpdateDescriptorSets(ctx_.device(), 2, writes, 0, nullptr);
+        vkUpdateDescriptorSets(ctx_.device(), 2, writes, 0, nullptr);
+    }
 
     // TLAS sets are allocated now but not written -- the TLAS doesn't exist
     // yet at Pipeline construction time. Application writes the current
@@ -304,14 +315,16 @@ void Pipeline::updateEnvironmentDescriptor(const Texture& clouds) {
     imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     imageInfo.imageView = clouds.view();
     imageInfo.sampler = clouds.sampler();
-    VkWriteDescriptorSet write{};
-    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    write.dstSet = descriptorSet_;
-    write.dstBinding = 2;
-    write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    write.descriptorCount = 1;
-    write.pImageInfo = &imageInfo;
-    vkUpdateDescriptorSets(ctx_.device(), 1, &write, 0, nullptr);
+    for (VkDescriptorSet set : descriptorSets_) {
+        VkWriteDescriptorSet write{};
+        write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        write.dstSet = set;
+        write.dstBinding = 2;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        write.descriptorCount = 1;
+        write.pImageInfo = &imageInfo;
+        vkUpdateDescriptorSets(ctx_.device(), 1, &write, 0, nullptr);
+    }
 }
 
 VkDescriptorSet Pipeline::allocateMaterialDescriptorSet(const Texture& highA, const Texture& highB,
@@ -620,11 +633,13 @@ void Pipeline::createPipeline(VkFormat colorFormat, VkFormat depthFormat, VkForm
 
 void Pipeline::updateTreeShadowDescriptor(VkImageView view, VkSampler sampler) {
     VkDescriptorImageInfo image{sampler, view, VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL};
-    VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-    write.dstSet = descriptorSet_;
-    write.dstBinding = 3;
-    write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    write.descriptorCount = 1;
-    write.pImageInfo = &image;
-    vkUpdateDescriptorSets(ctx_.device(),1,&write,0,nullptr);
+    for (VkDescriptorSet set : descriptorSets_) {
+        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        write.dstSet = set;
+        write.dstBinding = 3;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        write.descriptorCount = 1;
+        write.pImageInfo = &image;
+        vkUpdateDescriptorSets(ctx_.device(),1,&write,0,nullptr);
+    }
 }
