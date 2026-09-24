@@ -4458,7 +4458,10 @@ void Application::drawFrame() {
     std::vector<std::vector<glm::mat4>> smallRockGroups(smallRockMeshes_.size());
     std::vector<std::vector<glm::mat4>> shrubGroups(shrubMeshes_.size());
     std::vector<std::vector<glm::mat4>> grassGroups(grassClumpMeshes_.size());
-    float viewportHeight = static_cast<float>(swapchain_->extent().height);
+    // Projected sizes in *rendered* pixels: below full render scale, detail
+    // finer than an internal pixel is lost before TAA ever upsamples it, so
+    // LOD bands follow the internal resolution rather than the window's.
+    float viewportHeight = static_cast<float>(swapchain_->renderExtent().height);
 
     for (TreeInstance& tree : trees_) {
         if (treeLodMode_ == TreeLodMode::Hidden) break;

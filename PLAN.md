@@ -1505,6 +1505,14 @@ so they are the next target. The TAA resolve samples the current frame
 bilinearly without unjittering it; a dedicated TAAU filter (jitter-aware
 reconstruction, Catmull-Rom history) is the obvious quality follow-up.
 
+Follow-up: tree/rock/foliage LOD now measures projected size in internal
+render pixels rather than window pixels, so detail finer than a rendered
+pixel is no longer drawn only to be lost before upsampling. At the 85%
+default the spawn view's foliage fell from 4.1M to 2.1M triangles per pass
+and scenery GPU time from 8.0 to 4.6 ms (frame 20.7 -> 17.0 ms, ~59 fps);
+the grove looks unchanged in matched captures, and the close tree
+reference view (already at full detail) is unaffected.
+
 ### Terrain chunk culling and LOD
 
 If erosion resolution makes the single terrain mesh expensive, prototype chunk
