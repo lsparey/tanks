@@ -64,10 +64,6 @@ constexpr float kMaxFordingDepthScale = 0.45f;  // of hull height
 constexpr float kWaterDrag = 0.55f;
 constexpr float kWaterEnginePowerLoss = 0.6f;   // fraction lost at full wade
 constexpr float kWaterAngularDrag = 2.5f;       // extra yaw damping at full wade
-constexpr float kGunElevationSpeedRadians = 0.1745329f;  // 10 degrees/s
-constexpr float kMinimumGunElevation = -0.1745329f;      // -10 degrees
-constexpr float kMaximumGunElevation = 0.3490659f;       // +20 degrees
-constexpr float kShotPowerAdjustSpeed = 0.5f;  // full 0..1 range in 2 seconds held
 
 float moveTowards(float value, float target, float maxDelta) {
     if (value < target) return std::min(value + maxDelta, target);

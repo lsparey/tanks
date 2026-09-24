@@ -5,6 +5,7 @@
 #include <memory>
 #include <optional>
 #include <random>
+#include <span>
 #include <string>
 
 #include <vector>
@@ -77,7 +78,7 @@ public:
                          bool valleyTerrain = false, uint32_t terrainAttempts = 1,
                          MacroTerrain::Landform landform = MacroTerrain::Landform::Mixed,
                          int terrainResolution = 257, int refinementPasses = 0, bool showTerrainMenu = false,
-                         bool matchEnabled = false, float aiDifficulty = 1.0f);
+                         bool matchEnabled = false, OpponentAI::Difficulty aiDifficulty = OpponentAI::kMedium);
     ~Application();
 
     Application(const Application&) = delete;
@@ -124,10 +125,10 @@ private:
     void initialize(bool originalTankModel, bool animateTracks, bool weaponPreview,
                     bool valleyTerrain, uint32_t terrainAttempts, MacroTerrain::Landform landform,
                     int terrainResolution, int refinementPasses, bool showTerrainMenu, bool matchEnabled,
-                    float aiDifficulty);
+                    OpponentAI::Difficulty aiDifficulty);
     bool selectTerrain(bool& valleyTerrain, MacroTerrain::Landform& landform,
                        int& terrainResolution, int& refinementPasses, bool& matchEnabled,
-                       float& aiDifficulty);
+                       OpponentAI::Difficulty& aiDifficulty);
     // Player/opponent spawn pair for an accepted playability result: tries
     // TerrainPlayability::randomSpawnPair first (seeded from worldSeed_) so
     // spawns vary between matches instead of always landing at the same
@@ -438,8 +439,8 @@ private:
     std::mt19937 powerUpRng_;
     // AI turn state (see driveTankWithAI/OpponentAI.h) -- one instance per
     // combatant so either tank can be AI-driven (the opponent always, the
-    // player too under --match-preview). aiDifficulty_ is higher = easier
-    // (less aim error); see --ai-difficulty. MatchState's Phase no longer
+    // player too under --match-preview). aiDifficulty_ is the chosen tier
+    // (see OpponentAI::Difficulty and --ai-difficulty). MatchState's Phase no longer
     // distinguishes "still driving" from "ready to aim" (see PLAN.md's
     // "fire at any time" design change), so `arrived` is what makes the AI
     // keep behaving as drive-then-aim -- set once chooseMoveTarget's point
@@ -448,7 +449,17 @@ private:
     // aiming attempt, not re-rolled every frame, so the point a tank
     // visibly aims toward doesn't jitter; it resets between shots of a
     // multi-shell turn so each shot gets its own aim-error roll.
-    float aiDifficulty_ = 1.0f;
+    OpponentAI::Difficulty aiDifficulty_ = OpponentAI::kMedium;
+    // One planned Hard shot -- see planTacticalShot.
+    struct TacticalPlan {
+        // Aim point in the target hull's own frame: meters along its
+        // forward axis, meters above its base.
+        float aimAlong = 0.0f, aimHeight = 0.0f;
+        // World-space launch elevation -- world rather than gun-relative,
+        // since the gun pitches with the hull on a slope.
+        float worldElevation = 0.0f;
+        float damage = 0.0f;
+    };
     struct AiTurnState {
         bool moveTargetSet = false;
         glm::vec2 moveTarget{0.0f};
@@ -482,6 +493,16 @@ private:
         // combatant gives up repositioning and fires from wherever it is,
         // so one stubborn obstacle can't stall its whole turn.
         float movementSeconds = 0.0f;
+        // Hard only (see planTacticalShot): the plan being aimed, re-
+        // projected from the live target hull every frame like the bearing.
+        // replans counts pre-fire re-checks that re-planned this shot and
+        // relocations the moves to a better firing spot this turn, so
+        // neither can loop forever. faced: the hull has already turned to
+        // face the target for this arrival (see the movement block).
+        TacticalPlan plan;
+        int replans = 0;
+        int relocations = 0;
+        bool faced = false;
     };
     std::array<AiTurnState, 2> aiTurnState_;
     // Seconds of continued driving still allowed for whoever just fired
@@ -644,6 +665,42 @@ private:
     void fireProjectile(Tank& firingTank, CombatantId firer);
     void spawnGroundScorch(glm::vec3 point);
     void updateProjectilesAndCollisions(float deltaTime);
+    // What a shell's last update() step (previousPosition -> position) ran
+    // into first, in updateProjectilesAndCollisions' priority order: a tank
+    // hull, a crate, a tree canopy, a rock, deep-enough standing water,
+    // then terrain. The one collision test both the live shells and Hard's
+    // shot planner (simulateShot) run, so a planned shot can't disagree
+    // with how the real one resolves. `trees`/`rocks` are parameters so the
+    // planner can pass a pre-filtered corridor instead of the whole map.
+    struct ShellImpact {
+        enum class Kind { Tank, Box, Tree, Rock, Water, Terrain } kind;
+        glm::vec3 point;
+        size_t boxIndex = 0;
+    };
+    std::optional<ShellImpact> findShellImpact(const Projectile& shell, std::span<const TreeInstance> trees,
+                                               std::span<const RockInstance> rocks) const;
+    // Match damage `target` takes from a hit at `hitXZ`: splash falloff
+    // from the hull surface (a direct hit is distance 0) times the firer's
+    // damage multiplier, halved inside the front-armor cone.
+    float shellDamageTo(const Tank& target, glm::vec2 hitXZ, float damageMultiplier,
+                        float splashRadiusMultiplier) const;
+    // Flies a shell from `muzzle` at `velocity` through findShellImpact
+    // (no side effects) and reports the match damage its impact deals to
+    // each tank, base multipliers, as fired by `shooter`.
+    struct SimulatedShot { float targetDamage = 0.0f, selfDamage = 0.0f; };
+    SimulatedShot simulateShot(glm::vec3 muzzle, glm::vec3 velocity, CombatantId shooter,
+                               std::span<const TreeInstance> trees, std::span<const RockInstance> rocks) const;
+    // Hard (OpponentAI::Difficulty::tactical) fire planning: searches world
+    // elevations x aim points on the target's hull with simulateShot from a
+    // firing position (the pivot, the muzzle's height and its horizontal
+    // reach from the pivot -- the real ones, or a hypothetical spot's) and
+    // returns the best. `quick` drops the robustness samples and rear/deck
+    // aim points, for scouting. damage is 0 when nothing lands.
+    TacticalPlan planTacticalShot(glm::vec2 pivotXZ, float muzzleY, float muzzleReach, const Tank& opponent,
+                                  CombatantId selfId, bool quick) const;
+    // Hard, when planTacticalShot finds no shot from where it stands: the
+    // best nearby spot that has one, if any.
+    std::optional<glm::vec2> findTacticalFiringSpot(const Tank& self, const Tank& opponent, CombatantId selfId) const;
     void buildAccelerationStructures();
     void appendTankRayInstances(const Tank& tank, std::vector<AccelerationStructure::Instance>& instances);
     std::vector<AccelerationStructure::Instance> gatherRayTracingInstances();

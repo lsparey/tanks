@@ -1000,6 +1000,22 @@ the player (idle-branch AI updates resume) -- completes correctly on seed
 7331. Free play and `--match` with no AI turn yet taken are unaffected, and
 all 31 tests (including the new `opponent_ai_test`) pass.
 
+Difficulty rebalance (2026-09-24): tiers are now `OpponentAI::Difficulty`
+presets rather than a bare float. Easy is the old Medium (6 degrees of aim
+error), Medium the old Hard (no aim error, fixed 3-degree analytic shot),
+and a new tactical Hard plans each shot by simulating candidate world
+elevations x aim points (hull centre/rear, low/deck) through the same
+`findShellImpact` collision the live shells use, scoring damage (front
+armor included) minus weighted self-damage with power/elevation jitter for
+robustness. It converges every axis to the nearest control step, re-checks
+the exact shot before firing (bounded re-plans), relocates to a scouted
+nearby spot when no arc reaches the target, faces its hull at the target
+before ending its turn, and skips AimAssist/TighterAccuracy crates.
+`--ai-difficulty` takes `easy`/`medium`/`hard` or a numeric aim skill and
+now defaults to Medium, matching the menu. Spot checks (legacy terrain,
+AI-driven Medium in the player's seat): Hard won seed 7331 3-0 and seed 11
+dealing 3.5 to 1.5; a full seed sweep was not run.
+
 ### Turn camera and match HUD
 
 During the opponent's turn the camera follows the opponent tank and then its

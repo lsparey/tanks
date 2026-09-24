@@ -156,4 +156,45 @@ int main() {
         require(OpponentAI::aimErrorRadians(1.0f, 1.0f) < baseline, "Collected accuracy bonus shrinks aim error");
         require(OpponentAI::aimErrorRadians(1.0f, 100.0f) == 0.0f, "Aim error cannot go negative");
     }
+
+    // Hard skips crates that do nothing for a zero-aim-error AI, falling
+    // back to the next useful one; other tiers still take the nearest.
+    {
+        std::vector<glm::vec2> crates = {{5, 0}, {8, 0}, {12, 0}};
+        std::vector<PowerUpType> types = {PowerUpType::AimAssist, PowerUpType::TighterAccuracy,
+                                          PowerUpType::IncreasedDamage};
+        glm::vec2 hard = OpponentAI::chooseMoveTarget({0, 0}, {200, 0}, crates, 45.0f, 40.0f, types, 0.0f, 8.0f, true);
+        require(close(hard, {12, 0}), "ignoreAimCrates skips AimAssist/TighterAccuracy crates");
+        glm::vec2 other = OpponentAI::chooseMoveTarget({0, 0}, {200, 0}, crates, 45.0f, 40.0f, types, 0.0f, 8.0f, false);
+        require(close(other, {5, 0}), "Without ignoreAimCrates the nearest crate is still chosen");
+    }
+
+    // Difficulty tiers: each is strictly harder than the one below, and the
+    // CLI names/numbers parse to them.
+    {
+        require(OpponentAI::aimErrorRadians(OpponentAI::kEasy.aimSkill, 0.0f) >
+                    OpponentAI::aimErrorRadians(OpponentAI::kMedium.aimSkill, 0.0f),
+                "Easy has more aim error than Medium");
+        require(!OpponentAI::kMedium.tactical && OpponentAI::kHard.tactical, "Only Hard plans tactically");
+        require(OpponentAI::kHard.aimSkill >= OpponentAI::kMedium.aimSkill, "Hard aims at least as well as Medium");
+        auto hard = OpponentAI::parseDifficulty("hard");
+        require(hard && hard->tactical, "\"hard\" parses to the tactical tier");
+        auto easy = OpponentAI::parseDifficulty("easy");
+        require(easy && !easy->tactical && easy->aimSkill == OpponentAI::kEasy.aimSkill, "\"easy\" parses to Easy");
+        auto numeric = OpponentAI::parseDifficulty("2.5");
+        require(numeric && numeric->aimSkill == 2.5f && !numeric->tactical, "A bare number is a non-tactical aim skill");
+        require(!OpponentAI::parseDifficulty("0"), "Zero aim skill is rejected");
+        require(!OpponentAI::parseDifficulty("-1"), "Negative aim skill is rejected");
+        require(!OpponentAI::parseDifficulty("insane"), "Unknown names are rejected");
+        require(!OpponentAI::parseDifficulty("3x"), "Trailing junk is rejected");
+    }
+
+    // nearestStepTolerance: just over half a frame's step, so a bang-bang
+    // axis always has a step landing inside the window; floored.
+    {
+        float step = 0.5f * (1.0f / 60.0f);
+        float tolerance = OpponentAI::nearestStepTolerance(0.5f, 1.0f / 60.0f, 0.0f);
+        require(tolerance > 0.5f * step && tolerance < step, "Tolerance is between half and one full step");
+        require(OpponentAI::nearestStepTolerance(0.5f, 1e-6f, 0.002f) == 0.002f, "Tolerance is floored");
+    }
 }

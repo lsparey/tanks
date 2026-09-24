@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <span>
 
 #include <glm/glm.hpp>
@@ -15,6 +16,40 @@
 // per-frame Tank::Controls. PowerUp.h is a lightweight pure-enum header
 // (see its own comment), so pulling it in here doesn't compromise that.
 namespace OpponentAI {
+
+// One opponent difficulty tier. `aimSkill` feeds aimErrorRadians (higher
+// is less error). `tactical` switches driveTankWithAI from the plain fixed
+// 3-degree, analytically-powered shot to Hard's planned one: it simulates
+// candidate (elevation, aim point) shots against the real terrain, trees,
+// rocks, crates and front armor before committing (so it lobs over cover
+// and onto the side/rear deck instead of splashing short or into a front
+// plate), converges its turret/elevation/power to the nearest control step
+// rather than a loose tolerance, re-checks the exact shot before firing,
+// turns its own hull to face the player before ending its turn (front
+// armor), and ignores crates that do nothing for an AI (AimAssist,
+// TighterAccuracy).
+struct Difficulty {
+    float aimSkill = 1000.0f;
+    bool tactical = false;
+};
+// Easy is the original Medium (6 degrees of yaw error) and Medium the
+// original Hard (aim error ~0.006 degrees, i.e. none -- see fireProjectile's
+// comment on why the opponent also skips generic shot dispersion).
+inline constexpr Difficulty kEasy{1.0f, false};
+inline constexpr Difficulty kMedium{1000.0f, false};
+inline constexpr Difficulty kHard{1000.0f, true};
+
+// "easy"/"medium"/"hard", or a bare positive number as a non-tactical
+// aimSkill (the old --ai-difficulty form). Nullopt on anything else.
+std::optional<Difficulty> parseDifficulty(const char* text);
+
+// Tolerance for a bang-bang (held key) control that moves `ratePerSecond`
+// per second: just over half of one frame's step, so the axis stops on
+// whichever step lands nearest the target instead of the first one inside
+// a loose window (a fixed 0.02 power window was worth several meters of
+// range at typical engagement distances). Floored so a very short frame
+// can't make the window impossibly tight.
+float nearestStepTolerance(float ratePerSecond, float deltaTime, float floor);
 
 // Move-phase target: the nearest alive crate within `seekRadius` if any
 // (PLAN.md's "reaching the nearest reachable crate"); otherwise a point
@@ -36,6 +71,9 @@ namespace OpponentAI {
 // (the default) disables this and falls back to pure nearest-distance,
 // matching the original behavior exactly.
 //
+// `ignoreAimCrates` also skips AimAssist/TighterAccuracy crates -- neither
+// does anything for an AI whose aim error is already ~0 (Hard).
+//
 // A crate within `opponentClearance` of the player is skipped entirely
 // (never targeted), even if it's the nearest one -- this function has no
 // obstacle avoidance, so a straight line to a crate sitting right next to
@@ -48,7 +86,8 @@ glm::vec2 chooseMoveTarget(glm::vec2 myPosition, glm::vec2 playerPosition,
                             std::span<const glm::vec2> aliveCrates,
                             float seekRadius = 45.0f, float engagementRange = 40.0f,
                             std::span<const PowerUpType> crateTypes = {},
-                            float selfFuelFraction = 0.0f, float opponentClearance = 8.0f);
+                            float selfFuelFraction = 0.0f, float opponentClearance = 8.0f,
+                            bool ignoreAimCrates = false);
 
 // Ballistic solve for a shot fired at a fixed `elevationRadians` -- this
 // game's design commits range to shot power, not elevation (this AI never

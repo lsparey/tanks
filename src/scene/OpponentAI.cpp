@@ -2,14 +2,30 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 
 namespace OpponentAI {
+
+std::optional<Difficulty> parseDifficulty(const char* text) {
+    if (std::strcmp(text, "easy") == 0) return kEasy;
+    if (std::strcmp(text, "medium") == 0) return kMedium;
+    if (std::strcmp(text, "hard") == 0) return kHard;
+    char* end = nullptr;
+    float aimSkill = std::strtof(text, &end);
+    if (end == text || *end != '\0' || !(aimSkill > 0.0f)) return std::nullopt;
+    return Difficulty{aimSkill, false};
+}
+
+float nearestStepTolerance(float ratePerSecond, float deltaTime, float floor) {
+    return std::max(floor, 0.55f * ratePerSecond * deltaTime);
+}
 
 glm::vec2 chooseMoveTarget(glm::vec2 myPosition, glm::vec2 playerPosition,
                             std::span<const glm::vec2> aliveCrates,
                             float seekRadius, float engagementRange,
                             std::span<const PowerUpType> crateTypes, float selfFuelFraction,
-                            float opponentClearance) {
+                            float opponentClearance, bool ignoreAimCrates) {
     constexpr float kFuelSkipThreshold = 0.6f;
     float opponentClearanceSq = opponentClearance * opponentClearance;
     const glm::vec2* nearestCrate = nullptr;
@@ -17,6 +33,9 @@ glm::vec2 chooseMoveTarget(glm::vec2 myPosition, glm::vec2 playerPosition,
     for (size_t i = 0; i < aliveCrates.size(); ++i) {
         if (i < crateTypes.size() && crateTypes[i] == PowerUpType::MoreFuel &&
             selfFuelFraction > kFuelSkipThreshold)
+            continue;
+        if (ignoreAimCrates && i < crateTypes.size() &&
+            (crateTypes[i] == PowerUpType::AimAssist || crateTypes[i] == PowerUpType::TighterAccuracy))
             continue;
         glm::vec2 toPlayerFromCrate = aliveCrates[i] - playerPosition;
         if (glm::dot(toPlayerFromCrate, toPlayerFromCrate) < opponentClearanceSq) continue;

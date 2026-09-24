@@ -65,6 +65,13 @@ public:
     // boundary -- see tests/ProjectileTest.cpp's (elevation, power) table.
     static constexpr float kMinShotSpeed = 4.5f;
     static constexpr float kMaxShotSpeed = 45.0f;
+    // Held-key adjustment rates and the gun's hull-relative travel -- public
+    // so the AI can size its per-frame convergence tolerances and knows
+    // when an elevation it wants is past the stop.
+    static constexpr float kGunElevationSpeedRadians = 0.1745329f;  // 10 degrees/s
+    static constexpr float kMinimumGunElevation = -0.1745329f;      // -10 degrees
+    static constexpr float kMaximumGunElevation = 0.3490659f;       // +20 degrees
+    static constexpr float kShotPowerAdjustSpeed = 0.5f;  // full 0..1 range in 2 seconds held
 
     // Held-key-equivalent snapshot for one update() call -- decouples Tank
     // from InputManager/GLFW entirely, so anything (a real player or the
@@ -116,6 +123,7 @@ public:
     float distanceToHull(glm::vec2 pointXZ) const;
     float signedSpeed() const { return glm::dot(velocity_, glm::vec2(forward_.x, forward_.z)); }
     float turretYaw() const { return turretYaw_; }
+    float turretTurnSpeed() const { return turretTurnSpeedRadians_; }  // rad/s
     float gunElevation() const { return gunElevation_; }
     // Normalized 0..1, adjusted by held T (up)/G (down) keys in update().
     // Alongside turret yaw and gun elevation as the third manual-aiming

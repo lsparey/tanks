@@ -10,7 +10,7 @@
 
 bool Application::selectTerrain(bool& valleyTerrain, MacroTerrain::Landform& landform,
                                 int& terrainResolution, int& refinementPasses, bool& matchEnabled,
-                                float& aiDifficulty) {
+                                OpponentAI::Difficulty& aiDifficulty) {
     constexpr float width = 1024, height = 810;
     struct Mode { const char* title; const char* description; int erosion, passes; };
     constexpr Mode modes[] = {
@@ -35,17 +35,12 @@ bool Application::selectTerrain(bool& valleyTerrain, MacroTerrain::Landform& lan
         {"FREEROAM", "DRIVE AND EXPLORE. NO OPPONENT AI OR TURN RULES."},
         {"1V1 MATCH", "TURN-BASED DUEL. FUEL, AIMING, DAMAGE, POWER-UPS."},
     };
-    struct DifficultyOption { const char* title; const char* description; float value; };
+    // See OpponentAI::Difficulty for what each tier actually changes.
+    struct DifficultyOption { const char* title; const char* description; OpponentAI::Difficulty value; };
     constexpr DifficultyOption difficulties[] = {
-        {"EASY", "MORE AIM ERROR", 0.5f},
-        {"MEDIUM", "BALANCED (DEFAULT)", 1.0f},
-        // 1000 rather than a merely "tight" value: OpponentAI::aimErrorRadians
-        // is 6/difficulty degrees, so this is ~0.006 degrees -- effectively
-        // always on target, since Hard is meant to remove the AI's own aim
-        // randomness entirely rather than just shrink it (see also
-        // fireProjectile's own comment on why the opponent skips the
-        // separate generic shot-dispersion mechanic entirely).
-        {"HARD", "ALWAYS ON TARGET + POWER-UPS", 1000.0f},
+        {"EASY", "SOME AIM ERROR", OpponentAI::kEasy},
+        {"MEDIUM", "ALWAYS ON TARGET (DEFAULT)", OpponentAI::kMedium},
+        {"HARD", "PLANS SHOTS + USES ARMOR", OpponentAI::kHard},
     };
     struct Rect {
         float x, y, w, h;

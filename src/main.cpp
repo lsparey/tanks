@@ -46,7 +46,7 @@ int main(int argc, char** argv) {
         bool weaponPreview = false;
         bool matchEnabled = false;
         bool matchPreview = false;
-        float aiDifficulty = 1.0f;
+        OpponentAI::Difficulty aiDifficulty = OpponentAI::kMedium;
         // The advanced (drained-valley) generator is the game default; the
         // original quick heightmap remains available as --terrain legacy.
         bool valleyTerrain = true;
@@ -97,11 +97,12 @@ int main(int argc, char** argv) {
             // with a fixed timestep. Inherently needs the rules engine.
             if (std::strcmp(argv[i], "--match-preview") == 0) { matchPreview = true; matchEnabled = true; }
             if (std::strcmp(argv[i], "--ai-difficulty") == 0) {
-                if (++i >= argc) throw std::runtime_error("--ai-difficulty requires a positive number (higher is easier)");
-                char* end = nullptr;
-                aiDifficulty = std::strtof(argv[i], &end);
-                if (end == argv[i] || aiDifficulty <= 0.0f)
-                    throw std::runtime_error("--ai-difficulty requires a positive number (higher is easier)");
+                // easy/medium/hard, or a bare positive aim-skill number
+                // (higher is more accurate; see OpponentAI::aimErrorRadians).
+                auto parsed = ++i < argc ? OpponentAI::parseDifficulty(argv[i]) : std::nullopt;
+                if (!parsed)
+                    throw std::runtime_error("--ai-difficulty requires easy, medium, hard or a positive aim-skill number");
+                aiDifficulty = *parsed;
             }
             if (std::strcmp(argv[i], "--seed") == 0) {
                 if (++i >= argc) throw std::runtime_error("--seed requires an unsigned integer");

@@ -59,6 +59,10 @@ constexpr float kSplashRadius = 4.5f;
 // nearby splash, using the same impact-point-vs-hull geometry either way.
 constexpr float kFrontArmorCosine = 0.5f;
 constexpr float kFrontArmorDamageMultiplier = 0.5f;
+// Hard's shot scoring (planTacticalShot and its pre-fire re-check): damage
+// dealt minus this times self-damage -- in a race to zero health, a hit
+// that also costs the shooter is worth less than a clean one.
+constexpr float kSelfDamageWeight = 1.5f;
 constexpr std::array<Application::TreeLodMode,8> kTreeLodBenchmarkModes = {
     Application::TreeLodMode::Previous, Application::TreeLodMode::Reduced,
     Application::TreeLodMode::Far, Application::TreeLodMode::Hidden,
@@ -288,7 +292,7 @@ Application::Application(std::optional<ScreenshotRequest> screenshotRequest, boo
                          std::optional<uint32_t> worldSeed, std::string referenceView,
                          bool originalTankModel, bool animateTracks, bool weaponPreview,
                          bool valleyTerrain, uint32_t terrainAttempts, MacroTerrain::Landform landform, int terrainResolution, int refinementPasses, bool showTerrainMenu,
-                         bool matchEnabled, float aiDifficulty)
+                         bool matchEnabled, OpponentAI::Difficulty aiDifficulty)
     : worldSeed_(worldSeed ? *worldSeed : std::random_device{}()),
       referenceView_(std::move(referenceView)), performanceReporting_(performanceReporting),
       screenshotRequest_(std::move(screenshotRequest)) {
@@ -320,7 +324,7 @@ std::pair<TerrainPlayability::Spawn, TerrainPlayability::Spawn> Application::cho
 
 void Application::initialize(bool originalTankModel, bool animateTracks, bool weaponPreview,
                              bool valleyTerrain, uint32_t terrainAttempts, MacroTerrain::Landform landform, int terrainResolution, int refinementPasses, bool showTerrainMenu,
-                             bool matchEnabled, float aiDifficulty) {
+                             bool matchEnabled, OpponentAI::Difficulty aiDifficulty) {
     auto loadingStart = std::chrono::steady_clock::now();
     weaponPreview_ = weaponPreview;
     initWindow();
@@ -3012,6 +3016,7 @@ void Application::driveTankWithAI(Tank& self, Tank& opponent, CombatantId selfId
         turnState.unstuck = false;
         turnState.stationarySeconds = 0.0f;
         turnState.unstuckRecoverySeconds = 0.0f;
+        turnState.relocations = 0;
         return;
     }
 
@@ -3049,9 +3054,11 @@ void Application::driveTankWithAI(Tank& self, Tank& opponent, CombatantId selfId
                                           ? selfForTargeting.fuelRemaining / selfForTargeting.fuelCapacity
                                           : 0.0f;
             turnState.moveTarget = OpponentAI::chooseMoveTarget(
-                selfXZ, opponentXZ, aliveCrates, 45.0f, 40.0f, aliveCrateTypes, selfFuelFraction);
+                selfXZ, opponentXZ, aliveCrates, 45.0f, 40.0f, aliveCrateTypes, selfFuelFraction, 8.0f,
+                aiDifficulty_.tactical);
             turnState.moveTargetSet = true;
             turnState.movementSeconds = 0.0f;
+            turnState.faced = false;
         }
         glm::vec2 toTarget = turnState.moveTarget - selfXZ;
         float distanceToTarget = glm::length(toTarget);
@@ -3066,6 +3073,28 @@ void Application::driveTankWithAI(Tank& self, Tank& opponent, CombatantId selfId
         // stop trying to drive and switch to aiming from wherever it is.
         bool outOfFuel = matchState_.combatant(selfId).fuelRemaining <= 0.0f;
         bool gaveUp = turnState.movementSeconds >= kMaxMovementSeconds;
+        // Hard: once at its spot, pivot the hull to face the target before
+        // settling -- the next thing that happens is the target's own turn,
+        // and a hull pointed at it presents the half-damage front armor
+        // (kFrontArmorCosine) to whatever it fires back. Turret yaw is
+        // independent of the hull, so this costs nothing in aim. Bounded
+        // separately from kMaxMovementSeconds so a pivot blocked by a tree
+        // can't stall the turn either.
+        constexpr float kMaxFacingSeconds = 8.0f;
+        glm::vec2 toOpponent = opponentXZ - selfXZ;
+        float facingError = 0.0f;
+        if (glm::length(toOpponent) > 1e-3f) {
+            glm::vec2 hullForward(self.forward().x, self.forward().z);
+            facingError = std::remainder(std::atan2(toOpponent.x, toOpponent.y) -
+                                             std::atan2(hullForward.x, hullForward.y), kTwoPi);
+        }
+        constexpr float kFacingTolerance = 0.08f;
+        bool wantsFacing = aiDifficulty_.tactical && !turnState.faced && !outOfFuel &&
+                           turnState.movementSeconds < kMaxMovementSeconds + kMaxFacingSeconds;
+        if (wantsFacing && std::abs(facingError) <= kFacingTolerance) {
+            turnState.faced = true;
+            wantsFacing = false;
+        }
         if (distanceToTarget > kArriveThreshold && !outOfFuel && !gaveUp) {
             // Stuck recovery: chooseMoveTarget has no obstacle/tree
             // awareness, so a straight line to the target can walk the
@@ -3121,6 +3150,8 @@ void Application::driveTankWithAI(Tank& self, Tank& opponent, CombatantId selfId
                 constexpr float kMaxYawErrorToThrottle = 0.6f;  // ~34 degrees
                 controls.throttle = std::abs(yawError) <= kMaxYawErrorToThrottle ? 1.0f : 0.0f;
             }
+        } else if (wantsFacing) {
+            controls.turn = facingError > 0.0f ? 1.0f : -1.0f;
         } else {
             turnState.arrived = true;
             turnState.unstuck = false;
@@ -3176,16 +3207,78 @@ void Application::driveTankWithAI(Tank& self, Tank& opponent, CombatantId selfId
             // shot (see aimErrorOffset's own comment) -- re-rolled every
             // frame it would never let the turret converge.
             float error = OpponentAI::aimErrorRadians(
-                aiDifficulty_, matchState_.combatant(selfId).accuracyBonus);
+                aiDifficulty_.aimSkill, matchState_.combatant(selfId).accuracyBonus);
             std::uniform_real_distribution<float> errorDist(-error, error);
             turnState.aimErrorOffset = errorDist(powerUpRng_);
-            turnState.aimSolved = true;
+            bool relocating = false;
+            if (aiDifficulty_.tactical) {
+                glm::vec3 muzzle = self.muzzleWorldPosition();
+                turnState.plan = planTacticalShot(selfXZ, muzzle.y, glm::length(glm::vec2(muzzle.x, muzzle.z) - selfXZ),
+                                                  opponent, selfId, /*quick=*/false);
+                turnState.replans = 0;
+                // No shot from here (a crest or the canopy is in the way of
+                // every arc): drive to a nearby spot that has one instead of
+                // wasting the shell, if fuel allows -- then arrive, face and
+                // plan again from there.
+                constexpr int kMaxRelocations = 2;
+                constexpr float kMinRelocationFuel = 15.0f;
+                if (turnState.plan.damage <= 0.0f && turnState.relocations < kMaxRelocations &&
+                    matchState_.combatant(selfId).fuelRemaining >= kMinRelocationFuel) {
+                    ++turnState.relocations;
+                    if (auto spot = findTacticalFiringSpot(self, opponent, selfId)) {
+                        turnState.moveTarget = *spot;
+                        turnState.moveTargetSet = true;
+                        turnState.movementSeconds = 0.0f;
+                        turnState.faced = false;
+                        turnState.arrived = false;
+                        relocating = true;
+                    }
+                }
+            }
+            turnState.aimSolved = !relocating;
         }
 
         // Nothing to aim/fire toward yet -- controls stay neutral (the hull
         // is already stopped; it's just waiting out its own residual spin)
         // until aimSolved actually has a real error roll to aim with.
-        if (turnState.aimSolved) {
+        if (turnState.aimSolved && aiDifficulty_.tactical) {
+            // Hard: the same live re-derivation as below, but toward the
+            // planned aim point at the planned *world* elevation, closed-loop
+            // on the barrel's actual world direction (the gun pitches with a
+            // tilted hull, so gun-relative elevation isn't the launch angle),
+            // and with every axis converging to its nearest control step.
+            Tank::HullCapsule targetHull = opponent.hullCapsule();
+            glm::vec2 aimXZ = targetHull.position + targetHull.axis * turnState.plan.aimAlong;
+            float aimY = opponent.position().y + turnState.plan.aimHeight;
+            glm::vec3 muzzle = self.muzzleWorldPosition();
+            glm::vec2 toAim = aimXZ - glm::vec2(muzzle.x, muzzle.z);
+            turnState.targetPower = OpponentAI::solvePowerForDistance(
+                glm::length(toAim), muzzle.y - aimY, turnState.plan.worldElevation, Projectile::kGravity,
+                Tank::kMinShotSpeed, Tank::kMaxShotSpeed);
+            glm::vec3 barrel = self.aimDirection();
+
+            float yawError = std::remainder(std::atan2(toAim.x, toAim.y) + turnState.aimErrorOffset -
+                                                std::atan2(barrel.x, barrel.z), kTwoPi);
+            turretAligned = std::abs(yawError) <= OpponentAI::nearestStepTolerance(self.turretTurnSpeed(), deltaTime, 0.003f);
+            if (!turretAligned) { if (yawError > 0.0f) controls.turretLeft = true; else controls.turretRight = true; }
+
+            float elevationError = turnState.plan.worldElevation - std::asin(glm::clamp(barrel.y, -1.0f, 1.0f));
+            elevationAligned = std::abs(elevationError) <=
+                OpponentAI::nearestStepTolerance(Tank::kGunElevationSpeedRadians, deltaTime, 0.0015f);
+            // Pinned against the gun's stop: that's as close as it gets --
+            // the pre-fire re-check decides whether the shot still works.
+            if ((elevationError > 0.0f && self.gunElevation() >= Tank::kMaximumGunElevation - 1e-4f) ||
+                (elevationError < 0.0f && self.gunElevation() <= Tank::kMinimumGunElevation + 1e-4f))
+                elevationAligned = true;
+            if (!elevationAligned) { if (elevationError > 0.0f) controls.elevateUp = true; else controls.elevateDown = true; }
+
+            float powerError = turnState.targetPower - self.shotPower();
+            powerAligned = std::abs(powerError) <=
+                OpponentAI::nearestStepTolerance(Tank::kShotPowerAdjustSpeed, deltaTime, 0.002f);
+            if ((powerError > 0.0f && self.shotPower() >= 1.0f) || (powerError < 0.0f && self.shotPower() <= 0.0f))
+                powerAligned = true;
+            if (!powerAligned) { if (powerError > 0.0f) controls.powerUp = true; else controls.powerDown = true; }
+        } else if (turnState.aimSolved) {
             // Bearing and power are recomputed every frame from LIVE
             // positions/orientation, not cached from solve time -- either
             // tank can still be sliding from residual momentum right when
@@ -3249,15 +3342,35 @@ void Application::driveTankWithAI(Tank& self, Tank& opponent, CombatantId selfId
             self.signedSpeed(), self.angularSpeed(), deltaTime));
     } else if (matchState_.phase() == Phase::Turn && turnState.arrived &&
                turretAligned && elevationAligned && powerAligned) {
-        fireProjectile(self, selfId);
-        turnState.aimSolved = false;
-        // Re-open the movement phase for the post-fire driving window (see
-        // postFireDriveWindow_'s own comment) -- next frame this combatant
-        // is Resolving with a fresh window, so it needs `arrived` cleared
-        // to pick a new move target and drive again instead of sitting
-        // idle until the shell settles.
-        turnState.arrived = false;
-        turnState.moveTargetSet = false;
+        // Hard: fly the exact shot about to leave the barrel first. The plan
+        // predicted the muzzle from before the turret swung and each axis
+        // stops on a discrete step, so if the real shot now falls well short
+        // of what was planned, re-plan from this (now accurate) pose rather
+        // than waste the shell -- a bounded number of times.
+        constexpr int kMaxReplans = 2;
+        bool fire = true;
+        if (aiDifficulty_.tactical && turnState.replans < kMaxReplans) {
+            SimulatedShot check = simulateShot(self.muzzleWorldPosition(), self.aimDirection() * self.shotSpeed(),
+                                               selfId, trees_, rocks_);
+            if (check.targetDamage - kSelfDamageWeight * check.selfDamage < 0.8f * turnState.plan.damage - 0.05f) {
+                glm::vec3 muzzle = self.muzzleWorldPosition();
+                turnState.plan = planTacticalShot(selfXZ, muzzle.y, glm::length(glm::vec2(muzzle.x, muzzle.z) - selfXZ),
+                                                  opponent, selfId, /*quick=*/false);
+                ++turnState.replans;
+                fire = false;
+            }
+        }
+        if (fire) {
+            fireProjectile(self, selfId);
+            turnState.aimSolved = false;
+            // Re-open the movement phase for the post-fire driving window (see
+            // postFireDriveWindow_'s own comment) -- next frame this combatant
+            // is Resolving with a fresh window, so it needs `arrived` cleared
+            // to pick a new move target and drive again instead of sitting
+            // idle until the shell settles.
+            turnState.arrived = false;
+            turnState.moveTargetSet = false;
+        }
     }
 }
 
@@ -3543,6 +3656,268 @@ void Application::fireProjectile(Tank& firingTank, CombatantId firer) {
     }
 }
 
+std::optional<Application::ShellImpact> Application::findShellImpact(
+    const Projectile& shell, std::span<const TreeInstance> trees, std::span<const RockInstance> rocks) const {
+    // Direct tank hit: nothing else below knows about tanks, so a shot
+    // flying straight at one (not near the ground/a tree/rock/box)
+    // would otherwise pass through untouched. A plain per-frame point
+    // check (not a swept one, unlike the box/tree/rock cases below) --
+    // an occasional tunnel-through at typical shell speeds degrades to
+    // a close splash hit instead of a clean miss, which is an accepted
+    // tradeoff for not adding a new swept-segment-vs-capsule primitive.
+    if (matchEnabled_) {
+        for (const Tank* target : {tank_.get(), hasOpponent_ ? opponentTank_.get() : nullptr}) {
+            if (!target) continue;
+            float low = target->position().y - 0.3f;
+            float high = target->position().y + target->height() + 0.3f;
+            if (shell.position.y < low || shell.position.y > high) continue;
+            if (target->distanceToHull(glm::vec2(shell.position.x, shell.position.z)) <= 1e-3f)
+                return ShellImpact{ShellImpact::Kind::Tank, shell.position};
+        }
+    }
+
+    for (size_t i = 0; i < boxes_.size(); ++i) {
+        const Box& box = boxes_[i];
+        if (!box.alive) continue;
+        float t = 0.0f;
+        if (CollisionSystem::segmentIntersectsAABB(shell.previousPosition, shell.position,
+                                                     box.aabbMin(), box.aabbMax(), &t))
+            return ShellImpact{ShellImpact::Kind::Box, glm::mix(shell.previousPosition, shell.position, t), i};
+    }
+
+    // Trees/rocks are static and never destroyed (unlike boxes), so
+    // there's no obstacles_-style shared list to reuse here -- that one
+    // only carries an XZ circle sized for the tank's ground-level trunk
+    // collision, which would let a shell fly straight through a tree's
+    // actual (much wider/taller) canopy untouched. These spheres are
+    // sized/centered to roughly match what's actually drawn instead.
+    for (const auto& tree : trees) {
+        glm::vec3 canopyCenter = tree.position + glm::vec3(0.0f, 1.0f * tree.scale, 0.0f);
+        float t = 0.0f;
+        if (CollisionSystem::segmentIntersectsSphere(shell.previousPosition, shell.position,
+                                                       canopyCenter, 1.1f * tree.scale, &t))
+            return ShellImpact{ShellImpact::Kind::Tree, glm::mix(shell.previousPosition, shell.position, t)};
+    }
+    for (const auto& rock : rocks) {
+        glm::vec3 rockCenter = rock.position + glm::vec3(0.0f, 0.4f * rock.scale, 0.0f);
+        float t = 0.0f;
+        if (CollisionSystem::segmentIntersectsSphere(shell.previousPosition, shell.position,
+                                                       rockCenter, 0.85f * rock.scale, &t))
+            return ShellImpact{ShellImpact::Kind::Rock, glm::mix(shell.previousPosition, shell.position, t)};
+    }
+
+    // Standing water before terrain: a shell dropping into a lake or
+    // stream throws spray at the surface instead of flying through it
+    // and blasting a fireball out of the lakebed. Same swept-segment
+    // bisection as the terrain hit below, against the water surface.
+    auto level = waterLevelAt(shell.position.x, shell.position.z);
+    if (level && shell.position.y <= *level) {
+        float low = 0, high = 1;
+        for (int i = 0; i < 10; ++i) {
+            float mid = (low + high) * .5f;
+            glm::vec3 p = glm::mix(shell.previousPosition, shell.position, mid);
+            auto l = waterLevelAt(p.x, p.z);
+            if (!l || p.y > *l) low = mid; else high = mid;
+        }
+        glm::vec3 point = glm::mix(shell.previousPosition, shell.position, high);
+        if (auto l = waterLevelAt(point.x, point.z)) point.y = *l;
+        // A margin thinner than the shell itself can't swallow it --
+        // let that fall through and read as an ordinary ground hit.
+        if (point.y - terrain_->heightAt(point.x, point.z) > 0.15f)
+            return ShellImpact{ShellImpact::Kind::Water, point};
+    }
+
+    // Terrain last -- a catch-all "the shell has embedded itself in the
+    // ground" check, deliberately checked after every specific object
+    // above so a shell that clips a tree/rock right at ground level
+    // reads as hitting that object, not the ground under it.
+    if (shell.position.y <= terrain_->heightAt(shell.position.x, shell.position.z)) {
+        // Refine the terrain entry along this frame's swept segment.
+        float low=0, high=1;
+        for (int i=0; i<10; ++i) {
+            float mid=(low+high)*.5f;
+            glm::vec3 p=glm::mix(shell.previousPosition,shell.position,mid);
+            if (p.y>terrain_->heightAt(p.x,p.z)) low=mid; else high=mid;
+        }
+        glm::vec3 point=glm::mix(shell.previousPosition,shell.position,high);
+        point.y=terrain_->heightAt(point.x,point.z);
+        return ShellImpact{ShellImpact::Kind::Terrain, point};
+    }
+    return std::nullopt;
+}
+
+float Application::shellDamageTo(const Tank& target, glm::vec2 hitXZ, float damageMultiplier,
+                                 float splashRadiusMultiplier) const {
+    float damage = MatchState::splashDamage(target.distanceToHull(hitXZ), kSplashRadius * splashRadiusMultiplier) *
+                   damageMultiplier;
+    if (damage <= 0.0f) return 0.0f;
+    // Front armor (see kFrontArmorCosine): halve damage when the impact
+    // point falls within the hull's forward cone, regardless of whether
+    // this was a direct hit or nearby splash.
+    Tank::HullCapsule capsule = target.hullCapsule();
+    glm::vec2 toHit = hitXZ - capsule.position;
+    if (glm::length(toHit) > 1e-4f && glm::dot(glm::normalize(toHit), capsule.axis) >= kFrontArmorCosine)
+        damage *= kFrontArmorDamageMultiplier;
+    return damage;
+}
+
+Application::SimulatedShot Application::simulateShot(glm::vec3 muzzle, glm::vec3 velocity, CombatantId shooter,
+                                                     std::span<const TreeInstance> trees,
+                                                     std::span<const RockInstance> rocks) const {
+    SimulatedShot result;
+    const Tank* shooterTank = shooter == CombatantId::Player ? tank_.get() : opponentTank_.get();
+    const Tank* targetTank = shooter == CombatantId::Player ? opponentTank_.get() : tank_.get();
+    if (!shooterTank || !targetTank) return result;
+    Projectile shell;
+    shell.position = shell.previousPosition = muzzle;
+    shell.velocity = velocity;
+    // The live shells step at the frame's deltaTime; a fixed 60 Hz step is
+    // what every automated run (and a typical interactive frame) uses.
+    constexpr float kStep = 1.0f / 60.0f;
+    while (shell.alive) {
+        shell.update(kStep);
+        if (std::abs(shell.position.x) > boundaryHalfExtent_ || std::abs(shell.position.z) > boundaryHalfExtent_) break;
+        auto impact = findShellImpact(shell, trees, rocks);
+        if (!impact) continue;
+        if (impact->kind != ShellImpact::Kind::Water) {
+            glm::vec2 hitXZ(impact->point.x, impact->point.z);
+            result.targetDamage = shellDamageTo(*targetTank, hitXZ, 1.0f, 1.0f);
+            result.selfDamage = shellDamageTo(*shooterTank, hitXZ, 1.0f, 1.0f);
+        }
+        break;
+    }
+    return result;
+}
+
+Application::TacticalPlan Application::planTacticalShot(glm::vec2 pivotXZ, float muzzleY, float muzzleReach,
+                                                       const Tank& opponent, CombatantId selfId, bool quick) const {
+    // Scored as a blend of the exact solve and a step of power/elevation
+    // either side (about what control quantization and the muzzle-position
+    // prediction below cost), so a shot that only works on a knife edge --
+    // a gap in the canopy, a crest the shell barely skims -- loses to a
+    // robust one.
+    constexpr float kPowerJitter = 0.006f;
+    constexpr float kElevationJitter = 0.004f;
+
+    Tank::HullCapsule target = opponent.hullCapsule();
+    glm::vec2 toTarget = target.position - pivotXZ;
+    float targetDistance = glm::length(toTarget);
+    glm::vec2 bearing = targetDistance > 1e-4f ? toTarget / targetDistance : glm::vec2(0.0f, 1.0f);
+
+    // Only trees/rocks near the firing line can matter -- every candidate
+    // flies in (nearly) the same vertical plane toward the target's hull.
+    auto nearFiringLine = [&](glm::vec3 p, float radius) {
+        glm::vec2 q(p.x, p.z);
+        float along = glm::clamp(glm::dot(q - pivotXZ, bearing), 0.0f, targetDistance);
+        return glm::length(q - (pivotXZ + bearing * along)) <= radius + target.halfSegmentLength + target.radius + 2.0f;
+    };
+    std::vector<TreeInstance> corridorTrees;
+    for (const auto& tree : trees_) if (nearFiringLine(tree.position, 1.1f * tree.scale)) corridorTrees.push_back(tree);
+    std::vector<RockInstance> corridorRocks;
+    for (const auto& rock : rocks_) if (nearFiringLine(rock.position, 0.85f * rock.scale)) corridorRocks.push_back(rock);
+
+    // The gun's travel is hull-relative, so which world elevations are
+    // reachable depends on how the hull is pitched along the firing line
+    // (Hard faces the target before firing, so the hull lies along it).
+    constexpr float kSlopeProbe = 2.0f;
+    glm::vec2 ahead = pivotXZ + bearing * kSlopeProbe, behind = pivotXZ - bearing * kSlopeProbe;
+    float hullPitch = std::atan((terrain_->heightAt(ahead.x, ahead.y) - terrain_->heightAt(behind.x, behind.y)) /
+                                (2.0f * kSlopeProbe));
+    constexpr float kElevationMargin = 0.02f;
+    float lowest = Tank::kMinimumGunElevation + hullPitch + kElevationMargin;
+    float highest = Tank::kMaximumGunElevation + hullPitch - kElevationMargin;
+
+    // Aim points in the target's own frame: hull centre and the rear half
+    // (outside the front-armor cone however the target is facing), low on
+    // the hull for flat shots and on the deck for plunging ones. A quick
+    // plan (scouting a firing position) only asks "is there a shot at all".
+    const float alongOptions[] = {0.0f, -0.3f * opponent.hullLength()};
+    const float heightOptions[] = {0.35f * opponent.height(), opponent.height()};
+    const int optionCount = quick ? 1 : 2;
+
+    // Nothing lands: fall back to Medium's flat centre-mass shot.
+    TacticalPlan best;
+    best.aimHeight = heightOptions[0];
+    best.worldElevation = glm::clamp(0.0523599f, lowest, highest);
+    float bestScore = 0.0f;
+    for (int a = 0; a < optionCount; ++a) {
+        for (int h = 0; h < optionCount; ++h) {
+            glm::vec2 aimXZ = target.position + target.axis * alongOptions[a];
+            float aimY = opponent.position().y + heightOptions[h];
+            glm::vec2 aimBearing = aimXZ - pivotXZ;
+            float aimDistance = glm::length(aimBearing);
+            if (aimDistance < 1e-3f) continue;
+            aimBearing /= aimDistance;
+            // Where the muzzle will be once the turret has swung onto this
+            // bearing (height held -- the pre-fire re-check covers the rest).
+            glm::vec2 muzzleXZ = pivotXZ + aimBearing * muzzleReach;
+            glm::vec3 muzzle(muzzleXZ.x, muzzleY, muzzleXZ.y);
+            float horizontal = glm::length(aimXZ - muzzleXZ);
+            for (float elevation = lowest; elevation <= highest + 1e-4f; elevation += glm::radians(1.5f)) {
+                auto scoreAt = [&](float e, float powerOffset) {
+                    float power = OpponentAI::solvePowerForDistance(horizontal, muzzleY - aimY, e, Projectile::kGravity,
+                                                                    Tank::kMinShotSpeed, Tank::kMaxShotSpeed);
+                    float speed = glm::mix(Tank::kMinShotSpeed, Tank::kMaxShotSpeed,
+                                           glm::clamp(power + powerOffset, 0.0f, 1.0f));
+                    glm::vec3 direction(aimBearing.x * std::cos(e), std::sin(e), aimBearing.y * std::cos(e));
+                    SimulatedShot shot = simulateShot(muzzle, direction * speed, selfId, corridorTrees, corridorRocks);
+                    return shot.targetDamage - kSelfDamageWeight * shot.selfDamage;
+                };
+                float centre = scoreAt(elevation, 0.0f);
+                if (centre <= 0.0f) continue;
+                float score = centre;
+                if (!quick) {
+                    score = 0.4f * centre + 0.15f * (scoreAt(elevation, -kPowerJitter) + scoreAt(elevation, kPowerJitter) +
+                                                     scoreAt(elevation - kElevationJitter, 0.0f) +
+                                                     scoreAt(elevation + kElevationJitter, 0.0f));
+                }
+                // Slight preference for flatter (shorter, less wind-up) shots
+                // between otherwise equal candidates.
+                score -= 0.001f * std::abs(glm::degrees(elevation));
+                if (score > bestScore) {
+                    bestScore = score;
+                    best = {alongOptions[a], heightOptions[h], elevation, centre};
+                }
+            }
+        }
+    }
+    return best;
+}
+
+std::optional<glm::vec2> Application::findTacticalFiringSpot(const Tank& self, const Tank& opponent,
+                                                             CombatantId selfId) const {
+    // Scouts a ring of nearby spots (short enough to reach on part of a
+    // tank of fuel) with a quick plan from each, estimating the muzzle at
+    // the same height above ground it sits at now.
+    constexpr float kScoutRadius = 12.0f;
+    constexpr int kScoutDirections = 8;
+    constexpr float kMinOpponentDistance = 15.0f;
+    glm::vec2 selfXZ(self.position().x, self.position().z);
+    glm::vec2 opponentXZ(opponent.position().x, opponent.position().z);
+    glm::vec3 muzzle = self.muzzleWorldPosition();
+    float muzzleAboveGround = muzzle.y - terrain_->heightAt(selfXZ.x, selfXZ.y);
+    float muzzleReach = glm::length(glm::vec2(muzzle.x, muzzle.z) - selfXZ);
+    std::optional<glm::vec2> bestSpot;
+    float bestDamage = 0.0f;
+    for (int i = 0; i < kScoutDirections; ++i) {
+        float angle = 6.2831853f * static_cast<float>(i) / kScoutDirections;
+        glm::vec2 spot = selfXZ + kScoutRadius * glm::vec2(std::sin(angle), std::cos(angle));
+        if (std::abs(spot.x) > boundaryHalfExtent_ - 6.0f || std::abs(spot.y) > boundaryHalfExtent_ - 6.0f) continue;
+        if (glm::length(spot - opponentXZ) < kMinOpponentDistance || isUnderwater(spot.x, spot.y)) continue;
+        bool blocked = false;
+        for (const auto& obstacle : obstacles_)
+            if (glm::length(spot - obstacle.center) < obstacle.radius + 3.0f) { blocked = true; break; }
+        if (blocked) continue;
+        float muzzleY = terrain_->heightAt(spot.x, spot.y) + muzzleAboveGround;
+        TacticalPlan plan = planTacticalShot(spot, muzzleY, muzzleReach, opponent, selfId, /*quick=*/true);
+        if (plan.damage > bestDamage) {
+            bestDamage = plan.damage;
+            bestSpot = spot;
+        }
+    }
+    return bestSpot;
+}
+
 void Application::spawnGroundScorch(glm::vec3 point) {
     float half=terrain_->worldSize()*.5f;
     if (std::abs(point.x)>half || std::abs(point.z)>half ||
@@ -3605,22 +3980,11 @@ void Application::updateProjectilesAndCollisions(float deltaTime) {
                 // multipliers (see MatchState::consumeArmedPowerUp) without
                 // stashing per-shell metadata on the lean Projectile struct.
                 const auto& firer = matchState_.combatant(matchState_.activeCombatant());
-                float effectiveSplashRadius = kSplashRadius * firer.splashRadiusMultiplier;
                 auto splash = [&](Tank* target, CombatantId id) {
                     if (!target) return;
-                    float damage = MatchState::splashDamage(target->distanceToHull(hitXZ), effectiveSplashRadius) *
-                                   firer.damageMultiplier;
+                    float damage = shellDamageTo(*target, hitXZ, firer.damageMultiplier,
+                                                 firer.splashRadiusMultiplier);
                     if (damage <= 0.0f) return;
-                    // Front armor (see kFrontArmorCosine): halve damage
-                    // when the impact point falls within the hull's
-                    // forward cone, regardless of whether this was a
-                    // direct hit or nearby splash.
-                    Tank::HullCapsule capsule = target->hullCapsule();
-                    glm::vec2 toHit = hitXZ - capsule.position;
-                    if (glm::length(toHit) > 1e-4f &&
-                        glm::dot(glm::normalize(toHit), capsule.axis) >= kFrontArmorCosine) {
-                        damage *= kFrontArmorDamageMultiplier;
-                    }
                     bool wasOver = matchState_.isGameOver();
                     matchState_.applyDamage(id, damage);
                     if (!wasOver && matchState_.isGameOver()) {
@@ -3633,112 +3997,23 @@ void Application::updateProjectilesAndCollisions(float deltaTime) {
             }
         };
 
-        // Direct tank hit: nothing else below knows about tanks, so a shot
-        // flying straight at one (not near the ground/a tree/rock/box)
-        // would otherwise pass through untouched. A plain per-frame point
-        // check (not a swept one, unlike the box/tree/rock cases below) --
-        // an occasional tunnel-through at typical shell speeds degrades to
-        // a close splash hit instead of a clean miss, which is an accepted
-        // tradeoff for not adding a new swept-segment-vs-capsule primitive.
-        if (shell.alive && matchEnabled_) {
-            struct HullTarget { Tank* tank; CombatantId id; };
-            for (HullTarget target : {HullTarget{tank_.get(), CombatantId::Player},
-                                       HullTarget{hasOpponent_ ? opponentTank_.get() : nullptr, CombatantId::Opponent}}) {
-                if (!target.tank) continue;
-                float low = target.tank->position().y - 0.3f;
-                float high = target.tank->position().y + target.tank->height() + 0.3f;
-                if (shell.position.y < low || shell.position.y > high) continue;
-                glm::vec2 shellXZ(shell.position.x, shell.position.z);
-                if (target.tank->distanceToHull(shellXZ) <= 1e-3f) {
-                    triggerHit(shell.position);
-                    break;
-                }
-            }
-        }
-
-        if (shell.alive) {
-            for (auto& box : boxes_) {
-                if (!box.alive) continue;
-                float t = 0.0f;
-                if (CollisionSystem::segmentIntersectsAABB(shell.previousPosition, shell.position,
-                                                             box.aabbMin(), box.aabbMax(), &t)) {
-                    box.alive = false;
-                    triggerHit(glm::mix(shell.previousPosition, shell.position, t));
-                    break;
-                }
-            }
-        }
-
-        // Trees/rocks are static and never destroyed (unlike boxes), so
-        // there's no obstacles_-style shared list to reuse here -- that one
-        // only carries an XZ circle sized for the tank's ground-level trunk
-        // collision, which would let a shell fly straight through a tree's
-        // actual (much wider/taller) canopy untouched. These spheres are
-        // sized/centered to roughly match what's actually drawn instead.
-        if (shell.alive) {
-            for (const auto& tree : trees_) {
-                glm::vec3 canopyCenter = tree.position + glm::vec3(0.0f, 1.0f * tree.scale, 0.0f);
-                float t = 0.0f;
-                if (CollisionSystem::segmentIntersectsSphere(shell.previousPosition, shell.position,
-                                                               canopyCenter, 1.1f * tree.scale, &t)) {
-                    triggerHit(glm::mix(shell.previousPosition, shell.position, t));
-                    break;
-                }
-            }
-        }
-        if (shell.alive) {
-            for (const auto& rock : rocks_) {
-                glm::vec3 rockCenter = rock.position + glm::vec3(0.0f, 0.4f * rock.scale, 0.0f);
-                float t = 0.0f;
-                if (CollisionSystem::segmentIntersectsSphere(shell.previousPosition, shell.position,
-                                                               rockCenter, 0.85f * rock.scale, &t)) {
-                    triggerHit(glm::mix(shell.previousPosition, shell.position, t));
-                    break;
-                }
-            }
-        }
-        // Standing water before terrain: a shell dropping into a lake or
-        // stream throws spray at the surface instead of flying through it
-        // and blasting a fireball out of the lakebed. Same swept-segment
-        // bisection as the terrain hit below, against the water surface.
-        if (shell.alive) {
-            auto level = waterLevelAt(shell.position.x, shell.position.z);
-            if (level && shell.position.y <= *level) {
-                float low = 0, high = 1;
-                for (int i = 0; i < 10; ++i) {
-                    float mid = (low + high) * .5f;
-                    glm::vec3 p = glm::mix(shell.previousPosition, shell.position, mid);
-                    auto l = waterLevelAt(p.x, p.z);
-                    if (!l || p.y > *l) low = mid; else high = mid;
-                }
-                glm::vec3 point = glm::mix(shell.previousPosition, shell.position, high);
-                if (auto l = waterLevelAt(point.x, point.z)) point.y = *l;
-                // A margin thinner than the shell itself can't swallow it --
-                // let that fall through and read as an ordinary ground hit.
-                if (point.y - terrain_->heightAt(point.x, point.z) > 0.15f) {
-                    shell.alive = false;
-                    spawnWaterSplash(point);
-                }
-            }
-        }
-        // Terrain last -- a catch-all "the shell has embedded itself in the
-        // ground" check, deliberately checked after every specific object
-        // above so a shell that clips a tree/rock right at ground level
-        // reads as hitting that object, not the ground under it.
-        if (shell.alive) {
-            float groundHeight = terrain_->heightAt(shell.position.x, shell.position.z);
-            if (shell.position.y <= groundHeight) {
-                // Refine the terrain entry along this frame's swept segment.
-                float low=0, high=1;
-                for (int i=0; i<10; ++i) {
-                    float mid=(low+high)*.5f;
-                    glm::vec3 p=glm::mix(shell.previousPosition,shell.position,mid);
-                    if (p.y>terrain_->heightAt(p.x,p.z)) low=mid; else high=mid;
-                }
-                glm::vec3 point=glm::mix(shell.previousPosition,shell.position,high);
-                point.y=terrain_->heightAt(point.x,point.z);
-                triggerHit(point);
-                spawnGroundScorch(point);
+        if (auto impact = findShellImpact(shell, trees_, rocks_)) {
+            switch (impact->kind) {
+            case ShellImpact::Kind::Box:
+                boxes_[impact->boxIndex].alive = false;
+                triggerHit(impact->point);
+                break;
+            case ShellImpact::Kind::Water:
+                shell.alive = false;
+                spawnWaterSplash(impact->point);
+                break;
+            case ShellImpact::Kind::Terrain:
+                triggerHit(impact->point);
+                spawnGroundScorch(impact->point);
+                break;
+            default:
+                triggerHit(impact->point);
+                break;
             }
         }
     }
