@@ -1436,6 +1436,14 @@ Preserve static terrain/tree BLAS unless their geometry actually changes.
 - Acceptance: correct dynamic visibility and lower combined build/traversal cost;
   a shorter update timestamp alone does not establish a win.
 
+Status (2026-09-24): tried and rejected on the Arc A370M. An in-place
+refit path (ALLOW_UPDATE builds; MODE_UPDATE when the instance count and
+every instance's BLAS were unchanged, full build every 30 refits or on any
+count change) refitted 63% of TLAS updates in a `--match-preview` run, yet
+the TLAS stage measured 0.87 ms with refits on and forced off alike: the
+driver's update costs the same as a rebuild of this ~720-instance tree.
+Reverted; revisit only on other hardware or with a much larger TLAS.
+
 ### Reuse per-frame CPU scratch storage
 
 Reuse visibility, bough-grouping and ray-instance storage with bounded capacity.
