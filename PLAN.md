@@ -1459,6 +1459,23 @@ soft foliage shadows; avoid quality changes that visibly pump with camera speed.
 - Acceptance: measured GPU savings, stable moving edges and an explicit visual
   cost for each setting. Do not assume more rays are necessary for realism.
 
+Status (2026-09-24): first pass completed. Baseline Release profile (seed 7331,
+1280x720, Arc A370M, `--match` spawn camera) was entirely GPU-bound: 24.8 ms
+GPU against ~2 ms of CPU work, the rest a fence wait. Isolating toggles put
+~13.6 ms in shadow/AO work (sun-shadow rays ~4.4, tree shadow maps 5.0, AO
+~3.6, reflection rays 0.2) and ~11 ms in raster. A RAY QUALITY preset
+(pause-menu Graphics row, `--ray-quality low|medium|high`) now scales the
+mapped-shadow modes' per-pixel shadow/AO budgets (tanks keep the high budget,
+since they skip history and would show raw noise) and, below high, refreshes
+the tree cascades every 2nd/4th/8th frame, with low also drawing the near
+cascade from the medium shadow mesh. Measured GPU / frame ms, spawn camera:
+high 25.2 / 26.9, medium 20.5 / 22.1, low 18.4 / 19.8; trees view 32.3 /
+26.2 / 22.8 GPU ms. Still frames look near-identical; medium's cost is
+half-rate leaf-shadow sway and slightly slower shadow convergence, low's
+also slightly softer near canopy shadows. Medium is the default. The
+ray-traced tree shadow mode keeps its own budget. Reduced-resolution ray
+terms remain the P2 extension.
+
 ### Dynamic resolution or upscaling
 
 Evaluate temporal reconstruction after linear HDR, correct motion/depth,

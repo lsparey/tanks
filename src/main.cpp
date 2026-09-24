@@ -35,6 +35,7 @@ int main(int argc, char** argv) {
     try {
         bool profile = false;
         int treeShadowMode = 1;
+        int rayQuality = 1;
         bool globalIllumination = false;
         bool shadowPreview = false, freezeWind = false, drivePreview = false;
         auto treeLodMode = Application::TreeLodMode::Reduced;
@@ -84,6 +85,13 @@ int main(int argc, char** argv) {
                 if (std::strcmp(argv[i], "maps") == 0 || std::strcmp(argv[i], "soft") == 0) treeShadowMode = 1;
                 else if (std::strcmp(argv[i], "rays") == 0) treeShadowMode = 0;
                 else throw std::runtime_error("--tree-shadows requires maps or rays");
+            }
+            if (std::strcmp(argv[i], "--ray-quality") == 0) {
+                if (++i >= argc) throw std::runtime_error("--ray-quality requires low, medium or high");
+                if (std::strcmp(argv[i], "low") == 0) rayQuality = 0;
+                else if (std::strcmp(argv[i], "medium") == 0) rayQuality = 1;
+                else if (std::strcmp(argv[i], "high") == 0) rayQuality = 2;
+                else throw std::runtime_error("--ray-quality requires low, medium or high");
             }
             if (std::strcmp(argv[i], "--menu") == 0) showTerrainMenu = true;
             if (std::strcmp(argv[i], "--no-menu") == 0) noMenu = true;
@@ -177,6 +185,7 @@ int main(int argc, char** argv) {
                         landform.value_or(MacroTerrain::Landform::Mixed), terrainResolution.value_or(257), *refinementPasses, showTerrainMenu,
                         matchEnabled, aiDifficulty);
         app.setTreeShadowMode(treeShadowMode);
+        app.setRayQuality(rayQuality);
         app.setGlobalIllumination(globalIllumination);
         app.setShadowPreview(shadowPreview,freezeWind);
         app.setDrivePreview(drivePreview);

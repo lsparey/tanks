@@ -45,4 +45,7 @@ layout(set = 0, binding = 0) uniform FrameUBO {
     // waveSlope); 0 = inactive slot. Summed into the water shading normal
     // in basic.frag.
     vec4 waterWaves[MAX_WATER_WAVES];
+    // x: ray-quality preset, 0 low / 1 medium / 2 high -- see
+    // Pipeline::FrameUBO::rayBudget and basic.frag's ray budgets.
+    vec4 rayBudget;
 } frame;

@@ -46,6 +46,7 @@ const char* graphicsLabel(GraphicsRow row) {
     switch (row) {
         case GraphicsRow::Shadows: return "SHADOWS";
         case GraphicsRow::TreeShadows: return "TREE SHADOWS";
+        case GraphicsRow::RayQuality: return "RAY QUALITY";
         case GraphicsRow::AmbientOcclusion: return "AMBIENT OCCLUSION";
         case GraphicsRow::TreeDetail: return "TREE DETAIL";
         case GraphicsRow::Reflections: return "REFLECTIONS";
@@ -59,6 +60,7 @@ const char* graphicsKey(GraphicsRow row) {
     switch (row) {
         case GraphicsRow::Shadows: return "F5";
         case GraphicsRow::TreeShadows: return "F6";
+        case GraphicsRow::RayQuality: return "";
         case GraphicsRow::AmbientOcclusion: return "F7";
         case GraphicsRow::TreeDetail: return "F8";
         case GraphicsRow::Reflections: return "F9";
@@ -74,6 +76,7 @@ std::string graphicsValue(GraphicsRow row, const Graphics& g) {
         case GraphicsRow::Shadows: return onOff(g.shadows);
         case GraphicsRow::TreeShadows:
             return g.treeShadowMode == 0 ? "RAY TRACED" : "SHADOW MAPS";
+        case GraphicsRow::RayQuality: return g.rayQuality >= 2 ? "HIGH" : g.rayQuality == 1 ? "MEDIUM" : "LOW";
         case GraphicsRow::AmbientOcclusion: return onOff(g.ambientOcclusion);
         case GraphicsRow::TreeDetail: return g.fullTreeDetail ? "FULL" : "REDUCED";
         case GraphicsRow::Reflections: return onOff(g.reflections);
@@ -206,7 +209,6 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
     c.rect(0, 0, c.size.x, c.size.y, scrim, .55f);
     c.rect(f.panel.x, f.panel.y, f.panel.w, f.panel.h, glm::vec3(.05f, .06f, .07f), .94f);
     c.rect(f.panel.x, f.panel.y, f.panel.w, 2, accent, .8f);  // same dash-trim edge as the vitals panels
-    c.line({f.panel.x, f.panel.y + 12}, {f.panel.x + 12, f.panel.y}, 1.4f, accent);
     c.text(pageTitle(s.page), f.panel.x + kPad, f.panel.y + 18, 2.2f, white);
     for (size_t i = 0; i < f.buttons.size(); ++i)
         button(c, f.buttons[i].rect, int(i) == s.focus, int(i) == s.hovered);

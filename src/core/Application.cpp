@@ -1889,6 +1889,7 @@ void Application::activatePauseMenuItem(int item) {
     switch (PauseMenu::GraphicsRow(item - PauseMenu::ItemGraphicsRow)) {
         case PauseMenu::GraphicsRow::Shadows: toggleShadows(); break;
         case PauseMenu::GraphicsRow::TreeShadows: cycleTreeShadows(); break;
+        case PauseMenu::GraphicsRow::RayQuality: setRayQuality((rayQualityPreset_ + 2) % 3); break;
         case PauseMenu::GraphicsRow::AmbientOcclusion: toggleAmbientOcclusion(); break;
         case PauseMenu::GraphicsRow::TreeDetail: toggleTreeDetail(); break;
         case PauseMenu::GraphicsRow::Reflections: toggleReflections(); break;
@@ -1902,6 +1903,7 @@ PauseMenu::Graphics Application::graphicsOptions() const {
     PauseMenu::Graphics g;
     g.shadows = shadowsEnabled_;
     g.treeShadowMode = treeShadowMode_;
+    g.rayQuality = rayQualityPreset_;
     g.ambientOcclusion = aoEnabled_;
     g.fullTreeDetail = treeLodMode_ == TreeLodMode::Full;
     g.reflections = reflectionRaysEnabled_;
@@ -1920,6 +1922,17 @@ void Application::cycleTreeShadows() {
     setTreeShadowMode((treeShadowMode_ + 1) % 2);
     const char* names[] = {"ray traced", "shadow maps (PCSS)"};
     std::cout << "Tree shadows: " << names[treeShadowMode_] << " (F6 cycles)\n";
+    profiler_.clear();
+    performanceWarmup_ = 60;
+    gpuTimingInitialized_ = false;
+    gpuTimestampsReady_.fill(false);
+}
+
+void Application::setRayQuality(int preset) {
+    rayQualityPreset_ = std::clamp(preset, 0, 2);
+    shadowHistoryReset_ = true;
+    const char* names[] = {"low", "medium", "high"};
+    std::cout << "Ray quality: " << names[rayQualityPreset_] << "\n";
     profiler_.clear();
     performanceWarmup_ = 60;
     gpuTimingInitialized_ = false;
@@ -4359,9 +4372,15 @@ void Application::drawFrame() {
         const bool forceAllCascades = shadowHistoryReset_ || !treeShadowMap_->initialized();
         const auto freshMatrices =
             TreeShadowCascades::build(camera_.position(), glm::vec3(ubo.lightDir));
+        // Below the high ray-quality preset every cascade refreshes half as
+        // often (every 2nd/4th/8th frame, still on non-colliding phases):
+        // near leaf shadows then sway at half the frame rate, which at
+        // 30-40 fps reads as a slight stepping rather than lag.
+        const bool halfRate = rayQualityPreset_ < 2;
         for (uint32_t i = 0; i < TreeShadowCascades::kCount; ++i) {
-            const bool scheduled =
-                i == 0 || (i == 1 ? frameCounter_ % 2 == 0 : frameCounter_ % 4 == 2);
+            const bool scheduled = halfRate
+                ? (i == 0 ? frameCounter_ % 2 == 0 : i == 1 ? frameCounter_ % 4 == 1 : frameCounter_ % 8 == 3)
+                : (i == 0 || (i == 1 ? frameCounter_ % 2 == 0 : frameCounter_ % 4 == 2));
             cascadeUpdates[i] = forceAllCascades || scheduled;
             if (cascadeUpdates[i]) treeShadowRenderedMatrices_[i] = freshMatrices[i];
         }
@@ -4372,6 +4391,7 @@ void Application::drawFrame() {
     ubo.treeShadowParams = glm::vec4(float(treeShadowMode_),float(TreeShadowCascades::kResolution),
                                     shadowHistoryReset_ ? 1.f : 0.f, aoEnabled_ ? 1.f : 0.f);
     ubo.skyZenith.w = giEnabled_ ? 1.f : 0.f;
+    ubo.rayBudget.x = float(rayQualityPreset_);
     pipeline_->updateFrameUBO(ubo);
     shadowHistoryReset_ = false;
 
@@ -4615,8 +4635,10 @@ void Application::drawFrame() {
                 batch.first = static_cast<uint32_t>(foliageDraws.size());
                 if (!placements.count) continue;
                 for (const auto& bough : treeFoliageGroups_[variant]) {
+                    // Low ray quality draws the near cascade from the
+                    // medium shadow mesh too.
                     auto draw = cascade == 2 ? bough.shadowFar
-                        : cascade == 1 ? bough.shadowMedium : bough.levels[0];
+                        : cascade == 1 || rayQualityPreset_ == 0 ? bough.shadowMedium : bough.levels[0];
                     draw.firstInstance = placements.first;
                     draw.instanceCount = placements.count;
                     foliageDraws.push_back(draw);

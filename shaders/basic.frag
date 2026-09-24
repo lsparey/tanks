@@ -1319,16 +1319,28 @@ void main() {
     // 2-ray estimate of a gappy leaf proxy is exactly the input that leaves
     // tree shade looking like flat noise no matter how long it accumulates.
     bool rayQuality = frame.treeShadowParams.x < .5;
-    int shadowSamples = rayQuality ? (currentViewDist < 45.0 ? kShadowSamples + 1 : kShadowSamples)
-                       : currentViewDist < 18.0 ? kShadowSamples
-                       : currentViewDist < 45.0 ? 2 : 1;
-    int shadowEdgeSamples = rayQuality ? (currentViewDist < 45.0 ? kShadowEdgeExtraSamples + 3
-                                                                 : kShadowEdgeExtraSamples)
-                           : currentViewDist < 18.0 ? kShadowEdgeExtraSamples
-                           : currentViewDist < 45.0 ? 2 : 0;
-    int aoSamples = rayQuality ? (currentViewDist < 45.0 ? kAOSamples + 2 : kAOSamples)
-                  : currentViewDist < 18.0 ? kAOSamples
-                  : currentViewDist < 45.0 ? 1 : 0;
+    // Mapped-shadow modes scale their budgets with the ray-quality preset
+    // (frame.rayBudget.x, the pause menu's RAY QUALITY): high is the
+    // original allowance; medium and low lean harder on the temporal
+    // accumulation below, trading convergence speed and some penumbra
+    // noise for GPU time. The ray-traced mode keeps its own quality budget.
+    // Tanks always get the high budget: they skip the temporal history
+    // (their reprojection is invalid -- see isTank below), so a cut there
+    // shows directly as dither noise, and they cover few pixels anyway.
+    int preset = isDynamicObject > 0.5 ? 2 : int(frame.rayBudget.x + .5);
+    bool nearRange = currentViewDist < 18.0, midRange = currentViewDist < 45.0;
+    int shadowSamples = rayQuality ? (midRange ? kShadowSamples + 1 : kShadowSamples)
+                       : preset >= 2 ? (nearRange ? kShadowSamples : midRange ? 2 : 1)
+                       : preset == 1 ? (nearRange ? 2 : 1)
+                       : 1;
+    int shadowEdgeSamples = rayQuality ? (midRange ? kShadowEdgeExtraSamples + 3 : kShadowEdgeExtraSamples)
+                           : preset >= 2 ? (nearRange ? kShadowEdgeExtraSamples : midRange ? 2 : 0)
+                           : preset == 1 ? (nearRange ? 3 : midRange ? 1 : 0)
+                           : nearRange ? 2 : 0;
+    int aoSamples = rayQuality ? (midRange ? kAOSamples + 2 : kAOSamples)
+                  : preset >= 2 ? (nearRange ? kAOSamples : midRange ? 1 : 0)
+                  : preset == 1 ? (nearRange ? 2 : midRange ? 1 : 0)
+                  : nearRange ? 1 : 0;
     // Leaf rays especially: these sample the canopy's optical depth, and
     // foliageTransmission turns that estimate into an exponential, so their
     // count sets how finely quantized crown shade is before the temporal

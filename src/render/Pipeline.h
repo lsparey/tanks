@@ -170,6 +170,10 @@ public:
         // strongest-first from waterRipples_, which can exceed the slot
         // count while wading.
         std::array<glm::vec4, kMaxWaterWaves> waterWaves{};
+        // x: ray-quality preset for the mapped-shadow modes' per-pixel
+        // shadow/AO budgets -- 0 low, 1 medium, 2 high (the original
+        // budgets). See basic.frag's ray-budget block.
+        glm::vec4 rayBudget{2.0f, 0.0f, 0.0f, 0.0f};
     };
 
     static_assert(offsetof(FrameUBO, windTime) == 240);
@@ -178,7 +182,8 @@ public:
     static_assert(offsetof(FrameUBO, prevTankHullModel) == 1232);
     static_assert(offsetof(FrameUBO, viewProjUnjittered) == 1616);
     static_assert(offsetof(FrameUBO, waterWaves) == 1680);
-    static_assert(sizeof(FrameUBO) == 1936);
+    static_assert(offsetof(FrameUBO, rayBudget) == 1936);
+    static_assert(sizeof(FrameUBO) == 1952);
 
     struct PushConstants {
         glm::mat4 model;

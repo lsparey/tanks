@@ -499,6 +499,11 @@ Try the tree reference camera in the optimized build:
 ./out/runtime-release/tanks --seed 7331 --view trees --tree-shadows maps --profile
 ```
 
+`--ray-quality low|medium|high` (or RAY QUALITY on the pause menu's Graphics
+page) picks the shadow/AO ray budget and tree-shadow refresh rate; medium is
+the default and high is the original budget. See PLAN.md's
+"Add scalable ray-tracing quality presets" for measured costs.
+
 Press **F6** to switch between the two tree-shadow modes: contact-hardening
 PCSS shadow maps (the default) and fully ray-traced shadows, which trace the
 same LOD1 leaf meshes the cascades draw. Alternatively, launch with

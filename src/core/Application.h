@@ -92,6 +92,7 @@ public:
     // (contact-hardening PCSS cascades). The intermediate PCF "stable maps"
     // mode was dropped on 2026-09-20: same cost as PCSS, visibly worse.
     void setTreeShadowMode(int mode) { treeShadowMode_ = mode; shadowHistoryReset_ = true; }
+    void setRayQuality(int preset);
     void setGlobalIllumination(bool enabled) { giEnabled_ = enabled; shadowHistoryReset_ = true; }
     // The GI pipeline variants only do anything in the ray-traced tree
     // shadow mode (basic.frag gates on both), so don't pay for them elsewhere.
@@ -224,6 +225,12 @@ private:
     int treeShadowMode_ = 1;
     bool prevTreeShadowKeyDown_ = false;
     bool aoEnabled_ = true;
+    // Ray-quality preset: 0 low, 1 medium (default), 2 high (the original
+    // budgets). Scales the mapped-shadow modes' per-pixel shadow/AO rays
+    // (see Pipeline::FrameUBO::rayBudget) and the tree shadow cascades'
+    // refresh rate and near-cascade leaf mesh. RAY QUALITY in the pause
+    // menu's Graphics page; --ray-quality on the command line.
+    int rayQualityPreset_ = 1;
     bool prevAoKeyDown_ = false;
     // One-bounce ray-traced indirect lighting (basic.frag's traceIndirect),
     // only active in the ray-traced tree-shadow mode. Off by default: it is
