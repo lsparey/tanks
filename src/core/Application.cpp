@@ -3746,6 +3746,58 @@ std::optional<Application::ShellImpact> Application::findShellImpact(
     return std::nullopt;
 }
 
+Application::LaserReturn Application::laserRange() const {
+    constexpr float kLaserMaxRange = 400.0f;
+    constexpr float kMarchStep = 0.5f;
+    glm::vec3 origin = tank_->muzzleWorldPosition();
+    glm::vec3 direction = tank_->aimDirection();
+    glm::vec3 end = origin + direction * kLaserMaxRange;
+    LaserReturn result;
+    float nearest = kLaserMaxRange;
+    auto consider = [&](float t) {
+        if (t * kLaserMaxRange < nearest) { nearest = t * kLaserMaxRange; result.onTarget = false; return true; }
+        return false;
+    };
+    // Discrete objects: one swept test each over the whole beam.
+    for (const auto& box : boxes_) {
+        float t = 0.0f;
+        if (box.alive && CollisionSystem::segmentIntersectsAABB(origin, end, box.aabbMin(), box.aabbMax(), &t)) consider(t);
+    }
+    for (const auto& tree : trees_) {
+        float t = 0.0f;
+        if (CollisionSystem::segmentIntersectsSphere(origin, end, tree.position + glm::vec3(0.0f, tree.scale, 0.0f),
+                                                       1.1f * tree.scale, &t))
+            consider(t);
+    }
+    for (const auto& rock : rocks_) {
+        float t = 0.0f;
+        if (CollisionSystem::segmentIntersectsSphere(origin, end, rock.position + glm::vec3(0.0f, 0.4f * rock.scale, 0.0f),
+                                                       0.85f * rock.scale, &t))
+            consider(t);
+    }
+    // Ground, water and the opponent's hull: marched up to the nearest
+    // object hit so far.
+    const Tank* opponent = matchEnabled_ && hasOpponent_ ? opponentTank_.get() : nullptr;
+    for (float d = kMarchStep; d < nearest; d += kMarchStep) {
+        glm::vec3 p = origin + direction * d;
+        if (std::abs(p.x) > boundaryHalfExtent_ || std::abs(p.z) > boundaryHalfExtent_) break;
+        if (opponent && p.y >= opponent->position().y - 0.3f && p.y <= opponent->position().y + opponent->height() + 0.3f &&
+            opponent->distanceToHull(glm::vec2(p.x, p.z)) <= 0.0f) {
+            nearest = d;
+            result.onTarget = true;
+            break;
+        }
+        auto level = waterLevelAt(p.x, p.z);
+        if (p.y <= terrain_->heightAt(p.x, p.z) || (level && p.y <= *level)) {
+            nearest = d;
+            result.onTarget = false;
+            break;
+        }
+    }
+    if (nearest < kLaserMaxRange) result.distance = nearest;
+    return result;
+}
+
 float Application::shellDamageTo(const Tank& target, glm::vec2 hitXZ, float damageMultiplier,
                                  float splashRadiusMultiplier) const {
     float damage = MatchState::splashDamage(target.distanceToHull(hitXZ), kSplashRadius * splashRadiusMultiplier) *
@@ -5292,6 +5344,15 @@ void Application::drawFrame() {
     hudState.camera = !referenceView_.empty() ? "INSPECTION" :
         (cameraMode_ == CameraMode::HullFollow ? "HULL FOLLOW" :
          cameraMode_ == CameraMode::TurretAim ? "GUN AIM" : "FREE CAMERA");
+    hudState.gunSight = referenceView_.empty() && cameraMode_ == CameraMode::TurretAim &&
+                        awayCameraTarget_ == AwayCameraTarget::None && !cameraTransitioning_;
+    if (hudState.gunSight) {
+        LaserReturn laser = laserRange();
+        hudState.rangeMeters = laser.distance;
+        hudState.rangeOnTarget = laser.onTarget;
+        hudState.focalLength = unjitteredProj[1][1];
+        hudState.stadiaLength = tank_->hullLength();
+    }
     hudState.help = showHudHelp_;
     hudState.diagnostics = performanceReporting_;
     hudState.fps = displayedFps_;

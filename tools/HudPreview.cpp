@@ -27,6 +27,10 @@ int main(int argc,char** argv) {
     state.gunElevation=.07f;
     state.aimDirection={.39f,.07f,.92f};
     state.aimClip={0,.1f,0,1};
+    state.gunSight=true;
+    state.rangeMeters=47;
+    state.focalLength=1.73f;  // ~60 degree vertical FOV
+    state.stadiaLength=6.5f;
     state.fps=60;
     state.gpuMs=7.3f;
     state.help=argc>4;

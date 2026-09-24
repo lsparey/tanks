@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace CombatHud {
 using namespace HudStyle;
@@ -33,16 +34,19 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
     bool complete=!s.targets.empty() && remaining==0;
 
     // Objective: count plus a slim progress bar; the caption keeps the
-    // sandbox goal readable without the old framed banner.
-    std::string count=std::to_string(destroyed)+"/"+std::to_string(s.targets.size());
-    std::string_view caption=complete ? "CLEARED" : "CRATES";
-    float countW=(count.size()*6-1)*2.f, captionW=(caption.size()*6-1)*1.2f, barW=150;
-    c.chip(w/2-(std::max(countW+10+captionW,barW)+28)/2,14,std::max(countW+10+captionW,barW)+28,46);
-    float x0=w/2-(countW+10+captionW)/2;
-    c.text(count,x0,20,2,complete ? accent : white);
-    c.text(caption,x0+countW+10,20+7*(2-1.2f),1.2f,grey);
-    c.rect(w/2-barW/2,46,barW,2,grey,.3f);
-    if (!s.targets.empty()) c.rect(w/2-barW/2,46,barW*float(destroyed)/s.targets.size(),2,accent);
+    // sandbox goal readable without the old framed banner. Free play only
+    // -- in a match crates are power-ups to grab, not a goal to clear.
+    if (!s.matchActive) {
+        std::string count=std::to_string(destroyed)+"/"+std::to_string(s.targets.size());
+        std::string_view caption=complete ? "CLEARED" : "CRATES";
+        float countW=(count.size()*6-1)*2.f, captionW=(caption.size()*6-1)*1.2f, barW=150;
+        c.chip(w/2-(std::max(countW+10+captionW,barW)+28)/2,14,std::max(countW+10+captionW,barW)+28,46);
+        float x0=w/2-(countW+10+captionW)/2;
+        c.text(count,x0,20,2,complete ? accent : white);
+        c.text(caption,x0+countW+10,20+7*(2-1.2f),1.2f,grey);
+        c.rect(w/2-barW/2,46,barW,2,grey,.3f);
+        if (!s.targets.empty()) c.rect(w/2-barW/2,46,barW*float(destroyed)/s.targets.size(),2,accent);
+    }
 
     float camW=std::max((s.camera.size()*6-1)*1.4f,71.5f)+28;
     c.chip(20,20,camW,40);
@@ -51,14 +55,13 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
 
     // Whose turn it is, plus both tanks' health/fuel/shells -- absent
     // entirely outside --match, same gating every other match-only element
-    // here already uses. Placed below the reticle/"GUN OUT OF VIEW" status
-    // rather than beside it (both centered at w/2) -- during the away
-    // camera the player's own aim point is essentially never on screen, so
-    // that message is showing almost the entire time this label needs to.
+    // here already uses. Top centre, the slot the free-play crate
+    // objective uses (hidden in a match).
     if (s.matchActive && !s.turnLabel.empty()) {
-        float labelW=std::max((s.turnLabel.size()*6-1)*1.3f,60.f)+28;
-        c.chip(w/2-labelW/2,96,labelW,26);
-        c.centered(s.turnLabel,w/2,102,1.3f,accent);
+        float labelW=std::max((s.turnLabel.size()*6-1)*1.6f,60.f)+36;
+        c.chip(w/2-labelW/2,20,labelW,32);
+        c.rect(w/2-labelW/2,20,labelW,1.5f,accent,.55f);
+        c.centered(s.turnLabel,w/2,29,1.6f,accent);
     }
     // Vitals panel shared by both combatants: chunked health, a fuel gauge
     // and ammo pips, laid out [label|bar|value] normally or mirrored to
@@ -75,7 +78,6 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
         float panelH=headerH+kPanelPadY*2+kPanelRowH*3+kPanelGapY*2;
         c.chip(x,y,panelW,panelH);
         c.rect(x,y,panelW,1.5f,accent,.55f);          // dash-trim top edge
-        c.line({x,y+10},{x+10,y},1.2f,accent);          // angled corner cut
         glm::vec3 valueColor=cs.alive?white:warn;
         float ry=y+kPanelPadY;
         if (!header.empty()) { c.text(header,x+kPanelPadX,y+5,1.15f,grey); ry=y+headerH+kPanelPadY; }
@@ -110,10 +112,9 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
     constexpr float kVitalsPanelW=320;
 
     // Big center-screen banner (match start / match over) -- placed well
-    // above the reticle/turn-label cluster (which occupies roughly y 14 to
-    // 122) so it never overlaps those fixed-position elements; a dynamic
-    // aim reticle happening to land nearby is an accepted, pre-existing
-    // tolerance in this HUD (it can already overlap other panels too).
+    // below the turn label at the top so it never overlaps it; the gun
+    // sight landing nearby is an accepted tolerance in this HUD (it can
+    // already overlap other panels too).
     if (s.matchActive && (s.showMatchStartBanner || s.showMatchOverBanner)) {
         std::string_view caption = s.showMatchStartBanner ? "MATCH START" : s.matchOverText;
         float by=h*0.32f;
@@ -124,9 +125,14 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
         if (s.showMatchOverBanner) c.centered("PRESS N TO RESTART",w/2,by+42,1.2f,grey);
     }
 
-    // Split reticle leaves the target visible. The point is the existing
-    // unjittered gun-ray projection, not a hit/penetration prediction.
-    bool onScreen=s.aimClip.w>.01f;
+    // Gunner's sight (GUN AIM only -- no reticle while driving): an
+    // aiming chevron on the bore, a horizontal mil-scaled stadia line with
+    // heavy outer posts, and below it a stadiametric range ladder -- each
+    // bracket is as wide as a tank hull (stadiaLength) looks at the range
+    // it's labelled with, so framing the enemy in one reads off its range.
+    // Laser range and gun readouts sit under the posts. Centred on the
+    // existing unjittered gun-ray projection; not a fall-of-shot predictor.
+    bool onScreen=s.gunSight && s.aimClip.w>.01f;
     glm::vec2 aim(0);
     if (onScreen) {
         aim=glm::vec2(s.aimClip)/s.aimClip.w;
@@ -134,15 +140,80 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
     }
     if (onScreen) {
         glm::vec2 p((aim.x+1)*w/2,(1-aim.y)*h/2);
-        for (glm::vec2 d : {glm::vec2(1,0),glm::vec2(-1,0),glm::vec2(0,1),glm::vec2(0,-1)}) {
-            c.line(p+d*8.f,p+d*16.f,2.6f,scrim);
-            c.line(p+d*8.5f,p+d*15.5f,1.2f,white);
+        // Canvas pixels per radian at the centre of the view.
+        float pixelsPerRadian=(s.focalLength>0 ? s.focalLength : 1.7f)*h/2;
+        struct Stroke { glm::vec2 a,b; float width; glm::vec3 color; };
+        std::vector<Stroke> strokes;
+        auto stroke=[&](glm::vec2 a,glm::vec2 b,float width=1.3f,glm::vec3 color=white) {
+            strokes.push_back({p+a,p+b,width,color});
+        };
+        constexpr float kGap=14,kThinEnd=130,kPostEnd=210;
+        // Aiming mark: an open chevron whose apex is the bore.
+        stroke({0,0},{-7,9}); stroke({0,0},{7,9});
+        // Horizontal line: thin inner run, heavy outer posts.
+        for (float side : {-1.f,1.f}) {
+            stroke({side*kGap,0},{side*kThinEnd,0});
+            stroke({side*kThinEnd,0},{side*kPostEnd,0},3.4f);
+            // Mil ticks on the thin run: the finest step that stays legible,
+            // every fifth one long.
+            float mils=5;
+            for (float candidate : {5.f,10.f,20.f,50.f}) {
+                mils=candidate;
+                if (candidate*pixelsPerRadian/1000>=9) break;
+            }
+            float spacing=mils*pixelsPerRadian/1000;
+            for (int i=int(std::ceil(kGap/spacing));i*spacing<=kThinEnd;++i) {
+                float x=side*i*spacing;
+                stroke({x,0},{x,i%5==0 ? 8.f : 4.f},1.1f);
+            }
         }
-        c.rect(p.x-1.5f,p.y-1.5f,3,3,scrim);
-        c.rect(p.x-1,p.y-1,2,2,accent);
-    } else {
-        c.chip(w/2-72,66,144,18,.5f);
-        c.centered("GUN OUT OF VIEW",w/2,71,1.1f,warn);
+        // Short upper post.
+        stroke({0,-kGap},{0,-64});
+        // Stadia ladder: nearest (widest) bracket on top, narrowing down.
+        stroke({0,kGap+2},{0,kGap+14});
+        const int ladderRanges[]={25,50,75,100,150};
+        float y=kGap+20;
+        for (int range : ladderRanges) {
+            float half=std::min(.5f*s.stadiaLength/range*pixelsPerRadian,kThinEnd-10);
+            stroke({-half,y},{half,y},1.2f);
+            stroke({-half,y},{-half,y-5},1.2f);
+            stroke({half,y},{half,y-5},1.2f);
+            c.text(std::to_string(range),p.x+half+6,p.y+y-4,.9f,grey);
+            y+=11;
+        }
+        for (const auto& st : strokes) c.line(st.a,st.b,st.width+2.f,scrim);
+        for (const auto& st : strokes) c.line(st.a,st.b,st.width,st.color);
+
+        // Laser range (right) and gun state (left), under the posts.
+        glm::vec3 rangeColor=s.rangeOnTarget ? warn : accent;
+        std::string range=s.rangeMeters<0 ? "----" : [&]{
+            char digits[8];
+            std::snprintf(digits,sizeof(digits),"%04d",std::min(int(std::round(s.rangeMeters)),9999));
+            return std::string(digits);
+        }();
+        float rx=p.x+kThinEnd+8;
+        c.chip(rx-6,p.y+10,kPostEnd-kThinEnd+4,40,.45f);
+        c.text("RNG",rx,p.y+15,.95f,grey);
+        if (s.rangeOnTarget) c.text("TGT",rx+textWidth(3,.95f)+8,p.y+15,.95f,warn);
+        c.text(range,rx,p.y+28,1.8f,rangeColor);
+        float lx=p.x-kPostEnd+2;
+        c.chip(lx-6,p.y+10,kPostEnd-kThinEnd+4,40,.45f);
+        std::string elevation=(s.gunElevation<0 ? "-" : "+")+fixed(std::abs(glm::degrees(s.gunElevation)),1);
+        c.text("EL "+elevation,lx,p.y+15,.95f,grey);
+        c.text("PWR "+fixed(s.shotPower*100.f)+"%",lx,p.y+30,1.25f,white);
+
+        // Turret-to-hull indicator (hull points up the screen), under the
+        // gun readout: which way the gun is laid relative to the hull.
+        glm::vec2 icon(lx+10,p.y+72);
+        c.chip(icon.x-16,icon.y-18,32,36,.45f);
+        c.line(icon+glm::vec2(-5,-9),icon+glm::vec2(5,-9),1.2f,grey);
+        c.line(icon+glm::vec2(5,-9),icon+glm::vec2(5,9),1.2f,grey);
+        c.line(icon+glm::vec2(5,9),icon+glm::vec2(-5,9),1.2f,grey);
+        c.line(icon+glm::vec2(-5,9),icon+glm::vec2(-5,-9),1.2f,grey);
+        // Positive yaw traverses left (Tank::Controls::turretLeft).
+        glm::vec2 barrel(-std::sin(s.turretYaw),-std::cos(s.turretYaw));
+        c.rect(icon.x-2.5f,icon.y-2.5f,5,5,white);
+        c.line(icon,icon+barrel*13.f,1.6f,white);
     }
 
     // Aim-assist predicted trajectory (see PLAN.md's "Power-up crates"):
@@ -168,8 +239,9 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
     std::string speed=fixed(std::abs(s.speed),1);
     int extraLines=s.inventoryText.empty()?0:1;
     float y=h-80;
-    float telemetryX=w/2-104;
-    c.chip(telemetryX,y,208,62.f+16.f*extraLines);
+    float telemetryW=s.inventoryText.empty() ? 208.f : std::max(208.f,textWidth(s.inventoryText.size(),.95f)+28);
+    float telemetryX=w/2-telemetryW/2;
+    c.chip(telemetryX,y,telemetryW,62.f+16.f*extraLines);
     c.text(speed,telemetryX+14,y+7,2.6f,s.speed<-.05f ? warn : white);
     c.text("M/S",telemetryX+14+speed.size()*6*2.6f+4,y+7+7*(2.6f-1.2f),1.2f,grey);
     c.text("EL "+fixed(glm::degrees(s.gunElevation))+"  TRV "+fixed(std::remainder(glm::degrees(s.turretYaw),360.f)),telemetryX+14,y+32,1.1f,grey);

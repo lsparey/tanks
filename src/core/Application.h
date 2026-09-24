@@ -698,6 +698,12 @@ private:
     // aim points, for scouting. damage is 0 when nothing lands.
     TacticalPlan planTacticalShot(glm::vec2 pivotXZ, float muzzleY, float muzzleReach, const Tank& opponent,
                                   CombatantId selfId, bool quick) const;
+    // Gun sight laser rangefinder (see CombatHud::State::rangeMeters): the
+    // first thing a straight ray down the player's bore meets within
+    // kLaserMaxRange -- terrain, water, a crate, tree canopy, rock or the
+    // opponent's hull (onTarget). Negative distance: no return.
+    struct LaserReturn { float distance = -1.0f; bool onTarget = false; };
+    LaserReturn laserRange() const;
     // Hard, when planTacticalShot finds no shot from where it stands: the
     // best nearby spot that has one, if any.
     std::optional<glm::vec2> findTacticalFiringSpot(const Tank& self, const Tank& opponent, CombatantId selfId) const;

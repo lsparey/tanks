@@ -37,6 +37,10 @@ int main() {
     state.gunElevation=glm::radians(-10.f);
     state.forward={1,0,0};
     state.camera="FREE CAMERA";
+    // Gun sight on for the resize/clip sweep below, with a live range.
+    state.gunSight=true;
+    state.rangeMeters=63.4f;
+    state.focalLength=1.73f;
     HudGeometry hud;
     for (auto extent : {glm::vec2(640,480),glm::vec2(1280,720),glm::vec2(3440,1440),glm::vec2(720,1280)}) {
         for (glm::vec4 clip : {glm::vec4(0,0,.5,1),glm::vec4(8,-9,1,1),glm::vec4(0,0,1,-1)}) {
@@ -71,6 +75,22 @@ int main() {
     }
     state.inventoryText={};
     state.trajectoryClip={};
+
+    // The sight is drawn only while gunSight is set (no reticle at all
+    // while driving), and the laser's on-target flag changes only colour.
+    {
+        state.aimClip={0,0,.5f,1};
+        hud.begin(); CombatHud::draw(hud,{1280,720},state);
+        auto withSight=hud.vertices().size();
+        state.rangeOnTarget=true;
+        hud.begin(); CombatHud::draw(hud,{1280,720},state);
+        auto onTarget=hud.vertices().size();
+        state.rangeOnTarget=false;
+        state.gunSight=false;
+        hud.begin(); CombatHud::draw(hud,{1280,720},state);
+        require(hud.vertices().size()<withSight,"Driving view draws no reticle");
+        require(onTarget>withSight,"Laser on target adds the TGT flag");
+    }
 
     state.help=false;
     state.diagnostics=false;

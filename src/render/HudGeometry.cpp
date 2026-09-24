@@ -26,7 +26,7 @@ void HudGeometry::addText(std::string_view text, glm::vec2 origin, glm::vec2 pix
     // old bitmap, so every caller's width arithmetic is unchanged. Each glyph
     // is a set of polylines on a half-pixel grid: character pairs are '0'+x
     // (0-8) and '0'+y (0-12, top down) waypoints and '|' lifts the pen.
-    constexpr std::string_view alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.:/";
+    constexpr std::string_view alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.:/+%";
     constexpr const char* glyphs[] = {
         "0< 40 8<|28 68",                          // A
         "00 0<|00 60 82 84 66 06|66 88 8: 6< 0<",  // B
@@ -68,6 +68,8 @@ void HudGeometry::addText(std::string_view text, glm::vec2 origin, glm::vec2 pix
         "4: 4<",                                   // .
         "42 44|48 4:",                             // :
         "0< 80",                                   // /
+        "16 76|43 49",                             // +
+        "0< 80|01 21 23 03 01|69 89 8; 6; 69",     // %
     };
     static_assert(std::size(glyphs) == alphabet.size());
     // Core stroke plus a soft falloff on both sides. Overlaps at joints are

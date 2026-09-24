@@ -25,6 +25,19 @@ struct State {
     // segments between consecutive points.
     std::span<const glm::vec4> trajectoryClip;
     std::string_view camera = "HULL FOLLOW";
+    // Gunner's sight, drawn around aimClip only while the player is
+    // actually looking down the gun (GUN AIM camera, no away view) --
+    // otherwise no reticle at all. rangeMeters is the laser rangefinder's
+    // return along the bore (negative: nothing within range), with
+    // rangeOnTarget set when it's the opponent's hull. focalLength is the
+    // projection's [1][1] (1/tan(fovY/2)), so the sight can size its
+    // angular mil scale and stadia brackets; stadiaLength is the real
+    // length (meters) those brackets frame -- a tank hull.
+    bool gunSight = false;
+    float rangeMeters = -1.0f;
+    bool rangeOnTarget = false;
+    float focalLength = 0.0f;
+    float stadiaLength = 6.0f;
     bool help = false, diagnostics = false, treeLod = true, reflectionRays = true;
 
     // Per-combatant match stats -- plain data, not typed on MatchState's own
@@ -48,7 +61,7 @@ struct State {
     // a restart, or persistently once the match ends. Mutually exclusive
     // in practice (Application never sets both). The captions themselves
     // ("MATCH START", "PRESS N TO RESTART") are hardcoded in CombatHud,
-    // same precedent as "GUN OUT OF VIEW"/"H CONTROLS" -- only the winner
+    // same precedent as "H CONTROLS" -- only the winner
     // announcement is caller-supplied text, reusing turnLabel's own value.
     bool showMatchStartBanner = false;
     bool showMatchOverBanner = false;
