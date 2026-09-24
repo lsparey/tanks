@@ -499,6 +499,10 @@ Try the tree reference camera in the optimized build:
 ./out/runtime-release/tanks --seed 7331 --view trees --tree-shadows maps --profile
 ```
 
+`--render-scale 0.25-1` (or RENDER RESOLUTION on the Graphics page) renders
+the 3D scene below window resolution and lets TAA upsample it; 0.85 is the
+default and 1 is native.
+
 `--ray-quality low|medium|high` (or RAY QUALITY on the pause menu's Graphics
 page) picks the shadow/AO ray budget and tree-shadow refresh rate; medium is
 the default and high is the original budget. See PLAN.md's

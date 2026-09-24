@@ -347,7 +347,12 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
 
     swapchain_ = std::make_unique<Swapchain>(*context_, window_);
     commands_ = std::make_unique<CommandContext>(*context_);
-    historyBuffer_ = std::make_unique<HistoryBuffer>(*context_, *commands_, swapchain_->extent());
+    // Everything the 3D scene pass writes lives at the internal render
+    // resolution (see Swapchain::renderExtent and renderScale_); only the
+    // TAA history -- which upsamples into it -- and what follows run at the
+    // swapchain's own size.
+    swapchain_->setRenderScale(renderScale_);
+    historyBuffer_ = std::make_unique<HistoryBuffer>(*context_, *commands_, swapchain_->renderExtent());
     // R holds basic.frag's canopy occlusion FRACTION (0 = open sky, 1 =
     // every leaf ray blocked), not a light transmission, so "nothing sampled
     // yet" is zero -- same safe-default reasoning as historyBuffer_'s clear
@@ -359,12 +364,12 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     // image: both terms use a small fixed blend alpha and share the same
     // reprojection/validity taps, so they filter identically.
     foliageHistoryBuffer_ = std::make_unique<HistoryBuffer>(
-        *context_, *commands_, swapchain_->extent(), VK_FORMAT_R16G16B16A16_SFLOAT,
+        *context_, *commands_, swapchain_->renderExtent(), VK_FORMAT_R16G16B16A16_SFLOAT,
         VkClearColorValue{{0.0f, 0.0f, 0.0f, 0.0f}});
-    hdrTarget_ = std::make_unique<ResolveTarget>(*context_, swapchain_->extent(),
+    hdrTarget_ = std::make_unique<ResolveTarget>(*context_, swapchain_->renderExtent(),
                                                   VK_FORMAT_R16G16B16A16_SFLOAT);
     velocityTarget_ =
-        std::make_unique<ResolveTarget>(*context_, swapchain_->extent(), VK_FORMAT_R16G16_SFLOAT);
+        std::make_unique<ResolveTarget>(*context_, swapchain_->renderExtent(), VK_FORMAT_R16G16_SFLOAT);
     // Ping-ponged TAA color history -- same format as hdrTarget_ since it
     // holds a blended copy of that same linear HDR color. See TaaBlendPass's
     // comment for why HistoryBuffer's unused MSAA scratch here is an
@@ -1887,6 +1892,15 @@ void Application::activatePauseMenuItem(int item) {
         default: break;
     }
     switch (PauseMenu::GraphicsRow(item - PauseMenu::ItemGraphicsRow)) {
+        case PauseMenu::GraphicsRow::Resolution: {
+            // Steps down through the offered scales, wrapping back to native.
+            static constexpr float kScales[] = {1.0f, 0.85f, 0.75f, 0.67f, 0.5f};
+            size_t next = 0;
+            for (size_t i = 0; i < std::size(kScales); ++i)
+                if (renderScale_ >= kScales[i] - 1e-3f) { next = (i + 1) % std::size(kScales); break; }
+            setRenderScale(kScales[next]);
+            break;
+        }
         case PauseMenu::GraphicsRow::Shadows: toggleShadows(); break;
         case PauseMenu::GraphicsRow::TreeShadows: cycleTreeShadows(); break;
         case PauseMenu::GraphicsRow::RayQuality: setRayQuality((rayQualityPreset_ + 2) % 3); break;
@@ -1904,6 +1918,7 @@ PauseMenu::Graphics Application::graphicsOptions() const {
     g.shadows = shadowsEnabled_;
     g.treeShadowMode = treeShadowMode_;
     g.rayQuality = rayQualityPreset_;
+    g.renderScale = renderScale_;
     g.ambientOcclusion = aoEnabled_;
     g.fullTreeDetail = treeLodMode_ == TreeLodMode::Full;
     g.reflections = reflectionRaysEnabled_;
@@ -3560,10 +3575,31 @@ std::string Application::nextScreenshotPath() {
 
 void Application::recreateSwapchainDependentResources() {
     swapchain_->recreate();
-    historyBuffer_->recreate(*commands_, swapchain_->extent());
-    foliageHistoryBuffer_->recreate(*commands_, swapchain_->extent());
-    hdrTarget_->recreate(swapchain_->extent());
-    velocityTarget_->recreate(swapchain_->extent());
+    recreateRenderTargets();
+}
+
+void Application::setRenderScale(float scale) {
+    renderScale_ = scale;
+    if (!swapchain_) return;  // initialize() applies it once the swapchain exists
+    vkDeviceWaitIdle(context_->device());
+    swapchain_->setRenderScale(scale);
+    recreateRenderTargets();
+    shadowHistoryReset_ = true;
+    std::cout << "Render resolution: " << swapchain_->renderExtent().width << 'x'
+              << swapchain_->renderExtent().height << " (" << std::lround(swapchain_->renderScale() * 100)
+              << "%), TAA upsampled to " << swapchain_->extent().width << 'x' << swapchain_->extent().height << "\n";
+    profiler_.clear();
+    performanceWarmup_ = 60;
+    gpuTimingInitialized_ = false;
+    gpuTimestampsReady_.fill(false);
+}
+
+void Application::recreateRenderTargets() {
+    const VkExtent2D sceneExtent = swapchain_->renderExtent();
+    historyBuffer_->recreate(*commands_, sceneExtent);
+    foliageHistoryBuffer_->recreate(*commands_, sceneExtent);
+    hdrTarget_->recreate(sceneExtent);
+    velocityTarget_->recreate(sceneExtent);
     taaHistory_->recreate(*commands_, swapchain_->extent());
     taaHistoryPrimedFrames_ = 0;
     taaBlendPass_->updateSourceDescriptor(hdrTarget_->imageView(), hdrTarget_->sampler(),
@@ -4272,8 +4308,12 @@ void Application::drawFrame() {
     // point. glm::perspective's symmetric frustum leaves [2][0]/[2][1] at
     // 0, so adding a small value there is a clean, depth-independent NDC
     // offset -- the standard technique, rather than a separate post-multiply.
+    // In internal-resolution pixels: the jitter walks the *rendered*
+    // pixel grid, which is what lets TAA reconstruct output pixels between
+    // them when renderScale_ < 1.
+    const VkExtent2D sceneExtent = swapchain_->renderExtent();
     glm::vec2 jitterNDC = (haltonJitter(frameCounter_) - glm::vec2(0.5f)) *
-                          glm::vec2(2.0f / extent.width, 2.0f / extent.height);
+                          glm::vec2(2.0f / sceneExtent.width, 2.0f / sceneExtent.height);
     jitteredProj[2][0] += jitterNDC.x;
     jitteredProj[2][1] += jitterNDC.y;
     ubo.proj = jitteredProj;
@@ -4870,7 +4910,7 @@ void Application::drawFrame() {
 
     VkRenderingInfo renderingInfo{};
     renderingInfo.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
-    renderingInfo.renderArea = {{0, 0}, extent};
+    renderingInfo.renderArea = {{0, 0}, sceneExtent};
     renderingInfo.layerCount = 1;
     renderingInfo.colorAttachmentCount = 4;
     renderingInfo.pColorAttachments = colorAttachments;
@@ -4880,18 +4920,25 @@ void Application::drawFrame() {
 
     // Negative viewport height corrects Vulkan's flipped-Y NDC while leaving
     // winding/culling exactly as GLM's right-handed conventions expect (see
-    // Pipeline's VK_FRONT_FACE_COUNTER_CLOCKWISE).
+    // Pipeline's VK_FRONT_FACE_COUNTER_CLOCKWISE). The scene pass covers the
+    // internal render resolution; the HUD reuses the same flip at the full
+    // swapchain size (hudViewport).
     VkViewport viewport{};
     viewport.x = 0.0f;
-    viewport.y = static_cast<float>(extent.height);
-    viewport.width = static_cast<float>(extent.width);
-    viewport.height = -static_cast<float>(extent.height);
+    viewport.y = static_cast<float>(sceneExtent.height);
+    viewport.width = static_cast<float>(sceneExtent.width);
+    viewport.height = -static_cast<float>(sceneExtent.height);
     viewport.minDepth = 0.0f;
     viewport.maxDepth = 1.0f;
     vkCmdSetViewport(frame.commandBuffer, 0, 1, &viewport);
+    VkViewport hudViewport = viewport;
+    hudViewport.y = static_cast<float>(extent.height);
+    hudViewport.width = static_cast<float>(extent.width);
+    hudViewport.height = -static_cast<float>(extent.height);
 
+    VkRect2D sceneScissor{{0, 0}, sceneExtent};
+    vkCmdSetScissor(frame.commandBuffer, 0, 1, &sceneScissor);
     VkRect2D scissor{{0, 0}, extent};
-    vkCmdSetScissor(frame.commandBuffer, 0, 1, &scissor);
 
     vkCmdBindPipeline(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_->handle(giPipelineActive()));
     VkDescriptorSet descriptorSet = pipeline_->descriptorSet();
@@ -5648,7 +5695,7 @@ void Application::drawFrame() {
     hudRenderingInfo.pColorAttachments = &hudColorAttachment;
 
     vkCmdBeginRendering(frame.commandBuffer, &hudRenderingInfo);
-    vkCmdSetViewport(frame.commandBuffer, 0, 1, &viewport);
+    vkCmdSetViewport(frame.commandBuffer, 0, 1, &hudViewport);
     vkCmdSetScissor(frame.commandBuffer, 0, 1, &scissor);
     hud_->render(frame.commandBuffer);
 

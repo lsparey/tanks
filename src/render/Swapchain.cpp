@@ -1,6 +1,7 @@
 #include "Swapchain.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
@@ -158,11 +159,25 @@ void Swapchain::createImageViews() {
     }
 }
 
+VkExtent2D Swapchain::renderExtent() const {
+    auto scaled = [&](uint32_t size) {
+        return std::max(1u, static_cast<uint32_t>(std::lround(size * renderScale_)));
+    };
+    return {scaled(extent_.width), scaled(extent_.height)};
+}
+
+void Swapchain::setRenderScale(float scale) {
+    renderScale_ = std::clamp(scale, 0.25f, 1.0f);
+    destroyDepthResources();
+    createDepthResources();
+}
+
 void Swapchain::createDepthResources() {
+    VkExtent2D depthExtent = renderExtent();
     VkImageCreateInfo imageInfo{};
     imageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
     imageInfo.imageType = VK_IMAGE_TYPE_2D;
-    imageInfo.extent = {extent_.width, extent_.height, 1};
+    imageInfo.extent = {depthExtent.width, depthExtent.height, 1};
     imageInfo.mipLevels = 1;
     imageInfo.arrayLayers = 1;
     imageInfo.format = depthFormat_;
@@ -214,6 +229,18 @@ void Swapchain::destroy() {
         vkDestroySemaphore(ctx_.device(), semaphore, nullptr);
     }
     renderFinishedSemaphores_.clear();
+    destroyDepthResources();
+    for (auto view : imageViews_) {
+        vkDestroyImageView(ctx_.device(), view, nullptr);
+    }
+    imageViews_.clear();
+    if (swapchain_ != VK_NULL_HANDLE) {
+        vkDestroySwapchainKHR(ctx_.device(), swapchain_, nullptr);
+        swapchain_ = VK_NULL_HANDLE;
+    }
+}
+
+void Swapchain::destroyDepthResources() {
     if (depthImageView_ != VK_NULL_HANDLE) {
         vkDestroyImageView(ctx_.device(), depthImageView_, nullptr);
         depthImageView_ = VK_NULL_HANDLE;
@@ -225,13 +252,5 @@ void Swapchain::destroy() {
     if (depthImageMemory_ != VK_NULL_HANDLE) {
         vkFreeMemory(ctx_.device(), depthImageMemory_, nullptr);
         depthImageMemory_ = VK_NULL_HANDLE;
-    }
-    for (auto view : imageViews_) {
-        vkDestroyImageView(ctx_.device(), view, nullptr);
-    }
-    imageViews_.clear();
-    if (swapchain_ != VK_NULL_HANDLE) {
-        vkDestroySwapchainKHR(ctx_.device(), swapchain_, nullptr);
-        swapchain_ = VK_NULL_HANDLE;
     }
 }

@@ -1490,6 +1490,21 @@ can lose leaves and aiming detail, so require a demonstrated net quality/cost wi
   are included. Frame generation does not substitute for real frame performance.
 - Details: [rendering roadmap](docs/RENDERING_ROADMAP.md#hdr-temporal-stability-and-reconstruction).
 
+Status (2026-09-24): basic TAA upsampling completed. The scene pass, depth,
+velocity and shadow/foliage histories render at `renderScale` x the window
+(RENDER RESOLUTION in the pause menu: 100/85/75/67/50%; `--render-scale
+0.25-1`) with jitter walking the internal pixel grid, and the existing TAA
+resolve writes its history at full resolution, which does the upsampling;
+tonemap and HUD stay native. Medium ray quality, spawn camera, GPU / frame
+ms: 100% 20.6 / 23.5, 85% 18.4 / 20.7, 75% 17.0 / 19.9, 67% 16.2 / 18.4.
+85% is the default -- matched crops are near-identical to native; 75% is
+slightly soft and 67% visibly blurry on the tank and crates. Terrain/sky
+and foreground shading scale with pixel count; foliage (~8 ms) and tree
+shadow maps do not -- trees are geometry-bound at ~4M triangles per pass,
+so they are the next target. The TAA resolve samples the current frame
+bilinearly without unjittering it; a dedicated TAAU filter (jitter-aware
+reconstruction, Catmull-Rom history) is the obvious quality follow-up.
+
 ### Terrain chunk culling and LOD
 
 If erosion resolution makes the single terrain mesh expensive, prototype chunk

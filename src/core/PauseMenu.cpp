@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <string>
 
 #include "HudCanvas.h"
@@ -44,6 +45,7 @@ constexpr RootOption kRootOptions[] = {
 
 const char* graphicsLabel(GraphicsRow row) {
     switch (row) {
+        case GraphicsRow::Resolution: return "RENDER RESOLUTION";
         case GraphicsRow::Shadows: return "SHADOWS";
         case GraphicsRow::TreeShadows: return "TREE SHADOWS";
         case GraphicsRow::RayQuality: return "RAY QUALITY";
@@ -58,6 +60,7 @@ const char* graphicsLabel(GraphicsRow row) {
 }
 const char* graphicsKey(GraphicsRow row) {
     switch (row) {
+        case GraphicsRow::Resolution: return "";
         case GraphicsRow::Shadows: return "F5";
         case GraphicsRow::TreeShadows: return "F6";
         case GraphicsRow::RayQuality: return "";
@@ -73,6 +76,7 @@ const char* graphicsKey(GraphicsRow row) {
 std::string graphicsValue(GraphicsRow row, const Graphics& g) {
     auto onOff = [](bool v) { return std::string(v ? "ON" : "OFF"); };
     switch (row) {
+        case GraphicsRow::Resolution: return std::to_string(int(std::lround(g.renderScale * 100))) + "%";
         case GraphicsRow::Shadows: return onOff(g.shadows);
         case GraphicsRow::TreeShadows:
             return g.treeShadowMode == 0 ? "RAY TRACED" : "SHADOW MAPS";

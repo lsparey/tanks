@@ -93,6 +93,12 @@ public:
     // mode was dropped on 2026-09-20: same cost as PCSS, visibly worse.
     void setTreeShadowMode(int mode) { treeShadowMode_ = mode; shadowHistoryReset_ = true; }
     void setRayQuality(int preset);
+    // Internal 3D render resolution as a fraction of the window (0.25-1):
+    // the scene, depth, velocity and shadow histories render at that size
+    // and TAA upsamples into the full-resolution history, so everything
+    // per-pixel (ray queries above all) scales with it while the HUD stays
+    // native. RESOLUTION in the pause menu; --render-scale on the CLI.
+    void setRenderScale(float scale);
     void setGlobalIllumination(bool enabled) { giEnabled_ = enabled; shadowHistoryReset_ = true; }
     // The GI pipeline variants only do anything in the ray-traced tree
     // shadow mode (basic.frag gates on both), so don't pay for them elsewhere.
@@ -231,6 +237,7 @@ private:
     // refresh rate and near-cascade leaf mesh. RAY QUALITY in the pause
     // menu's Graphics page; --ray-quality on the command line.
     int rayQualityPreset_ = 1;
+    float renderScale_ = 0.85f;  // default: near-identical to native, ~2 ms cheaper
     bool prevAoKeyDown_ = false;
     // One-bounce ray-traced indirect lighting (basic.frag's traceIndirect),
     // only active in the ray-traced tree-shadow mode. Off by default: it is
@@ -718,6 +725,9 @@ private:
     void appendTankRayInstances(const Tank& tank, std::vector<AccelerationStructure::Instance>& instances);
     std::vector<AccelerationStructure::Instance> gatherRayTracingInstances();
     void recreateSwapchainDependentResources();
+    // The internal-resolution scene targets and the full-resolution TAA
+    // history, plus every descriptor that points at them.
+    void recreateRenderTargets();
     std::string nextScreenshotPath();
     void presentLoadingProgress(float fraction, const std::function<void()>& drawMenu = {});
 };
