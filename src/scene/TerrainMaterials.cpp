@@ -148,46 +148,85 @@ Fields build(const MacroTerrain::Fields& f, const HydraulicErosion::Result& eros
     return r;
 }
 
-Fields fromFlood(const HeightmapFlood::Field& water, uint32_t seed, const Settings& s) {
+Fields fromFlood(const HeightmapGenerator::Heightmap& ground, const HeightmapFlood::Field& water, uint32_t seed,
+                 const Settings& s) {
     auto started = std::chrono::steady_clock::now();
     validate(s);
     const int n = water.resolution;
     const size_t count = size_t(std::max(n, 0)) * std::max(n, 0);
-    if (n < 2 || water.submerged.size() != count || !std::isfinite(water.worldSize) || water.worldSize <= 0)
+    if (n < 2 || water.submerged.size() != count || !std::isfinite(water.worldSize) || water.worldSize <= 0 ||
+        ground.resolution != n || ground.heights.size() != count || ground.worldSize != water.worldSize)
         throw std::invalid_argument("invalid flood field for ground materials");
+    // Two samples to each step of the ground, so that a narrow strip of mud
+    // can follow a waterline that cuts across the grid.
+    constexpr int kFine = 2;
     Fields r;
-    r.resolution = n;
+    r.resolution = (n - 1) * kFine + 1;
     r.worldSize = water.worldSize;
-    r.rock.assign(count, 0);
-    r.moisture.assign(count, 0);
-    r.sediment.assign(count, 0);
-    const float spacing = water.worldSize / (n - 1);
-    const int reach = int(std::ceil(s.bankMoistureDistance / spacing));
+    const int m = r.resolution;
+    const float spacing = r.worldSize / (m - 1);
+    r.rock.assign(size_t(m) * m, 0);
+    r.moisture.assign(size_t(m) * m, 0);
+    r.sediment.assign(size_t(m) * m, 0);
     auto unit = [&](int x, int z) {
         uint32_t h = uint32_t(x) * 374761393u + uint32_t(z) * 668265263u + seed * 2246822519u;
         h = (h ^ (h >> 13)) * 1274126177u;
         return float((h ^ (h >> 16)) & 0xffffffu) / float(0xffffffu);
     };
-    for (int z = 0; z < n; ++z) for (int x = 0; x < n; ++x) {
-        const size_t i = size_t(z) * n + x;
+    auto patches = [&](float x, float z) {
+        const int cx = int(x), cz = int(z);
+        const float tx = smoothstepAt(0, 1, x - cx), tz = smoothstepAt(0, 1, z - cz);
+        return std::lerp(std::lerp(unit(cx, cz), unit(cx + 1, cz), tx),
+                         std::lerp(unit(cx, cz + 1), unit(cx + 1, cz + 1), tx), tz);
+    };
+    for (int z = 0; z < m; ++z) for (int x = 0; x < m; ++x) {
+        const size_t i = size_t(z) * m + x;
         // Shingle collects in stretches some eleven metres long.
-        const float gx = x * spacing / 11, gz = z * spacing / 11;
-        const int cx = int(gx), cz = int(gz);
-        const float tx = smoothstepAt(0, 1, gx - cx), tz = smoothstepAt(0, 1, gz - cz);
-        const float stretch = std::lerp(std::lerp(unit(cx, cz), unit(cx + 1, cz), tx),
-                                        std::lerp(unit(cx, cz + 1), unit(cx + 1, cz + 1), tx), tz);
-        r.sediment[i] = .9f * smoothstepAt(.62f, .80f, stretch);
-        if (!water.submerged[i]) continue;
-        r.moisture[i] = 1;
-        // Only the water's edge can be nearest to any dry ground.
-        const bool inside = x > 0 && z > 0 && x < n - 1 && z < n - 1 && water.submerged[i - 1] &&
-                            water.submerged[i + 1] && water.submerged[i - n] && water.submerged[i + n];
-        if (inside) continue;
-        for (int dz = -reach; dz <= reach; ++dz) for (int dx = -reach; dx <= reach; ++dx) {
-            if (x + dx < 0 || x + dx >= n || z + dz < 0 || z + dz >= n) continue;
-            float& m = r.moisture[size_t(z + dz) * n + x + dx];
-            m = std::max(m, 1 - std::hypot(float(dx), float(dz)) * spacing / s.bankMoistureDistance);
+        r.sediment[i] = .9f * smoothstepAt(.62f, .80f, patches(x * spacing / 11, z * spacing / 11));
+        // Every fine point is a ground point or the middle of a triangle edge.
+        const size_t a = size_t(z / kFine) * n + x / kFine, b = size_t((z + 1) / kFine) * n + (x + 1) / kFine;
+        if (!water.submerged[a] && !water.submerged[b]) continue;
+        const float level = water.waterLevel[water.submerged[a] ? a : b];
+        if ((ground.heights[a] + ground.heights[b]) * .5f <= level) r.moisture[i] = 1;
+    }
+    // The bank is measured from the waterline itself, where the water's surface
+    // meets each triangle of the ground.
+    const float reach = s.bankMoistureDistance / spacing;
+    auto dampen = [&](glm::vec2 a, glm::vec2 b) {
+        const glm::vec2 along = b - a;
+        const float length2 = glm::dot(along, along);
+        const int x0 = std::max(int(std::ceil(std::min(a.x, b.x) - reach)), 0), x1 = std::min(int(std::max(a.x, b.x) + reach), m - 1);
+        const int z0 = std::max(int(std::ceil(std::min(a.y, b.y) - reach)), 0), z1 = std::min(int(std::max(a.y, b.y) + reach), m - 1);
+        for (int z = z0; z <= z1; ++z) for (int x = x0; x <= x1; ++x) {
+            const glm::vec2 p = glm::vec2(x, z) - a;
+            const float t = length2 > 0 ? std::clamp(glm::dot(p, along) / length2, 0.f, 1.f) : 0.f;
+            float& moisture = r.moisture[size_t(z) * m + x];
+            moisture = std::max(moisture, 1 - glm::length(p - along * t) / reach);
         }
+    };
+    for (int z = 0; z < n - 1; ++z) for (int x = 0; x < n - 1; ++x) {
+        const auto corners = TerrainSurface::quadIndices(n, x, z);
+        for (int triangle = 0; triangle < 2; ++triangle) {
+            glm::vec2 cut[2];
+            int cuts = 0;
+            for (int k = 0; k < 3; ++k) {
+                size_t wet = corners[triangle * 3 + k], dry = corners[triangle * 3 + (k + 1) % 3];
+                if (water.submerged[wet] == water.submerged[dry]) continue;
+                if (!water.submerged[wet]) std::swap(wet, dry);
+                const float rise = ground.heights[dry] - ground.heights[wet];
+                const float t = rise > 0 ? std::clamp((water.waterLevel[wet] - ground.heights[wet]) / rise, 0.f, 1.f) : 0.f;
+                cut[cuts++] = float(kFine) * glm::mix(glm::vec2(wet % n, wet / n), glm::vec2(dry % n, dry / n), t);
+            }
+            if (cuts == 2) dampen(cut[0], cut[1]);
+        }
+    }
+    // No bank is muddy to an even width: in places the grass reaches the water.
+    for (int z = 0; z < m; ++z) for (int x = 0; x < m; ++x) {
+        float& moisture = r.moisture[size_t(z) * m + x];
+        if (moisture <= 0 || moisture >= 1) continue;
+        const float drier = .65f * patches(x * spacing / 5.3f + 40, z * spacing / 5.3f) +
+                            .35f * patches(x * spacing / 1.7f, z * spacing / 1.7f + 40);
+        moisture = std::max(moisture - .20f * smoothstepAt(.22f, .68f, drier), 0.f);
     }
     r.elapsedMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     return r;

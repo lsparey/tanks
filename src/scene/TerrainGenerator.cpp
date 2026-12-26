@@ -200,7 +200,7 @@ BuildResult build(const Settings& settings, const Progress& progress) {
                                                settings.amplitude, settings.seed);
         if (hm.resolution >= 2)
             materials = TerrainMaterials::fromFlood(
-                HeightmapFlood::compute(hm, HeightmapFlood::kWaterThreshold, HeightmapFlood::kWaterMaxDepth), settings.seed);
+                hm, HeightmapFlood::compute(hm, HeightmapFlood::kWaterThreshold, HeightmapFlood::kWaterMaxDepth), settings.seed);
     }
     auto heightsDone = Clock::now();
     TerrainSurface surface(std::move(hm));

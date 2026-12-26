@@ -95,11 +95,21 @@ int main() {
         }
         require(crosses, "a river crosses the map");
         require(map.materials && map.materials->moistureAt(0, 0) == 0, "the spawn is dry");
+        // Damp follows the waterline, not the grid: the water's edge is always
+        // wet, wherever it crosses the grid.
+        for (int z = 1; z < m - 1; ++z)
+            for (int x = 1; x < m - 1; ++x) {
+                const size_t i = size_t(z) * m + x;
+                if (!water.submerged[i] || water.submerged[i + 1]) continue;
+                const float t = (water.waterLevel[i] - ground.heights[i]) / (ground.heights[i + 1] - ground.heights[i]);
+                require(map.materials->moistureAt((x + t - (m - 1) * 0.5f) * d, (z - (m - 1) * 0.5f) * d) > 0.75f,
+                        "the water's edge is damp");
+            }
         for (int z = 1; z < m - 1; ++z)
             for (int x = 1; x < m - 1; ++x) {
                 const size_t i = size_t(z) * m + x;
                 if (!water.submerged[i]) continue;
-                require(map.materials->moisture[i] == 1, "water is wet");
+                require(map.materials->moistureAt((x - (m - 1) * 0.5f) * d, (z - (m - 1) * 0.5f) * d) > 0.999f, "water is wet");
                 require(water.waterLevel[i] - ground.heights[i] < 1.0f, "a tank can wade it");
                 require(std::hypot(ground.at(x + 1, z) - ground.at(x - 1, z), ground.at(x, z + 1) - ground.at(x, z - 1)) / (2 * d) < 0.577f,
                         "no steep banks");
