@@ -163,8 +163,7 @@ std::optional<float> WaterGenerator::waterLevelAt(const FloodField& field, float
 }
 
 std::unique_ptr<Mesh> WaterGenerator::buildMesh(VulkanContext& ctx, CommandContext& commands,
-                                               const TerrainWater::Surface& surface) {
-    const auto& data = surface.mesh();
+                                               const TerrainWater::Mesh& data) {
     if (data.indices.empty()) return nullptr;
     std::vector<Vertex> vertices;
     vertices.reserve(data.vertices.size());

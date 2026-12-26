@@ -71,10 +71,10 @@ glm::mat4 Camera::viewMatrix() const {
 }
 
 glm::mat4 Camera::projMatrix(float aspect) const {
-    // Far plane comfortably exceeds the terrain's corner-to-corner diagonal
-    // (worldSize 180 -> ~255) so distant terrain doesn't get clipped when
-    // looking across the map.
-    return glm::perspective(glm::radians(fovDegrees_), aspect, 0.1f, 500.0f);
+    // Reaches the far side of the surrounding hills (TerrainSurround's
+    // kOuterRadius, ~770 from a corner of the play area) and keeps the sky,
+    // drawn at 0.99999 of clip depth (~910 units here), behind them.
+    return glm::perspective(glm::radians(fovDegrees_), aspect, 0.1f, 1000.0f);
 }
 
 void Camera::updateBasisVectors() {

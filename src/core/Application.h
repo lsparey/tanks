@@ -287,6 +287,8 @@ private:
     std::unique_ptr<CommandContext> commands_;
     std::unique_ptr<Pipeline> pipeline_;
     std::unique_ptr<Terrain> terrain_;
+    std::unique_ptr<Mesh> surroundMesh_;  // scenery-only land and hills beyond terrain_
+    std::unique_ptr<Mesh> surroundWaterMesh_;  // edge lakes continued into it; null if none
     std::unique_ptr<Tank> tank_;
     // The opponent combatant (see MatchState::CombatantId::Opponent). Placed
     // once at a valid, separated TerrainPlayability::secondarySpawn and

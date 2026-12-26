@@ -54,5 +54,5 @@ public:
     static std::unique_ptr<Mesh> buildMesh(VulkanContext& ctx, CommandContext& commands,
                                          const LakeWater::Surface& surface);
     static std::unique_ptr<Mesh> buildMesh(VulkanContext& ctx, CommandContext& commands,
-                                         const TerrainWater::Surface& surface);
+                                         const TerrainWater::Mesh& data);
 };

@@ -982,9 +982,21 @@ void main() {
         const float kControlTexel = 1.0 / 512.0;
         vec2 controlUV = (fragWorldPos.xz / kTerrainWorldSize + 0.5) * (1.0 - kControlTexel) +
                          0.5 * kControlTexel;
+        // The surrounding land (TerrainSurround) continues past the maps.
+        // Mirror them there: clamping would drag each edge texel into a
+        // stripe. Rock, damp and sediment belong to real ground features, so
+        // they fade out instead of repeating; shores continued out there carry
+        // their moisture in the mesh.
+        controlUV = 1.0 - abs(1.0 - mod(controlUV, 2.0));
         terrainControl = texture(terrainControlTex, controlUV);
         terrainFields = texture(terrainFieldTex, controlUV);
         fieldsOn = step(0.25, terrainFields.a);
+        float outside = max(abs(fragWorldPos.x), abs(fragWorldPos.z)) - 0.5 * kTerrainWorldSize;
+        // Not 0: play-area pixels can round past the edge, and their UV is not moisture.
+        if (outside > 0.01) {
+            terrainFields.rgb *= 1.0 - smoothstep(0.0, 2.5, outside);
+            terrainFields.g = max(terrainFields.g, fragUV.x);
+        }
         sampleUV += (terrainControl.rg - 0.5) * 0.6;
     }
 
@@ -2126,6 +2138,9 @@ void main() {
     vec3 fogColor = skyGradient(viewToFragDir);
     float fogDist = max(currentViewDist - frame.atmosphere.x, 0.0);
     float fogFactor = 1.0 - exp(-fogDist * frame.atmosphere.y);
+    // The surrounding hills finish dissolving into the sky before their mesh
+    // stops at 670 units. Nothing within the play area reaches this range.
+    if (isTerrain) fogFactor = mix(fogFactor, 1.0, smoothstep(280.0, 640.0, length(fragWorldPos.xz)));
 
     // Aerial perspective, separate from (and starting before) the fog term:
     // real haze mutes saturation and cool-shifts colour long before it

@@ -33,9 +33,9 @@ public:
     // rather than managed externally.
     VkDeviceAddress blasAddress() const { return blas_.deviceAddress(); }
 
-private:
     static Mesh uploadMesh(VulkanContext& ctx, CommandContext& commands,
                            const TerrainGenerator::MeshData& mesh);
+private:
     TerrainRuntime::State state_;
     Mesh mesh_;
     AccelerationStructure blas_;

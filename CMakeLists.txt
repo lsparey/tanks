@@ -34,6 +34,7 @@ add_library(terrain_generation STATIC
     src/scene/RockOutcrops.cpp
     src/scene/TerrainPlayability.cpp
     src/scene/TerrainSurface.cpp
+    src/scene/TerrainSurround.cpp
     src/scene/TerrainGenerator.cpp
     src/scene/TerrainSelection.cpp
     src/scene/TerrainRuntime.cpp
@@ -115,6 +116,9 @@ if(BUILD_TESTING)
     add_executable(terrain_runtime_test tests/TerrainRuntimeTest.cpp)
     target_link_libraries(terrain_runtime_test PRIVATE terrain_generation)
     add_test(NAME terrain_runtime COMMAND terrain_runtime_test)
+    add_executable(terrain_surround_test tests/TerrainSurroundTest.cpp)
+    target_link_libraries(terrain_surround_test PRIVATE terrain_generation)
+    add_test(NAME terrain_surround COMMAND terrain_surround_test)
 endif()
 
 if(NOT TANKS_BUILD_GAME)

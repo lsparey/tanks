@@ -39,6 +39,7 @@
 #include "../scene/RockTextureGenerator.h"
 #include "../scene/TrackTextureGenerator.h"
 #include "../scene/WaterGenerator.h"
+#include "../scene/TerrainSurround.h"
 #include "../scene/TerrainSelection.h"
 
 namespace {
@@ -687,6 +688,7 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     presentLoadingProgress(0.15f);
 
     auto terrainStats = terrainBuild.statistics;
+    const TerrainGenerator::Settings builtTerrain = terrainBuild.settings;  // seed may differ from the request
     auto terrainUploadStart = std::chrono::steady_clock::now();
     terrain_ = std::make_unique<Terrain>(*context_, *commands_, std::move(terrainBuild));
     double terrainUploadMs = std::chrono::duration<double, std::milli>(
@@ -696,7 +698,7 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
               << " ms, upload/BLAS " << terrainUploadMs << " ms\n";
     presentLoadingProgress(0.35f);
     if (const auto& water = terrain_->state().water) {
-        waterMesh_ = WaterGenerator::buildMesh(*context_, *commands_, *water);
+        waterMesh_ = WaterGenerator::buildMesh(*context_, *commands_, water->mesh());
         // choosePairedSpawns randomizes both spawns within the certified
         // component (at least half the map width apart) instead of always
         // reusing analyze()'s single deterministic centroid-nearest
@@ -772,6 +774,17 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     }
     if (referenceView_ == "water" && deepestWater < 0.0f)
         throw std::runtime_error("reference seed has no interior water; choose another --seed");
+    // Drawn only: deliberately not in the ray-traced scene, collision or water.
+    auto surroundStart = std::chrono::steady_clock::now();
+    auto surround = TerrainSurround::build(terrain_->state().ground, builtTerrain.seed,
+        builtTerrain.preset == TerrainGenerator::Preset::Legacy ? nullptr : &builtTerrain.macro,
+        [this](float x, float z) { return waterLevelAt(x, z); });
+    if (!terrain_->state().water)  // legacy water colours by a fraction of this depth
+        for (auto& vertex : surround.water.vertices) vertex.depth /= kWaterMaxDepth;
+    surroundMesh_ = std::make_unique<Mesh>(Terrain::uploadMesh(*context_, *commands_, surround.ground));
+    surroundWaterMesh_ = WaterGenerator::buildMesh(*context_, *commands_, surround.water);
+    std::cout << "Terrain surround: " << std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - surroundStart).count() << " ms\n";
     // The boundary sits kBoundaryInsetFraction of the terrain's total width
     // in from its actual edge, forming a smaller square play area.
     boundaryHalfExtent_ = terrain_->worldSize() * (0.5f - kBoundaryInsetFraction);
@@ -1326,6 +1339,8 @@ void Application::cleanup() noexcept {
     boxMesh_.reset();
     tank_.reset();
     opponentTank_.reset();
+    surroundWaterMesh_.reset();
+    surroundMesh_.reset();
     terrain_.reset();
     pipeline_.reset();
     commands_.reset();
@@ -4996,6 +5011,7 @@ void Application::drawFrame() {
                         VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                         sizeof(terrainPc), &terrainPc);
     terrain_->bindAndDraw(frame.commandBuffer);
+    surroundMesh_->bindAndDraw(frame.commandBuffer);
     vkCmdWriteTimestamp2(frame.commandBuffer, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                          gpuTimestampPool_, timestampBase + 2);
 
@@ -5060,6 +5076,7 @@ void Application::drawFrame() {
                             VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                             sizeof(waterPc), &waterPc);
         waterMesh_->bindAndDraw(frame.commandBuffer);
+        if (surroundWaterMesh_) surroundWaterMesh_->bindAndDraw(frame.commandBuffer);
     }
 
     // Tank: painted parts (hull, turret) get a camo texture; bare-metal
