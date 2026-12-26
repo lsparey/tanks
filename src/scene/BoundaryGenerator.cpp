@@ -97,7 +97,7 @@ std::unique_ptr<Mesh> BoundaryGenerator::buildLineMesh(VulkanContext& ctx, Comma
         distanceAlong += glm::length(next - p);
     }
 
-    // Defensive winding check (same spirit as Mesh::rock's per-face check
+    // Defensive winding check (same spirit as Mesh::shard's per-face check
     // and appendOrientedFrustum's in Mesh.cpp): rather than hand-deriving
     // whether (left, right, cross) is CCW from above for every possible
     // terrain slope, just build the first quad, measure its actual face

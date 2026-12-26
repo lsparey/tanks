@@ -166,6 +166,7 @@ add_executable(tanks
     src/render/Buffer.cpp
     src/render/Mesh.cpp
     src/render/PlantGeometry.cpp
+    src/render/RockGeometry.cpp
     src/render/VoxelSurface.cpp
     src/render/Pipeline.cpp
     src/render/GrassField.cpp
@@ -184,7 +185,6 @@ add_executable(tanks
     src/scene/Camera.cpp
     src/scene/InputManager.cpp
     src/scene/GroundMaterials.cpp
-    src/scene/RockTextureGenerator.cpp
     src/scene/TrackTextureGenerator.cpp
     src/scene/WaterGenerator.cpp
     src/scene/BoundaryGenerator.cpp
@@ -254,6 +254,12 @@ if(BUILD_TESTING)
     target_include_directories(plant_geometry_test PRIVATE src)
     target_link_libraries(plant_geometry_test PRIVATE glm::glm Vulkan::Vulkan glfw)
     add_test(NAME plant_geometry COMMAND plant_geometry_test)
+    add_executable(rock_geometry_test tests/RockGeometryTest.cpp src/render/RockGeometry.cpp
+        src/render/Mesh.cpp src/render/VoxelSurface.cpp src/render/Buffer.cpp
+        src/render/SingleTimeCommands.cpp src/scene/TreeGenerator.cpp)
+    target_include_directories(rock_geometry_test PRIVATE src)
+    target_link_libraries(rock_geometry_test PRIVATE glm::glm Vulkan::Vulkan glfw)
+    add_test(NAME rock_geometry COMMAND rock_geometry_test)
     add_executable(terrain_scenery_test tests/TerrainSceneryTest.cpp src/render/Mesh.cpp
         src/render/VoxelSurface.cpp src/render/Buffer.cpp src/render/SingleTimeCommands.cpp
         src/scene/TreeGenerator.cpp)

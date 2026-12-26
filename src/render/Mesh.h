@@ -81,27 +81,6 @@ public:
     };
     static FoliageGeometry treeFoliageGeometry(glm::vec3 tint, const TreeGenerator::Tree& tree);
 
-    // A procedural boulder: a subdivided icosahedron with
-    // broad, ridged, and fine layers of fractal displacement for an
-    // irregular silhouette reminiscent of the canopy's nested forms.
-    // Smooth averaged normals, slight per-face color jitter around
-    // baseColor, and a spherical UV so
-    // an actual rock texture (see Application's rockMaterialSet_) wraps
-    // around it instead of flat vertex color. Different seeds give visibly
-    // different rocks from the same call, so a handful of variants (see
-    // Application's rockMeshes_) reads as varied rubble rather than the
-    // same shape copy-pasted everywhere.
-    // subdivisions defaults to the full 1280-face version; callers drawing
-    // tiny scree can request a cheaper LOD with the same overall shape.
-    // radiusScale is normally 1; ray-only proxies use a modest inset so
-    // their coarse triangles remain inside the rendered surface.
-    // angularity in [0,1] shifts the form from a rounded water-worn boulder
-    // (0, the default) toward flatter, ridged, fracture-lined scree (1) for
-    // freshly exposed rock on eroded scars.
-    static Mesh rock(VulkanContext& ctx, CommandContext& commands, glm::vec3 baseColor,
-                      uint32_t seed, int subdivisions = 3, float radiusScale = 1.0f,
-                      float angularity = 0.0f);
-
     // A unit-radius sky sphere, meant to be scaled up and
     // recentered on the camera each frame as a sky backdrop for clouds
     // (see Application's cloud dome). UV is a "project onto a distant

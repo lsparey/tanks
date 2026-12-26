@@ -331,12 +331,11 @@ private:
     std::unique_ptr<Texture> boundaryLineTexture_;
     std::unique_ptr<Texture> boundaryWallTexture_;
     // One texture (and one material set below) per mesh variant -- see
-    // treeBarkMeshes_/treeFoliageMeshes_/rockMeshes_ -- rather than a single
-    // shared texture, so the small pool of tree/rock shapes also looks
+    // treeBarkMeshes_/treeFoliageMeshes_ -- rather than a single
+    // shared texture, so the small pool of tree shapes also looks
     // materially different from one instance to the next, not just tinted.
     std::vector<std::unique_ptr<Texture>> barkTextures_;
     std::vector<std::unique_ptr<Texture>> leafTextures_;
-    std::vector<std::unique_ptr<Texture>> rockStandaloneTextures_;
     VkDescriptorSet terrainMaterialSet_ = VK_NULL_HANDLE;
     VkDescriptorSet trackMaterialSet_ = VK_NULL_HANDLE;
     VkDescriptorSet cloudMaterialSet_ = VK_NULL_HANDLE;
@@ -349,7 +348,6 @@ private:
     VkDescriptorSet boundaryWallMaterialSet_ = VK_NULL_HANDLE;
     std::vector<VkDescriptorSet> barkMaterialSets_;  // one per treeBarkMeshes_ variant
     std::vector<VkDescriptorSet> leafMaterialSets_;  // one per treeFoliageMeshes_ variant
-    std::vector<VkDescriptorSet> rockMaterialSets_;  // one per rockMeshes_ variant
     std::unique_ptr<Mesh> boxMesh_;
     std::unique_ptr<Mesh> shellMesh_;
     std::unique_ptr<Mesh> flashMesh_;
@@ -368,10 +366,10 @@ private:
     // -- also used by Tank::update to keep the hull from driving through
     // the boundary's wall of light.
     float boundaryHalfExtent_ = 0.0f;
-    std::vector<std::unique_ptr<Mesh>> rockMeshes_;        // LOD 0: 1280 faces
-    std::vector<std::unique_ptr<Mesh>> mediumRockMeshes_;  // LOD 1: 320 faces
-    // LOD 2: 80 faces, shared by far boulders, decorative scree, and
-    // ordinary far-distance rasterization.
+    std::vector<std::unique_ptr<Mesh>> rockMeshes_;        // LOD 0: 5120 faces
+    std::vector<std::unique_ptr<Mesh>> mediumRockMeshes_;  // LOD 1: 1280 faces
+    std::vector<std::unique_ptr<Mesh>> farRockMeshes_;     // LOD 2: 320 faces
+    // 80 faces, for the small loose stones only.
     std::vector<std::unique_ptr<Mesh>> smallRockMeshes_;
     // Inset copies of LOD 2 used only for ray queries. Keeping these inside
     // the visible boulders prevents the proxy from self-shadowing them.
@@ -555,7 +553,7 @@ private:
     std::vector<ShrubInstance> shrubs_;
     // Small decorative scree/pebbles, biased toward the terrain's visible
     // gravel areas -- see spawnSmallRocks. Reuses RockInstance
-    // and the same rockMeshes_/rockMaterialSets_ pool as rocks_ (just many
+    // and the same pool of shapes as rocks_ (just many
     // more, much smaller, and never added to the ray-traced TLAS -- see
     // gatherRayTracingInstances).
     std::vector<RockInstance> smallRocks_;

@@ -46,9 +46,10 @@ float smoothNoise(float x, float y, int wrapX, int wrapY) {
     return nx0 + sy * (nx1 - nx0);
 }
 
-// basePeriodX/Y are the desired tiling periods at octave 0 -- see
-// RockTextureGenerator.cpp for the full reasoning on why this makes the
-// texture as a whole loop seamlessly under GL_REPEAT.
+// basePeriodX/Y are the desired tiling periods at octave 0, in this call's own
+// (possibly pre-scaled) input space. Each octave's lattice wraps exactly where
+// the caller's coordinate has advanced by the texture's size, so the texture
+// loops with no visible seam, whatever constant offset a caller adds.
 float fbm(float x, float y, int octaves, float basePeriodX, float basePeriodY) {
     float sum = 0.0f;
     float amplitude = 0.5f;

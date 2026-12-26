@@ -34,7 +34,7 @@ constexpr float kPi = 3.14159265358979323846f;
 // is verified defensively after the fact: compute the first quad's actual
 // face normal and compare it to the ring's own (unambiguously outward)
 // radial normal, flipping every quad's winding if they disagree. Same
-// defensive spirit as Mesh::rock's per-face winding check.
+// check as Mesh::shard makes per face.
 void appendOrientedFrustum(std::vector<Vertex>& vertices, std::vector<uint32_t>& indices,
                             glm::vec3 base, glm::vec3 dir, float length, float radiusBottom,
                             float radiusTop, glm::vec3 color, int sides, float vRepeat) {
@@ -73,8 +73,8 @@ void appendOrientedFrustum(std::vector<Vertex>& vertices, std::vector<uint32_t>&
     }
 }
 
-// Cheap value noise used only for baked-once vertex displacement (rock
-// bumps, below) -- never sampled through a repeating texture, so unlike the
+// Cheap value noise used only for baked-once vertex displacement (bark
+// and leaf blobs, below) -- never sampled through a repeating texture, so unlike the
 // texture generators' noise this has no need to be seamlessly tileable.
 float hashF(int x, int y) {
     uint32_t h = static_cast<uint32_t>(x) * 374761393u + static_cast<uint32_t>(y) * 668265263u;
@@ -104,7 +104,7 @@ float smoothNoise2D(float x, float y) {
 // point. Avoids the meridian seam a spherical (theta, phi) angle
 // parameterization would have, at the cost of not being a "real" 3D noise
 // (good enough for baked-once displacement on a small, already-irregular
-// boulder).
+// shape).
 float noise3D(glm::vec3 p) {
     float xy = smoothNoise2D(p.x, p.y);
     float yz = smoothNoise2D(p.y, p.z);
@@ -112,8 +112,8 @@ float noise3D(glm::vec3 p) {
     return (xy + yz + zx) / 3.0f;
 }
 
-// Multi-octave ("fractal") 3D noise -- this is what gives the displaced
-// rock its layered, organic-looking bumps (large dents plus fine surface
+// Multi-octave ("fractal") 3D noise -- this is what gives a displaced
+// blob its layered, organic-looking bumps (large dents plus fine surface
 // roughness) instead of one uniform wobble.
 float fractalNoise3D(glm::vec3 p, int octaves) {
     float sum = 0.0f;
@@ -269,8 +269,8 @@ void voxelizeCapsule(VoxelSet& voxels, glm::vec3 a, glm::vec3 b, float radiusA, 
     // smooth pipe even at fine voxel resolution. Perturbing the radius by
     // the branch's own 3D noise field (rather than anything a-priori
     // circular) adds knots/ridges/bumps that break that up into something
-    // closer to real bark -- same fractalNoise3D idiom rock's displacement
-    // uses, just applied to a branch radius instead of a boulder's.
+    // closer to real bark -- same fractalNoise3D idiom the leaf
+    // blobs use, just applied to a branch radius.
     float maxRadius = std::max(radiusA, radiusB) * 1.35f;
     glm::vec3 lo = glm::min(a, b) - glm::vec3(maxRadius);
     glm::vec3 hi = glm::max(a, b) + glm::vec3(maxRadius);
@@ -438,25 +438,6 @@ void appendLeafSprayProxy(std::vector<Vertex>& vertices, std::vector<uint32_t>& 
     for (uint32_t index : faces) indices.push_back(base + index);
 }
 
-float calculateHorizontalInscribedRadius(const std::vector<glm::vec3>& positions) {
-    // Find the smallest support distance of the XZ projection from the
-    // local origin. For the convex, roughly round rock meshes this produces
-    // a centered circle that stays within their projected silhouette.
-    constexpr int kFootprintDirections = 64;
-    float radius = std::numeric_limits<float>::max();
-    for (int i = 0; i < kFootprintDirections; ++i) {
-        float angle = static_cast<float>(i) / kFootprintDirections * 2.0f * kPi;
-        glm::vec2 direction(std::cos(angle), std::sin(angle));
-        float support = -std::numeric_limits<float>::max();
-        for (const glm::vec3& position : positions) {
-            support = std::max(support,
-                               glm::dot(glm::vec2(position.x, position.z), direction));
-        }
-        radius = std::min(radius, support);
-    }
-    return positions.empty() ? 0.0f : std::max(radius, 0.0f);
-}
-
 }  // namespace
 
 Mesh::Mesh(VulkanContext& ctx, CommandContext& commands, const std::vector<Vertex>& vertices,
@@ -564,181 +545,6 @@ Mesh Mesh::quad(VulkanContext& ctx, CommandContext& commands, glm::vec3 color) {
     };
     std::vector<uint32_t> indices = {0, 1, 2, 0, 2, 3};
     return Mesh(ctx, commands, vertices, indices);
-}
-
-Mesh Mesh::rock(VulkanContext& ctx, CommandContext& commands, glm::vec3 baseColor, uint32_t seed,
-                int subdivisions, float radiusScale, float angularity) {
-    angularity = glm::clamp(angularity, 0.0f, 1.0f);
-    const float t = (1.0f + std::sqrt(5.0f)) / 2.0f;
-    std::vector<glm::vec3> verts = {
-        glm::normalize(glm::vec3(-1, t, 0)), glm::normalize(glm::vec3(1, t, 0)),
-        glm::normalize(glm::vec3(-1, -t, 0)), glm::normalize(glm::vec3(1, -t, 0)),
-        glm::normalize(glm::vec3(0, -1, t)), glm::normalize(glm::vec3(0, 1, t)),
-        glm::normalize(glm::vec3(0, -1, -t)), glm::normalize(glm::vec3(0, 1, -t)),
-        glm::normalize(glm::vec3(t, 0, -1)), glm::normalize(glm::vec3(t, 0, 1)),
-        glm::normalize(glm::vec3(-t, 0, -1)), glm::normalize(glm::vec3(-t, 0, 1)),
-    };
-    std::vector<std::array<int, 3>> faces = {
-        {0, 11, 5}, {0, 5, 1},  {0, 1, 7},  {0, 7, 10}, {0, 10, 11}, {1, 5, 9},  {5, 11, 4},
-        {11, 10, 2}, {10, 7, 6}, {7, 1, 8},  {3, 9, 4},  {3, 4, 2},  {3, 2, 6},  {3, 6, 8},
-        {3, 8, 9},  {4, 9, 5},  {2, 4, 11}, {6, 2, 10}, {8, 6, 7},  {9, 8, 1},
-    };
-
-    // Three subdivisions (20 -> 80 -> 320 -> 1280 faces) provide enough
-    // vertices for small chips and ridges to affect the silhouette rather
-    // than existing only in the material normal. The resulting meshes are
-    // still tiny compared with the terrain and are reused by every rock
-    // instance, so this doesn't multiply geometry by the instance count.
-    subdivisions = std::clamp(subdivisions, 0, 3);
-    for (int level = 0; level < subdivisions; ++level) subdivideIcosphere(verts, faces);
-
-    // Multi-octave ("fractal") radius displacement per unique vertex
-    // direction -- large dents plus fine surface roughness layered
-    // together, much more organic than a single random jitter per base
-    // icosahedron vertex. Deterministic per seed so the same seed always
-    // produces the same rock (used to build a small, reusable pool of
-    // distinct-looking variants -- see Application::rockMeshes_).
-    std::mt19937 rng(seed);
-    std::uniform_real_distribution<float> offsetDist(0.0f, 1000.0f);
-    glm::vec3 seedOffset(offsetDist(rng), offsetDist(rng), offsetDist(rng));
-    std::uniform_real_distribution<float> proportionDist(0.84f, 1.16f);
-    glm::vec3 proportions(proportionDist(rng), proportionDist(rng), proportionDist(rng));
-    // Angular scree is a flatter slab: squash the vertical proportion and
-    // stretch one horizontal axis so it reads as a broken plate, not an egg.
-    proportions.x *= 1.0f + 0.18f * angularity;
-    proportions.y *= 1.0f - 0.42f * angularity;
-
-    std::vector<glm::vec3> deformed(verts.size());
-    // Broad displacement per vertex, kept for the crevice shading below:
-    // low-displacement vertices are the recesses between lobes, exactly
-    // where dirt/shadow accumulates on a real boulder.
-    std::vector<float> relief(verts.size());
-    for (size_t i = 0; i < verts.size(); ++i) {
-        float broad = fractalNoise3D(verts[i] * 1.35f + seedOffset, 5);
-        // Angular rocks fold the broad field into a ridged (creased) version:
-        // the crossings become sharp fracture lines in the silhouette.
-        broad = std::lerp(broad, 1.0f - std::abs(broad * 2.0f - 1.0f), angularity * 0.7f);
-        float detail = fractalNoise3D(verts[i] * 4.5f + seedOffset * 1.73f, 4);
-        float chips = fractalNoise3D(verts[i] * 11.0f + seedOffset * 2.41f, 3);
-        float ridge = 1.0f - std::abs(detail * 2.0f - 1.0f);
-        // A thresholded high-frequency field cuts localized shallow chips
-        // into the surface. The ridge term adds raised fracture lines, and
-        // a broad directional lobe stops the underlying form reading as a
-        // uniformly noisy sphere. Fresh scree chips more and lobes harder.
-        float chippedDepression = glm::smoothstep(0.68f - 0.1f * angularity, 0.82f, chips) *
-                                  (0.13f + 0.05f * angularity);
-        float directionalLobe = std::sin(verts[i].x * 3.7f + seedOffset.x) *
-                                std::sin(verts[i].z * 2.9f + seedOffset.z) *
-                                (0.055f * (1.0f + angularity));
-        float radius = 0.62f + broad * 0.48f + ridge * broad * 0.18f + directionalLobe -
-                       chippedDepression;
-        relief[i] = glm::clamp(broad, 0.0f, 1.0f);
-        deformed[i] = verts[i] * radius * proportions * radiusScale;
-        deformed[i].y *= 0.78f;
-    }
-
-    std::vector<Vertex> vertices;
-    std::vector<uint32_t> indices;
-    vertices.reserve(faces.size() * 3);
-    indices.reserve(faces.size() * 3);
-
-    // Accumulate area-weighted face normals on the shared, deformed source
-    // mesh. Render vertices remain duplicated below for the spherical UV
-    // seam, but reuse these averaged normals so illumination is continuous
-    // across triangle boundaries. Geometric chips remain visible in the
-    // silhouette and through the rock material's fine normal detail.
-    std::vector<glm::vec3> smoothNormals(verts.size(), glm::vec3(0.0f));
-    for (const auto& face : faces) {
-        const glm::vec3& p0 = deformed[face[0]];
-        const glm::vec3& p1 = deformed[face[1]];
-        const glm::vec3& p2 = deformed[face[2]];
-        glm::vec3 weightedNormal = glm::cross(p1 - p0, p2 - p0);
-        glm::vec3 centroid = (p0 + p1 + p2) / 3.0f;
-        if (glm::dot(weightedNormal, centroid) < 0.0f) weightedNormal = -weightedNormal;
-        smoothNormals[face[0]] += weightedNormal;
-        smoothNormals[face[1]] += weightedNormal;
-        smoothNormals[face[2]] += weightedNormal;
-    }
-    for (glm::vec3& normal : smoothNormals) normal = glm::normalize(normal);
-
-    // Per-vertex albedo: crevice darkening from the broad displacement
-    // (recesses read as dirt/shadow), plus seed-varied moss/lichen patches
-    // on upward faces -- some rocks stay bare, others get a distinctly
-    // weathered top. Vertex color multiplies the gravel texture, so these
-    // are tone shifts over its detail rather than flat paint.
-    std::uniform_real_distribution<float> mossDist(-0.2f, 0.65f);
-    const float mossStrength = std::max(0.0f, mossDist(rng));
-    std::vector<glm::vec3> vertexColors(verts.size());
-    for (size_t i = 0; i < verts.size(); ++i) {
-        // Shading floor well above the texture's own dark bias -- the gravel
-        // texture is deliberately dark for terrain use (it multiplies by 0.6
-        // internally), and stacking a strong vertex darkening on top made
-        // standalone boulders read as charcoal lumps against sunlit grass.
-        glm::vec3 shaded = baseColor * (1.05f + relief[i] * 0.55f);
-        float patch = fractalNoise3D(verts[i] * 3.3f + seedOffset * 2.9f, 3);
-        float moss = glm::smoothstep(0.45f, 0.75f, patch) *
-                     glm::smoothstep(0.15f, 0.65f, smoothNormals[i].y) * mossStrength;
-        // Olive-green over the grey gravel texture reads as moss/lichen.
-        vertexColors[i] = glm::mix(shaded, glm::vec3(0.5f, 0.72f, 0.28f), moss);
-    }
-
-    // Spherical UV, scaled to repeat the (already-tileable) rock texture a
-    // few times across the rock's surface for close-up surface detail --
-    // some pole pinching/seam is possible with this simple a mapping, but
-    // unnoticeable on a small, already-irregular boulder.
-    auto sphericalUV = [](glm::vec3 direction) {
-        glm::vec3 d = glm::normalize(direction);
-        float u = std::atan2(d.z, d.x) / (2.0f * kPi) + 0.5f;
-        float v = std::acos(glm::clamp(d.y, -1.0f, 1.0f)) / kPi;
-        return glm::vec2(u, v) * 3.0f;
-    };
-
-    for (const auto& face : faces) {
-        glm::vec3 dir0 = verts[face[0]];
-        glm::vec3 dir1 = verts[face[1]];
-        glm::vec3 dir2 = verts[face[2]];
-        glm::vec3 p0 = deformed[face[0]];
-        glm::vec3 p1 = deformed[face[1]];
-        glm::vec3 p2 = deformed[face[2]];
-        glm::vec3 n0 = smoothNormals[face[0]];
-        glm::vec3 n1 = smoothNormals[face[1]];
-        glm::vec3 n2 = smoothNormals[face[2]];
-
-        // The icosahedron's own face winding isn't verified against this
-        // project's CCW-outward convention, so derive it from the actual
-        // (now-deformed) geometry instead of trusting the table: compute
-        // the normal, and flip both it and the winding if it points inward.
-        glm::vec3 c0 = vertexColors[face[0]];
-        glm::vec3 c1 = vertexColors[face[1]];
-        glm::vec3 c2 = vertexColors[face[2]];
-        glm::vec3 normal = glm::normalize(glm::cross(p1 - p0, p2 - p0));
-        glm::vec3 centroid = (p0 + p1 + p2) / 3.0f;
-        if (glm::dot(normal, centroid) < 0.0f) {
-            std::swap(p1, p2);
-            std::swap(dir1, dir2);
-            std::swap(n1, n2);
-            std::swap(c1, c2);
-            normal = -normal;
-        }
-
-        // Chisel: pull the smooth per-vertex normals partway back toward the
-        // flat face normal. Fully smooth normals made every boulder read as
-        // a soft grey lump; a partial blend keeps lighting continuous across
-        // the big lobes while letting individual facets catch the light like
-        // fracture planes.
-        constexpr float kChisel = 0.4f;
-        n0 = glm::normalize(glm::mix(n0, normal, kChisel));
-        n1 = glm::normalize(glm::mix(n1, normal, kChisel));
-        n2 = glm::normalize(glm::mix(n2, normal, kChisel));
-
-        uint32_t base_ = static_cast<uint32_t>(vertices.size());
-        vertices.push_back({p0, n0, c0, sphericalUV(dir0)});
-        vertices.push_back({p1, n1, c1, sphericalUV(dir1)});
-        vertices.push_back({p2, n2, c2, sphericalUV(dir2)});
-        indices.insert(indices.end(), {base_ + 0, base_ + 1, base_ + 2});
-    }
-
-    return Mesh(ctx, commands, vertices, indices, calculateHorizontalInscribedRadius(deformed));
 }
 
 Mesh Mesh::dome(VulkanContext& ctx, CommandContext& commands, glm::vec3 color, float uvScale) {
@@ -891,7 +697,7 @@ Mesh Mesh::shard(VulkanContext& ctx, CommandContext& commands, glm::vec3 exterio
         glm::vec3 p0 = deformed[face[0]];
         glm::vec3 p1 = deformed[face[1]];
         glm::vec3 p2 = deformed[face[2]];
-        // Same derive-winding-from-geometry approach as Mesh::rock: flip if
+        // Derive the winding from the geometry: flip if
         // the flat normal points inward.
         glm::vec3 normal = glm::normalize(glm::cross(p1 - p0, p2 - p0));
         if (glm::dot(normal, (p0 + p1 + p2) / 3.0f) < 0.0f) {

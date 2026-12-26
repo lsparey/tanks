@@ -181,8 +181,7 @@ void Pipeline::createHistorySetLayout() {
 }
 
 void Pipeline::createDescriptorPoolAndSet() {
-    // Nine shared materials, ten rock variants (rounded plus angular scree
-    // twins) and twelve bark/foliage sets for the six tree forms; retain some
+    // The shared materials and twelve bark/foliage sets for the six tree forms; retain some
     // room for further materials.
     constexpr uint32_t kMaxMaterialSets = 40;
     constexpr uint32_t kTLASSets = CommandContext::kFramesInFlight;

@@ -652,7 +652,7 @@ vec3 indirectHitAlbedo(uint material) {
     if (material == 1u) return vec3(0.068, 0.117, 0.019);  // terrain (grass)
     if (material == 2u) return vec3(0.085, 0.150, 0.028);  // foliage
     if (material == 3u) return vec3(0.14, 0.10, 0.07);     // bark
-    if (material == 4u) return vec3(0.32, 0.31, 0.29);     // rock
+    if (material == 4u) return vec3(0.17, 0.17, 0.13);     // boulders, part mossy
     return vec3(0.30);                                     // tank, crates, shells
 }
 
@@ -867,7 +867,7 @@ void main() {
                       : kSurface == kSurfaceTreeFoliage;
     // Lit blade by blade or leaf by leaf; see bladeNormal below.
     const bool thinPlant = kSurface == kSurfaceGrass || kSurface == kSurfacePlant;
-    bool rockMaterial = any ? materialType > 2.5 && materialType < 3.5 : kSurface == kSurfaceRock;
+    const bool rockMaterial = kSurface == kSurfaceRock;
     bool tankMaterial = any ? materialType > 4.5 && materialType < 7.5 : kSurface == kSurfaceTank;
     bool barkMaterial = any ? materialType > 9.5 && materialType < 10.5 : kSurface == kSurfaceBark;
     bool isWater = any ? pc.waveStrength > 0.001 : kSurface == kSurfaceWater;
@@ -997,6 +997,51 @@ void main() {
     vec4 texSample = vec4(1.0);
     if (heightBlend <= 0.5) texSample = texture(materialTex, sampleUV);
     vec3 texColor = texSample.rgb;
+    // Boulders and loose stones (RockGeometry): the ground's rock picture,
+    // projected along the world axes so it neither stretches nor shows a seam,
+    // with moss on the parts that hold damp.
+    vec3 rockGradient = vec3(0.0);
+    float rockRoughness = 0.78, rockMoss = 0.0;
+    if (kSurface == kSurfaceRock) {
+        const float kRockTile = 1.9, kRockLayer = 5.0;  // metres
+        vec3 p = fragWorldPos / kRockTile, px = dFdx(p), py = dFdy(p);
+        vec3 weight = pow(abs(normalize(fragNormal)), vec3(5.0));
+        weight /= weight.x + weight.y + weight.z;
+        vec4 stone = vec4(0.0);
+        float rough = 0.0;
+        // Each side is offset, so faces meeting at an edge do not mirror.
+        if (weight.x > 0.02) {
+            vec2 uv = p.zy + vec2(0.37, 0.11);
+            stone += groundColour(kRockLayer, uv, px.zy, py.zy, 1.0) * weight.x;
+            vec3 s = groundSurface(kRockLayer, uv, px.zy, py.zy, 1.0);
+            rockGradient += vec3(0.0, s.y, s.x) * weight.x;
+            rough += s.z * weight.x;
+        }
+        if (weight.y > 0.02) {
+            stone += groundColour(kRockLayer, p.xz, px.xz, py.xz, 1.0) * weight.y;
+            vec3 s = groundSurface(kRockLayer, p.xz, px.xz, py.xz, 1.0);
+            rockGradient += vec3(s.x, 0.0, s.y) * weight.y;
+            rough += s.z * weight.y;
+        }
+        if (weight.z > 0.02) {
+            vec2 uv = p.xy + vec2(0.71, 0.53);
+            stone += groundColour(kRockLayer, uv, px.xy, py.xy, 1.0) * weight.z;
+            vec3 s = groundSurface(kRockLayer, uv, px.xy, py.xy, 1.0);
+            rockGradient += vec3(s.x, s.y, 0.0) * weight.z;
+            rough += s.z * weight.z;
+        }
+        texColor = fragColor * stone.rgb;
+        // Moss fills the hollows of the stone first, then spreads.
+        float cushions = valueNoise2D(p.xz * 17.0 + p.y * vec2(9.0, 13.0));
+        rockMoss = smoothstep(0.42, 0.60, fragUV.y + (0.5 - stone.a) * 0.55 + (cushions - 0.5) * 0.45);
+        // Its fine tufts blur into one tone once they are smaller than a pixel.
+        float tufts = valueNoise2D(p.xz * 95.0 + p.y * vec2(61.0, 47.0));
+        tufts = mix(tufts, 0.5, smoothstep(6.0, 16.0, currentViewDist));
+        vec3 moss = mix(vec3(0.042, 0.064, 0.012), vec3(0.088, 0.122, 0.022), cushions) * (0.55 + 0.9 * tufts);
+        texColor = mix(texColor, moss, rockMoss);
+        rockRoughness = mix(rough, 0.95, rockMoss);
+        rockGradient *= mix(1.6, 0.7, rockMoss);
+    }
     // Terrain's UV is world X/Z at a uniform scale, so the stored height
     // gradients perturb the normal directly in world space.
     vec2 terrainBump = vec2(0.0);
@@ -1140,7 +1185,7 @@ void main() {
     } else if (isLeaf) {                                   // foliage: waxy leaf sheen
         roughness = 0.55; f0Dielectric = 0.02;
     } else if (rockMaterial) {                             // stone: broad mineral sheen
-        roughness = 0.75; f0Dielectric = 0.035;
+        roughness = rockRoughness; f0Dielectric = 0.035;
     } else if (barkMaterial) {
         roughness = 0.8; f0Dielectric = 0.035;
     }
@@ -1149,7 +1194,7 @@ void main() {
     }
     // Only tank colour channels carry baked edge distances. Natural stone
     // retains its authored tint, independently of geometric feature masks.
-    vec3 albedo = tankMaterial ? texColor * 0.95 : fragColor * texColor;
+    vec3 albedo = tankMaterial ? texColor * 0.95 : rockMaterial ? texColor : fragColor * texColor;
     if ((isLeaf || barkMaterial) && currentViewDist < 45.0) {
         // Bark/leaf/shrub meshes are all authored with their ground contact
         // point at local y=0 (see Mesh::shrub/buildTreeBranch's comments),
@@ -1664,6 +1709,8 @@ void main() {
     vec3 litNormal = normal;
     if (heightBlend > 0.5) {
         litNormal = normalize(normal - vec3(terrainBump.x, 0.0, terrainBump.y));
+    } else if (rockMaterial) {
+        litNormal = normalize(normal - (rockGradient - normal * dot(rockGradient, normal)));
     } else if (bumpStrength > 0.001) {
         // Track marks: same idea as terrain's bump above (fake heightfield
         // perturbing the normal), but using trackHeightField's procedural
@@ -1686,10 +1733,10 @@ void main() {
         vec2 trackBump = vec2(heightU - heightCenter, heightV - heightCenter) * bumpStrength;
         litNormal = normalize(normal - tangent * trackBump.x - bitangent * trackBump.y);
     }
-    // Opaque foliage blobs, bark and rocks still need fine surface relief. Build a
+    // Opaque foliage and bark still need fine surface relief. Build a
     // derivative tangent frame from their real UV mapping, then treat albedo
-    // luminance as a compact height channel. Rock is intentionally stronger.
-    if (isLeaf || rockMaterial || barkMaterial) {
+    // luminance as a compact height channel.
+    if (isLeaf || barkMaterial) {
         vec3 dpdx = dFdx(fragWorldPos), dpdy = dFdy(fragWorldPos);
         vec2 duvdx = dFdx(sampleUV), duvdy = dFdy(sampleUV);
         float det = duvdx.x * duvdy.y - duvdx.y * duvdy.x;
@@ -1701,7 +1748,7 @@ void main() {
             float h = dot(texColor, lw);
             float hu = dot(texture(materialTex, sampleUV + vec2(texel.x, 0.0)).rgb, lw);
             float hv = dot(texture(materialTex, sampleUV + vec2(0.0, texel.y)).rgb, lw);
-            float strength = rockMaterial ? 7.0 : 2.5;
+            const float strength = 2.5;
             litNormal = normalize(litNormal - tangent * (hu - h) * strength -
                                   bitangent * (hv - h) * strength);
         }
@@ -1716,6 +1763,8 @@ void main() {
     // dome, fog and reflections all already read from.
     vec3 ambientFill = giEnabled ? indirect
                                  : skyAmbientTint(litNormal) * frame.ambientColor.w * aoFactor;
+    // Hollows and ledges of a boulder see less of the sky.
+    if (rockMaterial) ambientFill *= fragUV.x;
     vec3 lighting = ambientFill + frame.sunColor.rgb * frame.sunColor.w * diffuse;
     if (isLeaf) {
         // Thin-leaf transmission: sunlight behind the surface produces a
@@ -1812,7 +1861,7 @@ void main() {
     }
     // Stone has a broad, faint mineral response; foliage only a tiny waxy
     // sheen. Both remain much rougher than painted metal.
-    if (rockMaterial) specularStrength = 0.055;
+    if (rockMaterial) specularStrength = 0.055 * (1.0 - rockMoss);
     else if (barkMaterial) specularStrength = 0.01;
     else if (isLeaf) specularStrength = 0.025;
 

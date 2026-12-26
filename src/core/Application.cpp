@@ -22,6 +22,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "../render/PlantGeometry.h"
+#include "../render/RockGeometry.h"
 #include "../render/Buffer.h"
 #include "../render/DrawStatistics.h"
 #include "../render/ScreenshotWriter.h"
@@ -37,7 +38,6 @@
 #include "../scene/LeafTextureGenerator.h"
 #include "../scene/TreeGenerator.h"
 #include "../scene/MetalTextureGenerator.h"
-#include "../scene/RockTextureGenerator.h"
 #include "../scene/TrackTextureGenerator.h"
 #include "../scene/WaterGenerator.h"
 #include "../scene/TerrainSurround.h"
@@ -660,10 +660,9 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
                                                                     terrainFieldTexture_.get());
     trackMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(*trackTexture_);
     cloudMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(*cloudTexture_);
-    // Bark/leaf/standalone-rock material sets are allocated per mesh
-    // variant instead, alongside their textures -- see the tree/rock mesh
-    // construction loops below (barkMaterialSets_/leafMaterialSets_/
-    // rockMaterialSets_).
+    // Bark and leaf material sets are allocated per mesh variant instead,
+    // alongside their textures -- see the tree mesh construction loop below
+    // (barkMaterialSets_/leafMaterialSets_).
     for (size_t i = 0; i < crateTextures_.size(); ++i) {
         const Texture& crate = *crateTextures_[i];
         crateMaterialSets_[i] = pipeline_->allocateMaterialDescriptorSet(crate);
@@ -835,45 +834,21 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     // White so the track texture's own baked-in brown color shows through
     // unmodified (same reasoning as terrain's kTerrainColor).
     trackMarkMesh_ = std::make_unique<Mesh>(Mesh::quad(*context_, *commands_, glm::vec3(1.0f)));
-    // A handful of distinct rock shapes/tints (see Mesh::rock), reused
-    // across many cluster instances via meshVariant rather than generating
-    // unique geometry per rock. Rocks now sample an actual gravel texture
-    // (rockMaterialSets_) -- a different RockTextureGenerator variant per
-    // shape (cycling through its 4 palettes) plus each one's own tint, so
-    // the pool reads as genuinely different-looking boulders rather than
-    // one gravel texture in five brightness levels.
-    const glm::vec3 rockShades[] = {
-        {1.0f, 0.98f, 0.95f}, {0.85f, 0.83f, 0.80f}, {1.05f, 1.0f, 0.92f},
-        {0.90f, 0.90f, 0.90f}, {1.05f, 0.95f, 0.82f},
-    };
-    // The pool's second half holds angular scree twins of the rounded
-    // boulders: same palette cycle, flatter ridged fracture forms (see
-    // Mesh::rock's angularity). spawnRocks picks the half per cluster from
-    // the generated material fields -- water-worn cobbles near deposition,
-    // fresh scree on eroded scars. Legacy terrain only uses the rounded half.
-    constexpr size_t kRockShadeCount = sizeof(rockShades) / sizeof(rockShades[0]);
-    for (size_t i = 0; i < 2 * kRockShadeCount; ++i) {
-        const glm::vec3& shade = rockShades[i % kRockShadeCount];
-        float angularity = i < kRockShadeCount ? 0.0f : 0.85f;
-        uint32_t seed = static_cast<uint32_t>(i) + 1;
-        rockMeshes_.push_back(std::make_unique<Mesh>(
-            Mesh::rock(*context_, *commands_, shade, seed, /*subdivisions=*/3,
-                       /*radiusScale=*/1.0f, angularity)));
-        mediumRockMeshes_.push_back(std::make_unique<Mesh>(Mesh::rock(
-            *context_, *commands_, shade, seed, /*subdivisions=*/2,
-            /*radiusScale=*/1.0f, angularity)));
-        smallRockMeshes_.push_back(std::make_unique<Mesh>(Mesh::rock(
-            *context_, *commands_, shade, seed, /*subdivisions=*/1,
-            /*radiusScale=*/1.0f, angularity)));
-        rockProxyMeshes_.push_back(std::make_unique<Mesh>(Mesh::rock(
-            *context_, *commands_, shade, seed,
-            /*subdivisions=*/1, /*radiusScale=*/0.78f, angularity)));
-
-        std::vector<uint8_t> rockPixels =
-            RockTextureGenerator::generate(128, static_cast<uint32_t>(i % kRockShadeCount));
-        rockStandaloneTextures_.push_back(std::make_unique<Texture>(
-            Texture::fromPixels(*context_, *commands_, 128, 128, rockPixels, /*repeat=*/true)));
-        rockMaterialSets_.push_back(pipeline_->allocateMaterialDescriptorSet(*rockStandaloneTextures_.back()));
+    // A pool of boulder shapes (see RockGeometry), reused by many instances:
+    // worn boulders, then sharper scree. spawnRocks picks the half per cluster
+    // from the generated material fields -- worn stone near deposition, fresh
+    // scree on eroded scars. Legacy terrain only uses the worn half.
+    for (int i = 0; i < RockGeometry::kVariants; ++i) {
+        auto upload = [&](int lod, float inset = 1.0f) {
+            const Mesh::Geometry mesh = RockGeometry::boulder(i, lod, inset);
+            return std::make_unique<Mesh>(*context_, *commands_, mesh.vertices, mesh.indices,
+                                          RockGeometry::inscribedRadius(mesh));
+        };
+        rockMeshes_.push_back(upload(0));
+        mediumRockMeshes_.push_back(upload(1));
+        farRockMeshes_.push_back(upload(2));
+        smallRockMeshes_.push_back(upload(RockGeometry::kStoneLod));
+        rockProxyMeshes_.push_back(upload(RockGeometry::kProxyLod, 0.86f));
     }
     // Pine, ash and oak each have two full summer crown variants. Generate
     // each skeleton once so bark, foliage and every LOD share its layout.
@@ -1263,7 +1238,6 @@ void Application::cleanup() noexcept {
     for (auto& texture : crateTextures_) texture.reset();
     leafTextures_.clear();
     barkTextures_.clear();
-    rockStandaloneTextures_.clear();
     cloudTexture_.reset();
     trackTexture_.reset();
     grassField_.reset();
@@ -1278,6 +1252,7 @@ void Application::cleanup() noexcept {
     waterMesh_.reset();
     rockProxyMeshes_.clear();
     smallRockMeshes_.clear();
+    farRockMeshes_.clear();
     mediumRockMeshes_.clear();
     rockMeshes_.clear();
     farTreeBarkMeshes_.clear();
@@ -4412,7 +4387,7 @@ void Application::drawFrame() {
     }
     for (RockInstance& rock : rocks_) {
         glm::vec3 center = rock.position + glm::vec3(0.0f, 0.4f * rock.scale, 0.0f);
-        float radius = 1.3f * rock.scale;
+        float radius = 1.4f * rock.scale;
         if (!sphereIntersectsFrustum(planes, center, radius)) continue;
         float projectedRadius =
             projectedRadiusPixels(ubo.view, ubo.proj, viewportHeight, center, radius);
@@ -5173,9 +5148,9 @@ void Application::drawFrame() {
         size_t variant = group % rockVariantCount;
         const Mesh* rockMesh = lod == 0   ? rockMeshes_[variant].get()
                                : lod == 1 ? mediumRockMeshes_[variant].get()
-                                          : smallRockMeshes_[variant].get();
+                                          : farRockMeshes_[variant].get();
         vkCmdBindDescriptorSets(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_->layout(),
-                                 1, 1, &rockMaterialSets_[variant], 0, nullptr);
+                                 1, 1, &whiteMaterialSet_, 0, nullptr);
         Pipeline::PushConstants rockPc{};
         rockPc.materialType = 3.0f;
         rockPc.isInstanced = 1.0f;
@@ -5191,7 +5166,7 @@ void Application::drawFrame() {
         const InstanceBatch& batch = smallRockBatches[variant];
         if (batch.count == 0) continue;
         vkCmdBindDescriptorSets(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_->layout(),
-                                 1, 1, &rockMaterialSets_[variant], 0, nullptr);
+                                 1, 1, &whiteMaterialSet_, 0, nullptr);
         Pipeline::PushConstants rockPc{};
         rockPc.materialType = 3.0f;
         rockPc.isInstanced = 1.0f;
