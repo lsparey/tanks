@@ -395,7 +395,7 @@ private:
     // that role (the proxies remain the reflection-ray representation).
     std::vector<std::unique_ptr<Mesh>> treeLeafShadowMeshes_;
     std::array<std::vector<std::unique_ptr<Mesh>>,2> treeReflectionMeshes_;
-    std::vector<std::unique_ptr<Mesh>> shrubMeshes_;  // small pool of distinct bush shapes
+    std::vector<std::unique_ptr<Mesh>> shrubMeshes_;  // by level of detail, then variant
     std::vector<std::unique_ptr<Mesh>> reedMeshes_;
     std::unique_ptr<Mesh> cloudDomeMesh_;
     std::vector<Box> boxes_;

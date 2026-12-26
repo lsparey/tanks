@@ -18,7 +18,7 @@ const int kSurfaceWater = 4;
 const int kSurfaceTank = 5;     // armour, tracks and barrel: material types 5-7
 const int kSurfaceBark = 6;
 const int kSurfaceRock = 7;
-const int kSurfacePlant = 8;    // shrubs and grass clumps: leaf shading, own rays
+const int kSurfacePlant = 8;    // bushes and reeds from PlantGeometry, lit as grass is
 const int kSurfaceProp = 9;     // material type 0, lit or unlit
 const int kSurfaceEffects = 10; // flash and smoke cards: material types 8-9
 const int kSurfaceGrass = 11;   // blades from grass.vert, coloured and lit like the ground
@@ -864,7 +864,9 @@ void main() {
     bool isSky = any ? materialType > 3.5 && materialType < 4.5 : kSurface == kSurfaceSky;
     bool isTerrain = any ? materialType > 0.5 && materialType < 1.5 : kSurface == kSurfaceTerrain;
     bool isLeaf = any ? materialType > 1.5 && materialType < 2.5
-                      : kSurface == kSurfaceTreeFoliage || kSurface == kSurfacePlant;
+                      : kSurface == kSurfaceTreeFoliage;
+    // Lit blade by blade or leaf by leaf; see bladeNormal below.
+    const bool thinPlant = kSurface == kSurfaceGrass || kSurface == kSurfacePlant;
     bool rockMaterial = any ? materialType > 2.5 && materialType < 3.5 : kSurface == kSurfaceRock;
     bool tankMaterial = any ? materialType > 4.5 && materialType < 7.5 : kSurface == kSurfaceTank;
     bool barkMaterial = any ? materialType > 9.5 && materialType < 10.5 : kSurface == kSurfaceBark;
@@ -1142,7 +1144,7 @@ void main() {
     } else if (barkMaterial) {
         roughness = 0.8; f0Dielectric = 0.035;
     }
-    if (kSurface == kSurfaceGrass) {
+    if (thinPlant) {
         roughness = 0.7; f0Dielectric = 0.035;
     }
     // Only tank colour channels carry baked edge distances. Natural stone
@@ -1320,7 +1322,7 @@ void main() {
     // Grass covers much of the view in slivers too thin to show a noisy pixel,
     // so one shadow and one contact ray each are enough: 1.4 ms less than the
     // ground's own budget in a match view. The ray-traced mode keeps it all.
-    if (kSurface == kSurfaceGrass && !rayQuality) {
+    if (thinPlant && !rayQuality) {
         shadowSamples = 1;
         shadowEdgeSamples = 0;
         aoSamples = min(aoSamples, 1);
@@ -1732,6 +1734,21 @@ void main() {
     // to draw, so everything here fades to the ground's own lighting.
     vec3 bladeNormal = normal;
     float bladeOpen = 1.0;
+    if (kSurface == kSurfacePlant) {
+        // PlantGeometry bakes how open to the light each point is, and whether
+        // it is a thin leaf or something solid.
+        float thin = fragUV.y;
+        bladeNormal = normal;
+        if (thin > 0.5 && dot(bladeNormal, frame.cameraPos.xyz - fragWorldPos) < 0.0) bladeNormal = -bladeNormal;
+        float facingSun = dot(bladeNormal, toLight);
+        bladeOpen = mix(0.20, 1.10, fragUV.x);
+        float reflected = 0.35 * thin * toLight.y + mix(1.0, 0.75, thin) * max(facingSun, 0.0);
+        float through = 0.75 * thin * max(-facingSun, 0.0);
+        vec3 sun = frame.sunColor.rgb * frame.sunColor.w * shadowFactor * bladeOpen;
+        lighting = ambientFill * mix(bladeOpen, 1.0, 0.45) + sun * (reflected + through * vec3(1.38, 1.38, 0.45));
+        // Leaves pass light on to each other, so a bush is never black inside.
+        lighting += frame.sunColor.rgb * frame.sunColor.w * vec3(0.11, 0.13, 0.05) * bladeOpen * aoFactor;
+    }
     if (kSurface == kSurfaceGrass) {
         float up = fragUV.x, nearBlades = fragUV.y;
         bladeNormal = normalize(cross(fragModelPos, fragTangent));
@@ -1933,7 +1950,7 @@ void main() {
         // Fresnel term above -- no separate rim term needed.
         ambientSpecular = skyAmbientTint(shadingNormal) * frame.ambientColor.w * aoFactor *
                           f0 * mix(1.0, 0.5, roughness);
-        if (kSurface == kSurfaceGrass) {
+        if (thinPlant) {
             // A waxy sheen from the sun, and the sky glancing off the tips.
             // The face is softened towards the ground's so it reads as a
             // sweep of light over the grass instead of glitter.

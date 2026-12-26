@@ -21,6 +21,7 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include "../render/PlantGeometry.h"
 #include "../render/Buffer.h"
 #include "../render/DrawStatistics.h"
 #include "../render/ScreenshotWriter.h"
@@ -989,24 +990,14 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
         leafMaterialSets_.push_back(pipeline_->allocateMaterialDescriptorSet(*leafTextures_.back()));
         if (i + 1 < kTreeVariantCount) showTrees(i + 1);
     }
-    // Small bushes -- reuse the same leaf textures/material sets as tree
-    // foliage (leafMaterialSets_ above) rather than a texture pool of their
-    // own; a shrub is basically "foliage clump with no trunk", so the same
-    // material reads fine on it. One shrub mesh variant per leaf texture
-    // variant, drawn by matching index (see the shrubs_ draw loop).
-    for (int i = 0; i < kTreeVariantCount; ++i) {
-        shrubMeshes_.push_back(std::make_unique<Mesh>(
-            Mesh::shrub(*context_, *commands_, leafTint, static_cast<uint32_t>(i) + 101)));
-    }
-    // Waterside reeds, in muted greens; the bulrush heads inside
-    // Mesh::reedClump carry their own brown. Drawn with whiteMaterialSet_, so
-    // these colours are the final albedo.
-    const glm::vec3 reedPalette[] = {
-        {0.095f, 0.165f, 0.035f}, {0.125f, 0.205f, 0.042f}, {0.165f, 0.230f, 0.055f},
-    };
-    for (size_t i = 0; i < sizeof(reedPalette) / sizeof(reedPalette[0]); ++i) {
-        reedMeshes_.push_back(std::make_unique<Mesh>(
-            Mesh::reedClump(*context_, *commands_, reedPalette[i], static_cast<uint32_t>(i) + 331)));
+    for (int lod = 0; lod < PlantGeometry::kLodCount; ++lod) {
+        auto upload = [&](const Mesh::Geometry& mesh) {
+            return std::make_unique<Mesh>(*context_, *commands_, mesh.vertices, mesh.indices);
+        };
+        for (int i = 0; i < PlantGeometry::kShrubVariants; ++i)
+            shrubMeshes_.push_back(upload(PlantGeometry::shrub(i, lod)));
+        for (int i = 0; i < PlantGeometry::kReedVariants; ++i)
+            reedMeshes_.push_back(upload(PlantGeometry::reeds(i, lod)));
     }
     // Geometry supplies sky directions; basic.frag shares the cloud lookup
     // and palette with water reflections, independently of the mesh UVs.
@@ -2411,7 +2402,7 @@ void Application::spawnShrubs() {
     std::uniform_real_distribution<float> coordDist(-half, half);
     std::uniform_real_distribution<float> yawDist(0.0f, 6.2831853f);
     std::uniform_real_distribution<float> scaleDist(0.7f, 1.3f);
-    std::uniform_int_distribution<int> variantDist(0, static_cast<int>(shrubMeshes_.size()) - 1);
+    std::uniform_int_distribution<int> variantDist(0, PlantGeometry::kShrubVariants - 1);
 
     float shrubRadius = 0;
     for (const auto& mesh : shrubMeshes_) shrubRadius = std::max(shrubRadius, mesh->horizontalBoundingRadius());
@@ -2534,7 +2525,7 @@ void Application::spawnReeds() {
     std::uniform_real_distribution<float> jitterDist(-0.9f, 0.9f);
     std::uniform_real_distribution<float> yawDist(0.0f, 6.2831853f);
     std::uniform_real_distribution<float> scaleDist(0.8f, 1.3f);
-    std::uniform_int_distribution<int> variantDist(0, static_cast<int>(reedMeshes_.size()) - 1);
+    std::uniform_int_distribution<int> variantDist(0, PlantGeometry::kReedVariants - 1);
     float half = terrain_->worldSize() * 0.5f - kEdgeMargin;
     // One thinned candidate per shoreline contour segment: segment density
     // already tracks bank length, so the fringe follows the actual shore
@@ -4438,18 +4429,27 @@ void Application::drawFrame() {
         if (sphereIntersectsFrustum(planes, center, 0.4f * rock.scale))
             smallRockGroups[rock.meshVariant].push_back(rock.worldMatrix());
     }
-    for (const ShrubInstance& shrub : shrubs_) {
-        glm::vec3 center = shrub.position + glm::vec3(0.0f, 0.3f * shrub.scale, 0.0f);
-        if (sphereIntersectsFrustum(planes, center, 0.8f * shrub.scale))
-            shrubGroups[shrub.meshVariant].push_back(shrub.worldMatrix());
+    for (ShrubInstance& shrub : shrubs_) {
+        glm::vec3 center = shrub.position + glm::vec3(0.0f, 0.45f * shrub.scale, 0.0f);
+        float radius = 0.95f * shrub.scale;
+        if (!sphereIntersectsFrustum(planes, center, radius)) continue;
+        shrub.lod = selectLodWithHysteresis(
+            shrub.lod, projectedRadiusPixels(ubo.view, ubo.proj, viewportHeight, center, radius),
+            /*nearThreshold=*/42.0f, /*farThreshold=*/17.0f);
+        shrubGroups[shrub.lod * PlantGeometry::kShrubVariants + shrub.meshVariant].push_back(shrub.worldMatrix());
     }
-    for (const ReedInstance& reed : reeds_) {
+    for (ReedInstance& reed : reeds_) {
         // Only worth drawing where they can be made out.
-        constexpr float kReedDrawDistance = 40.0f;
+        constexpr float kReedDrawDistance = 55.0f;
         if (glm::distance(camera_.position(), reed.position) > kReedDrawDistance) continue;
-        glm::vec3 center = reed.position + glm::vec3(0.0f, 0.65f * reed.scale, 0.0f);
-        if (sphereIntersectsFrustum(planes, center, 0.9f * reed.scale))
-            reedGroups[reed.meshVariant].push_back(reed.worldMatrix());
+        glm::vec3 center = reed.position + glm::vec3(0.0f, 0.6f * reed.scale, 0.0f);
+        float radius = 0.9f * reed.scale;
+        if (!sphereIntersectsFrustum(planes, center, radius)) continue;
+        // Blades are thinner than a pixel sooner than leaves are.
+        reed.lod = selectLodWithHysteresis(
+            reed.lod, projectedRadiusPixels(ubo.view, ubo.proj, viewportHeight, center, radius),
+            /*nearThreshold=*/52.0f, /*farThreshold=*/24.0f);
+        reedGroups[reed.lod * PlantGeometry::kReedVariants + reed.meshVariant].push_back(reed.worldMatrix());
     }
     struct InstanceBatch {
         uint32_t first = 0;
@@ -4585,6 +4585,23 @@ void Application::drawFrame() {
             }
         }
     }
+    // Bushes and reeds near enough for their shadows to show.
+    std::array<std::vector<InstanceBatch>, TreeShadowCascades::kCount> shadowShrubBatches, shadowReedBatches;
+    if (shadowsEnabled_ && treeShadowMode_ != 0) {
+        for (uint32_t cascade = 0; cascade < TreeShadowCascades::kCount; ++cascade) {
+            if (!cascadeUpdates[cascade]) continue;
+            auto casters = [&](const auto& plants, int variants, float radius) {
+                std::vector<std::vector<glm::mat4>> groups(variants);
+                for (const auto& plant : plants)
+                    if (TreeShadowCascades::intersects(ubo.treeShadowMatrices[cascade],
+                            plant.position + glm::vec3(0.0f, 0.5f * plant.scale, 0.0f), radius * plant.scale))
+                        groups[plant.meshVariant].push_back(plant.worldMatrix());
+                return appendGroups(groups, true);
+            };
+            shadowShrubBatches[cascade] = casters(shrubs_, PlantGeometry::kShrubVariants, 1.0f);
+            if (cascade < 2) shadowReedBatches[cascade] = casters(reeds_, PlantGeometry::kReedVariants, 1.0f);
+        }
+    }
     pipeline_->updateInstances(currentFrame_, rasterInstances);
     pipeline_->updateFoliageDraws(currentFrame_, foliageDraws);
     performanceSample_.ms[FrameProfiler::Visibility] = FrameProfiler::elapsedMs(phaseStart);
@@ -4672,6 +4689,15 @@ void Application::drawFrame() {
                             treeFoliageMeshes_[variant]->bindAndDrawRange(frame.commandBuffer,foliageDraws[leaves.first+i]);
                     }
                 }
+                auto drawPlants = [&](const std::vector<InstanceBatch>& batches, const auto& meshes, int lod) {
+                    for (size_t variant = 0; variant < batches.size(); ++variant)
+                        if (batches[variant].count)
+                            meshes[lod * batches.size() + variant]->bindAndDrawInstanced(
+                                frame.commandBuffer, batches[variant].count, batches[variant].first);
+                };
+                const int lod = cascade == 0 ? 1 : 2;
+                drawPlants(shadowShrubBatches[cascade], shrubMeshes_, lod);
+                drawPlants(shadowReedBatches[cascade], reedMeshes_, lod);
             }
             vkCmdEndRendering(frame.commandBuffer);
         }
@@ -5175,38 +5201,21 @@ void Application::drawFrame() {
         smallRockMeshes_[variant]->bindAndDrawInstanced(frame.commandBuffer, batch.count, batch.first);
     }
 
-    // Shrubs -- reuse leafMaterialSets_ (see their mesh creation comment).
+    // Bushes and reeds carry their colours themselves; see PlantGeometry.
     bindSurface(Pipeline::Surface::Plant);
-    for (size_t variant = 0; variant < shrubBatches.size(); ++variant) {
-        const InstanceBatch& batch = shrubBatches[variant];
-        if (batch.count == 0) continue;
-        vkCmdBindDescriptorSets(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_->layout(),
-                                 1, 1, &leafMaterialSets_[variant], 0, nullptr);
-        Pipeline::PushConstants shrubPc{};
-        shrubPc.materialType = 2.0f;
-        shrubPc.isInstanced = 1.0f;
-        vkCmdPushConstants(frame.commandBuffer, pipeline_->layout(),
-                            VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
-                            sizeof(shrubPc), &shrubPc);
-        shrubMeshes_[variant]->bindAndDrawInstanced(frame.commandBuffer, batch.count, batch.first);
-    }
-
-    // Waterside reeds. Deliberately not bound to leafMaterialSets_: that dense,
-    // high-contrast texture turns to dark speckle on a blade this thin, so each
-    // keeps its own vertex colour.
-    for (size_t variant = 0; variant < reedBatches.size(); ++variant) {
-        const InstanceBatch& batch = reedBatches[variant];
-        if (batch.count == 0) continue;
-        vkCmdBindDescriptorSets(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_->layout(),
-                                 1, 1, &whiteMaterialSet_, 0, nullptr);
-        Pipeline::PushConstants reedPc{};
-        reedPc.materialType = 2.0f;
-        reedPc.isInstanced = 1.0f;
-        vkCmdPushConstants(frame.commandBuffer, pipeline_->layout(),
-                            VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
-                            sizeof(reedPc), &reedPc);
-        reedMeshes_[variant]->bindAndDrawInstanced(frame.commandBuffer, batch.count, batch.first);
-    }
+    vkCmdBindDescriptorSets(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_->layout(),
+                             1, 1, &whiteMaterialSet_, 0, nullptr);
+    Pipeline::PushConstants plantPc{};
+    plantPc.materialType = 2.0f;
+    plantPc.isInstanced = 1.0f;
+    vkCmdPushConstants(frame.commandBuffer, pipeline_->layout(),
+                        VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(plantPc), &plantPc);
+    for (size_t i = 0; i < shrubBatches.size(); ++i)
+        if (shrubBatches[i].count)
+            shrubMeshes_[i]->bindAndDrawInstanced(frame.commandBuffer, shrubBatches[i].count, shrubBatches[i].first);
+    for (size_t i = 0; i < reedBatches.size(); ++i)
+        if (reedBatches[i].count)
+            reedMeshes_[i]->bindAndDrawInstanced(frame.commandBuffer, reedBatches[i].count, reedBatches[i].first);
     vkCmdWriteTimestamp2(frame.commandBuffer, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                          gpuTimestampPool_, timestampBase + 4);
 

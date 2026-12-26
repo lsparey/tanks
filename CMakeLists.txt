@@ -165,6 +165,7 @@ add_executable(tanks
     src/render/CommandContext.cpp
     src/render/Buffer.cpp
     src/render/Mesh.cpp
+    src/render/PlantGeometry.cpp
     src/render/VoxelSurface.cpp
     src/render/Pipeline.cpp
     src/render/GrassField.cpp
@@ -247,6 +248,12 @@ if(BUILD_TESTING)
     target_include_directories(tree_mesh_test PRIVATE src)
     target_link_libraries(tree_mesh_test PRIVATE glm::glm Vulkan::Vulkan glfw Threads::Threads)
     add_test(NAME tree_mesh COMMAND tree_mesh_test)
+    add_executable(plant_geometry_test tests/PlantGeometryTest.cpp src/render/PlantGeometry.cpp
+        src/render/Mesh.cpp src/render/VoxelSurface.cpp src/render/Buffer.cpp
+        src/render/SingleTimeCommands.cpp src/scene/TreeGenerator.cpp)
+    target_include_directories(plant_geometry_test PRIVATE src)
+    target_link_libraries(plant_geometry_test PRIVATE glm::glm Vulkan::Vulkan glfw)
+    add_test(NAME plant_geometry COMMAND plant_geometry_test)
     add_executable(terrain_scenery_test tests/TerrainSceneryTest.cpp src/render/Mesh.cpp
         src/render/VoxelSurface.cpp src/render/Buffer.cpp src/render/SingleTimeCommands.cpp
         src/scene/TreeGenerator.cpp)

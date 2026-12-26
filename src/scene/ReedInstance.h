@@ -3,14 +3,15 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
-// A decorative clump of waterside reeds (Mesh::reedClump). Not in the
-// ray-traced scene: there can be many, and shadows from something this thin
-// are not worth the extra instances.
+// A decorative clump of waterside reeds (PlantGeometry::reeds). Not in the
+// ray-traced scene: there can be many. They cast shadows through the
+// tree shadow map instead.
 struct ReedInstance {
     glm::vec3 position;
     float yaw = 0.0f;
     float scale = 1.0f;
     int meshVariant = 0;
+    int lod = 0;  // level of detail last drawn, for hysteresis
 
     glm::mat4 worldMatrix() const {
         glm::mat4 m = glm::translate(glm::mat4(1.0f), position);
