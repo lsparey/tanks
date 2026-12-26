@@ -63,10 +63,13 @@ std::vector<uint8_t> LeafTextureGenerator::generate(uint32_t size, uint32_t vari
     std::vector<uint8_t> pixels(static_cast<size_t>(size) * size * 4);
 
     // Four palettes so Application's small pool of tree variants doesn't all
-    // share one identical canopy color.
-    glm::vec3 darkGreen(0.06f, 0.14f, 0.04f);
-    glm::vec3 midGreen(0.13f, 0.26f, 0.09f);
-    glm::vec3 lightGreen(0.22f, 0.38f, 0.14f);
+    // share one identical canopy color. Warm yellow-greens with little blue,
+    // so the canopy belongs with GrassTextureGenerator's turf; leaves stay
+    // darker than the grass, as they are in the reference photo. The leaf
+    // shading shifts them further towards green, so red sits high here.
+    glm::vec3 darkGreen(0.058f, 0.103f, 0.023f);
+    glm::vec3 midGreen(0.116f, 0.184f, 0.043f);
+    glm::vec3 lightGreen(0.185f, 0.268f, 0.070f);
     switch (variant % 4) {
         case 1:  // yellow-green, autumn-leaning
             darkGreen = glm::vec3(0.10f, 0.13f, 0.03f);
@@ -79,9 +82,9 @@ std::vector<uint8_t> LeafTextureGenerator::generate(uint32_t size, uint32_t vari
         // Real conifer needles are dark yellow-green; "cool" reads through
         // a lower red channel, not a high blue one.
         case 2:  // dark pine/conifer green
-            darkGreen = glm::vec3(0.035f, 0.095f, 0.033f);
-            midGreen = glm::vec3(0.075f, 0.18f, 0.055f);
-            lightGreen = glm::vec3(0.125f, 0.28f, 0.095f);
+            darkGreen = glm::vec3(0.043f, 0.080f, 0.021f);
+            midGreen = glm::vec3(0.087f, 0.148f, 0.036f);
+            lightGreen = glm::vec3(0.142f, 0.228f, 0.060f);
             break;
         case 3:  // cool deep green
             darkGreen = glm::vec3(0.04f, 0.13f, 0.05f);

@@ -651,7 +651,7 @@ vec3 skyRadiance(vec3 dir) {
 // practice against the sun-lit direct term.
 vec3 indirectHitAlbedo(uint material) {
     if (material == 1u) return vec3(0.105, 0.185, 0.035);  // terrain (grass)
-    if (material == 2u) return vec3(0.06, 0.16, 0.045);    // foliage
+    if (material == 2u) return vec3(0.085, 0.150, 0.028);  // foliage
     if (material == 3u) return vec3(0.14, 0.10, 0.07);     // bark
     if (material == 4u) return vec3(0.32, 0.31, 0.29);     // rock
     return vec3(0.30);                                     // tank, crates, shells
