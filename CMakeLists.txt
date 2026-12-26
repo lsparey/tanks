@@ -119,6 +119,11 @@ if(BUILD_TESTING)
     add_executable(terrain_surround_test tests/TerrainSurroundTest.cpp)
     target_link_libraries(terrain_surround_test PRIVATE terrain_generation)
     add_test(NAME terrain_surround COMMAND terrain_surround_test)
+    find_package(Python3 COMPONENTS Interpreter)
+    if(Python3_FOUND)
+        # The logic only; the check itself needs a quiet GPU and an unlocked screen.
+        add_test(NAME performance_check COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tests/performance_check_test.py)
+    endif()
 endif()
 
 if(NOT TANKS_BUILD_GAME)

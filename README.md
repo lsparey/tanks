@@ -299,6 +299,23 @@ capture remains the check for the actual scene and Vulkan alpha blending.
 
 ## Performance measurements
 
+To check that nothing has slowed down, after a change or a driver update:
+
+```bash
+tools/performance_check.py
+```
+
+It times five fixed scenes in `./build/tanks` (tree close-up, landscape, water,
+match spawn, driving), which takes about two and a half minutes, and compares GPU
+time and shader register spills with
+[`tools/performance_baseline.json`](tools/performance_baseline.json). A scene more
+than 10% and 0.5 ms slower is measured again before it counts. `--scenes all` adds
+the ray-traced shadow and `--gi` views. It refuses to run if the screen is locked,
+another program is using the GPU, or the power source or profile differs from the
+baseline. After an intended change in cost, store new figures with
+`--scenes all --update-baseline`. The baseline is for the development Arc A370M;
+other GPUs need their own, using `--baseline FILE`.
+
 The F3 HUD FPS counter counts completed frames over half-second wall-clock windows.
 F8 starts a fresh window. It is separate from the longer F3 report window.
 GPU timestamp readbacks run only while F3/`--profile` reporting is enabled,

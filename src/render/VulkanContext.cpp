@@ -280,6 +280,12 @@ void VulkanContext::pickPhysicalDevice() {
     VkPhysicalDeviceProperties props;
     vkGetPhysicalDeviceProperties(physicalDevice_, &props);
     std::cout << "Selected GPU: " << props.deviceName << std::endl;
+    // tools/performance_check.py records this: a driver update alone has made
+    // frames several times slower.
+    VkPhysicalDeviceDriverProperties driver{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
+    VkPhysicalDeviceProperties2 props2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &driver};
+    vkGetPhysicalDeviceProperties2(physicalDevice_, &props2);
+    std::cout << "Driver: " << driver.driverName << " / " << driver.driverInfo << std::endl;
     std::cout << "Ray query support: " << (queryRayTracingSupport(physicalDevice_) ? "yes" : "no")
                << std::endl;
 

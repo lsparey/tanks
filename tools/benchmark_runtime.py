@@ -31,6 +31,14 @@ def read(path):
 def desktop_locked():
     """Best-effort check of this user's graphical sessions; never unlock them."""
     try:
+        gnome = subprocess.run(["gdbus", "call", "--session", "--dest", "org.gnome.ScreenSaver", "--object-path",
+                                "/org/gnome/ScreenSaver", "--method", "org.gnome.ScreenSaver.GetActive"],
+                               capture_output=True, text=True, timeout=2)
+        if "true" in gnome.stdout:
+            return True
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    try:
         sessions = subprocess.run(["loginctl", "list-sessions", "--no-legend"], capture_output=True, text=True, timeout=2)
         for line in sessions.stdout.splitlines():
             fields = line.split()

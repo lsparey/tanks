@@ -20,7 +20,7 @@ front armour, six crate power-ups, three AI tiers, replayable matches, menus, HU
 plus free roam. An eroded terrain generator with lakes, material fields and
 playable spawns. PBR shading, linear HDR, TAA with upsampling, ray-traced or
 mapped shadows, and an experimental one-bounce GI module. The Debug build is clean
-and all 33 tests pass. Land and hazy hills continue past the play area
+and all 34 tests pass. Land and hazy hills continue past the play area
 (`TerrainSurround`; drawn only, with no collision or ray tracing).
 
 **Frame time: driver slowdown fixed.** Seed 7331, 1280x720, medium rays, 85% render
@@ -42,6 +42,8 @@ scale, Arc A370M, 26 December. GPU ms per frame:
   time. One pipeline per surface (`Pipeline::Surface`) takes off another 6-12%.
 - Captures before and after match within run-to-run noise, including firing, blast,
   splash, track marks, ray-traced shadows and GI.
+- **Run `tools/performance_check.py`** after rendering changes and driver updates. With
+  the bug put back it reports the water view going from 10 to 132 ms.
 - **Measure with the screen unlocked.** GNOME limits windows to one frame a second
   behind the lock screen, which shows up as one-second presentation stalls and
   roughly doubled GPU times.
@@ -61,7 +63,7 @@ blobs. September captures look the same, so these are art gaps, not regressions.
 
 ## Suggested order
 
-1. **P3, P1** - stop a slowdown recurring unseen, and report the driver regression.
+1. **P1** - report the driver regression.
 2. **T3** - ground materials: the largest visual gain now the world edge is gone.
 3. **R1-R3** - TAA quality, surface textures and environment light.
 4. **T4-T7** - landform character, rock, water and scenery.
@@ -75,7 +77,6 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 | ID | Item | Size | Tier | Source |
 | --- | --- | --- | --- | --- |
 | P1 | **Report the Mesa regression.** Worked around here. Reduce it to a small shader with three ray query objects, find the first bad version, and report it upstream. | S | Base | new |
-| P3 | **Performance check.** Script a few scenes that record GPU stages, driver version and shader spill counts, refuse to run when another process is using the GPU or the screen is locked, and compare with a stored baseline. Extend `tools/benchmark_runtime.py`; include match mode and sustained driving. | S | Base | new + carried |
 | P4 | **Separate ray pass at reduced resolution.** Trace shadow, AO and reflection rays outside material shading, then upsample using depth and normals. | L | Base | carried |
 | P5 | Shrink tree reflection proxies in the ray scene (0.1-1.7M triangles depending on view). | M | Base | carried |
 | P6 | Cut tree geometry cost: close-up bark, shadow-map passes, continuous LOD. Tree appearance is protected. | M | Base | carried |
