@@ -326,7 +326,7 @@ std::pair<TerrainPlayability::Spawn, TerrainPlayability::Spawn> Application::cho
 void Application::initialize(bool originalTankModel, bool animateTracks, bool weaponPreview,
                              bool valleyTerrain, uint32_t terrainAttempts, MacroTerrain::Landform landform, int terrainResolution, int refinementPasses, bool showTerrainMenu,
                              bool matchEnabled, OpponentAI::Difficulty aiDifficulty) {
-    auto loadingStart = std::chrono::steady_clock::now();
+    loadingStart_ = std::chrono::steady_clock::now();
     weaponPreview_ = weaponPreview;
     initWindow();
     // Constructed before the terrain menu so its SOUND toggle can enable
@@ -404,7 +404,7 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     if (showTerrainMenu) {
         if (!selectTerrain(valleyTerrain, landform, terrainResolution, refinementPasses, matchEnabled, aiDifficulty)) return;
         // Time spent choosing settings is not loading time.
-        loadingStart = std::chrono::steady_clock::now();
+        loadingStart_ = std::chrono::steady_clock::now();
     }
     // Either the menu's MATCH MODE/DIFFICULTY choice (above) or, with no
     // menu, the CLI --match/--ai-difficulty flags passed straight through
@@ -414,10 +414,14 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     matchEnabled_ = matchEnabled;
     aiDifficulty_ = aiDifficulty;
     std::cout << "World seed: " << worldSeed_ << '\n';
-    // Show the loading bar before textures, terrain and tank assets load so
-    // the window remains responsive during the expensive
-    // model/vegetation load below (see presentLoadingProgress's comment).
-    presentLoadingProgress(0.0f);
+    using Stage = LoadingScreen::Stage;
+    std::string summary = valleyTerrain ? "ADVANCED TERRAIN - " : "ORIGINAL TERRAIN - ";
+    if (valleyTerrain) summary += std::string(MacroTerrain::landformName(landform)) + " - ";
+    summary += "SEED " + std::to_string(worldSeed_) + (matchEnabled ? " - 1V1 MATCH" : " - FREEROAM");
+    std::transform(summary.begin(), summary.end(), summary.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+    loadingScreen_.start(valleyTerrain, summary);
+    showLoading(Stage::Tanks, 0.0f, "BUILDING YOUR TANK");
 
     // Each frame-in-flight slot reads the OTHER slot's history image (last
     // frame's temporally-accumulated result); like the TLAS descriptor,
@@ -439,12 +443,14 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     tank_ = std::make_unique<Tank>(*context_, *commands_,
                                     std::string(ASSET_ROOT) + (originalTankModel
                                         ? "/assets/models/tank.x" : "/assets/models/challenger2.obj"), animateTracks);
+    showLoading(Stage::Tanks, 0.5f, "BUILDING THE OTHER TANK");
     // Same model/animation choice as the player -- only its camo scheme and
     // (until later roadmap items give it AI/turn-driven input) staying put
     // set it apart. See MatchState::CombatantId::Opponent.
     opponentTank_ = std::make_unique<Tank>(*context_, *commands_,
                                     std::string(ASSET_ROOT) + (originalTankModel
                                         ? "/assets/models/tank.x" : "/assets/models/challenger2.obj"), animateTracks);
+    showLoading(Stage::Terrain, 0.0f, "SHAPING THE HILLS AND VALLEYS");
     TerrainGenerator::Settings terrainSettings;
     terrainSettings.seed = worldSeed_;
     if (valleyTerrain) terrainSettings = TerrainRuntime::recipe(worldSeed_, tank_->hullWidth(), tank_->hullLength(), landform, terrainResolution, refinementPasses, tank_->height());
@@ -494,17 +500,36 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
         }
         std::stop_source stop;
         std::atomic<uint32_t> completed{0};
+        std::atomic<TerrainGenerator::BuildStep> step{TerrainGenerator::BuildStep::Landform};
+        std::atomic<double> stepFraction{0};
         auto job = std::async(std::launch::async, [&] {
             return TerrainSelection::select(terrainSettings, {terrainAttempts}, [&](const auto& attempt) {
                 std::cout << "Terrain attempt " << attempt.index + 1 << "/" << terrainAttempts
                           << ", seed " << attempt.seed << ": " << TerrainPlayability::statusName(attempt.playability)
                           << ", " << attempt.generationMs << " ms\n";
                 completed.store(attempt.index + 1);
-            }, stop.get_token());
+            }, stop.get_token(), [&](TerrainGenerator::BuildStep now, double fraction) {
+                stepFraction.store(fraction);
+                step.store(now);
+            });
         });
         try {
             while (job.wait_for(std::chrono::milliseconds(50)) != std::future_status::ready) {
-                presentLoadingProgress(0.02f + 0.08f * float(completed.load()) / terrainAttempts);
+                // Where each step starts within the stage, from timed builds.
+                struct Step { const char* detail; float start; };
+                constexpr Step kSteps[] = {
+                    {"SHAPING THE HILLS AND VALLEYS", 0.0f}, {"SIMULATING RAIN WEARING THE LAND AWAY", 0.01f},
+                    {"EXPOSING CRAGS AND ADDING FINE DETAIL", 0.80f}, {"FILLING STREAMS AND LAKES", 0.83f},
+                    {"WORKING OUT WHERE MUD ROCK AND GRASS LIE", 0.92f},
+                    {"CHECKING BOTH TANKS CAN REACH EACH OTHER", 0.98f}};
+                const auto now = step.load();
+                float fraction = kSteps[static_cast<size_t>(now)].start;
+                if (now == TerrainGenerator::BuildStep::Erosion)
+                    fraction += 0.79f * static_cast<float>(stepFraction.load());
+                std::string detail = kSteps[static_cast<size_t>(now)].detail;
+                if (uint32_t rejected = completed.load())
+                    detail = "MAP " + std::to_string(rejected + 1) + " OF " + std::to_string(terrainAttempts) + ": " + detail;
+                showLoading(Stage::Terrain, fraction, detail);
                 if (glfwWindowShouldClose(window_)) stop.request_stop();
             }
         } catch (...) {
@@ -526,7 +551,7 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
                   << ", total selection " << selected.elapsedMs << " ms\n";
         return std::move(*selected.accepted);
     }();
-    presentLoadingProgress(0.10f);
+    showLoading(Stage::Textures, 0.0f, "PAINTING CLOUDS AND CRATES");
 
     constexpr uint32_t kTerrainControlRes = 512;
     std::vector<uint8_t> terrainControlPixels =
@@ -596,6 +621,7 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     // pixel and its painted camo edges read as out-of-focus blobs. The
     // generator keeps the blotch pattern at its 256-texture scale (see
     // CamoTextureGenerator::kPatternSize), so this only crispens the edges.
+    showLoading(Stage::Textures, 0.55f, "PAINTING CAMOUFLAGE");
     std::vector<uint8_t> camoPixels = CamoTextureGenerator::generate(1024);
     camoTexture_ = std::make_unique<Texture>(
         Texture::fromPixels(*context_, *commands_, 1024, 1024, camoPixels, /*repeat=*/true));
@@ -647,7 +673,7 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     metalMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(*metalTexture_);
     boundaryLineMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(*boundaryLineTexture_);
     boundaryWallMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(*boundaryWallTexture_);
-    presentLoadingProgress(0.15f);
+    showLoading(Stage::Land, 0.0f, "LAYING OUT THE LAND");
 
     auto terrainStats = terrainBuild.statistics;
     const TerrainGenerator::Settings builtTerrain = terrainBuild.settings;  // seed may differ from the request
@@ -658,7 +684,7 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     std::cout << "Terrain " << TerrainGenerator::presetName(terrainSettings.preset)
               << " v" << terrainSettings.version << ": generation " << terrainStats.totalMs
               << " ms, upload/BLAS " << terrainUploadMs << " ms\n";
-    presentLoadingProgress(0.35f);
+    showLoading(Stage::Land, 0.2f, "ADDING WATER AND DISTANT HILLS");
     if (const auto& water = terrain_->state().water) {
         waterMesh_ = WaterGenerator::buildMesh(*context_, *commands_, water->mesh());
         // choosePairedSpawns randomizes both spawns within the certified
@@ -754,8 +780,7 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
         BoundaryGenerator::buildLineMesh(*context_, *commands_, *terrain_, boundaryHalfExtent_);
     boundaryWallMesh_ = BoundaryGenerator::buildWallMesh(*context_, *commands_, *terrain_,
                                                           boundaryHalfExtent_, kBoundaryWallHeight);
-    presentLoadingProgress(0.45f);
-    presentLoadingProgress(0.55f);
+    showLoading(Stage::Land, 0.5f, "CARVING ROCKS AND BOULDERS");
     // Near-white so the crate texture's own wood color/detail shows through
     // unmodified (same reasoning as the bark/leaf/rock tints).
     boxMesh_ = std::make_unique<Mesh>(Mesh::cube(*context_, *commands_, glm::vec3(1.0f)));
@@ -854,7 +879,13 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     constexpr int kTreeVariantCount = 6;
     const glm::vec3 barkTint(0.95f, 0.92f, 0.88f);
     const glm::vec3 leafTint(0.92f, 1.0f, 0.88f);
-    presentLoadingProgress(0.65f);
+    auto showTrees = [&](int grown) {
+        constexpr const char* kSpecies[] = {"PINES", "ASH TREES", "OAKS"};
+        showLoading(Stage::Trees, static_cast<float>(grown) / kTreeVariantCount,
+                    std::string("GROWING ") + kSpecies[std::min(grown, kTreeVariantCount - 1) / 2] + " - TREE " +
+                        std::to_string(std::min(grown + 1, kTreeVariantCount)) + " OF " + std::to_string(kTreeVariantCount));
+    };
+    showTrees(0);
     struct TreeGeometry {
         std::array<Mesh::Geometry,3> bark;
         Mesh::FoliageGeometry foliage;
@@ -903,7 +934,7 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     for (int i = 0; i < kTreeVariantCount; ++i) {
         auto species = static_cast<TreeGenerator::Species>(i / 2);
         while (treeJobs[i].wait_for(std::chrono::milliseconds(20)) != std::future_status::ready)
-            presentLoadingProgress(.65f + i * (.20f / kTreeVariantCount));
+            showTrees(i);
         {
             auto geometry = treeJobs[i].get();
             glm::vec3 lower(std::numeric_limits<float>::max());
@@ -956,7 +987,7 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
         leafTextures_.push_back(std::make_unique<Texture>(
             Texture::fromPixels(*context_, *commands_, 128, 128, leafPixels, /*repeat=*/true)));
         leafMaterialSets_.push_back(pipeline_->allocateMaterialDescriptorSet(*leafTextures_.back()));
-        presentLoadingProgress(0.65f + static_cast<float>(i + 1) * (0.20f / kTreeVariantCount));
+        if (i + 1 < kTreeVariantCount) showTrees(i + 1);
     }
     // Small bushes -- reuse the same leaf textures/material sets as tree
     // foliage (leafMaterialSets_ above) rather than a texture pool of their
@@ -982,6 +1013,7 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     cloudDomeMesh_ =
         std::make_unique<Mesh>(Mesh::dome(*context_, *commands_, glm::vec3(1.0f), 0.25f));
     // Turf, meadow, mud, soil, gravel and rock, blended per pixel by basic.frag.
+    showLoading(Stage::Ground, 0.0f, "LOADING TURF MUD GRAVEL AND ROCK");
     auto groundMaps = groundMaterials.get();
     GroundMaterials::tint(groundMaps[GroundMaterials::Turf],
                                   GroundMaterials::turfTint(worldSeed_));
@@ -996,7 +1028,7 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
         *context_, *commands_, kGroundTextureRes, kGroundTextureRes, groundSurface, /*srgb=*/false));
     pipeline_->updateGroundDescriptor(*groundColourTexture_, *groundSurfaceTexture_);
 
-    presentLoadingProgress(0.85f);
+    showLoading(Stage::Ground, 0.45f, "PLACING TREES ROCKS AND CRATES");
     auto placementStart = std::chrono::steady_clock::now();
     spawnBoxes();
     spawnTrees();
@@ -1004,6 +1036,7 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     spawnShrubs();
     spawnSmallRocks();
     spawnReeds();
+    showLoading(Stage::Ground, 0.6f, "SOWING GRASS");
     grassField_ = std::make_unique<GrassField>(*context_, *commands_, *terrain_,
                                                [this](float x, float z) { return isUnderwater(x, z); });
     pipeline_->updateGrassDescriptor(grassField_->heights(), grassField_->pressed());
@@ -1038,13 +1071,14 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     }
     std::cout << "Scenery placement/verification: " << std::chrono::duration<double, std::milli>(
         std::chrono::steady_clock::now() - placementStart).count() << " ms\n";
-    presentLoadingProgress(0.92f);
+    showLoading(Stage::Lighting, 0.0f, "PREPARING LIGHT AND SHADOWS");
     buildAccelerationStructures();
-    presentLoadingProgress(1.0f);
+    loadingScreen_.finish(std::chrono::duration<double>(std::chrono::steady_clock::now() - loadingStart_).count());
+    presentOverlay([&] { loadingScreen_.draw(*hud_, {swapchain_->extent().width, swapchain_->extent().height}); });
     input_ = std::make_unique<InputManager>(window_);
     lastFrameTime_ = glfwGetTime();
     std::cout << "Loading complete: " << std::chrono::duration<double, std::milli>(
-        std::chrono::steady_clock::now() - loadingStart).count() << " ms\n";
+        std::chrono::steady_clock::now() - loadingStart_).count() << " ms\n";
 }
 
 // Presents a loading bar or menu overlay, via a fully
@@ -1056,7 +1090,16 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
 // (terrain, water, tank model, tree/rock meshes, acceleration
 // structures) can take several seconds, during which the window would
 // otherwise show undefined content and read as hung to the window manager.
-void Application::presentLoadingProgress(float fraction, const std::function<void()>& drawMenu) {
+void Application::showLoading(LoadingScreen::Stage stage, float fraction, std::string_view detail) {
+    double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - loadingStart_).count();
+    if (!loadingScreen_.update(stage, fraction, detail, seconds)) {
+        glfwPollEvents();  // keep the window responsive between redraws
+        return;
+    }
+    presentOverlay([&] { loadingScreen_.draw(*hud_, {swapchain_->extent().width, swapchain_->extent().height}); });
+}
+
+void Application::presentOverlay(const std::function<void()>& draw) {
     auto& frame = commands_->frame(0);
     VK_CHECK(vkWaitForFences(context_->device(), 1, &frame.inFlight, VK_TRUE, UINT64_MAX));
 
@@ -1125,19 +1168,7 @@ void Application::presentLoadingProgress(float fraction, const std::function<voi
     vkCmdSetScissor(frame.commandBuffer, 0, 1, &scissor);
 
     hud_->begin();
-    if (drawMenu) drawMenu();
-    else {
-        constexpr float kBarHalfWidth = 0.4f;
-        constexpr float kBarHalfHeight = 0.02f;
-        const glm::vec3 kTrackColor(0.16f, 0.17f, 0.18f);
-        const glm::vec3 kFillColor(0.38f, 0.79f, 0.76f);
-        hud_->addQuad({0.0f, 0.0f}, {kBarHalfWidth, kBarHalfHeight}, kTrackColor);
-        float clamped = glm::clamp(fraction, 0.0f, 1.0f);
-        if (clamped > 0.0f) {
-            float fillHalfWidth = kBarHalfWidth * clamped;
-            hud_->addQuad({-kBarHalfWidth + fillHalfWidth, 0.0f}, {fillHalfWidth, kBarHalfHeight}, kFillColor);
-        }
-    }
+    draw();
     hud_->render(frame.commandBuffer, 0);
 
     vkCmdEndRendering(frame.commandBuffer);

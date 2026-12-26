@@ -1,5 +1,6 @@
 // Standalone SVG of the same CPU geometry used in game; illustrative state.
 #include "core/CombatHud.h"
+#include "core/LoadingScreen.h"
 #include "core/PauseMenu.h"
 #include <fstream>
 #include <iostream>
@@ -7,7 +8,7 @@
 #include <vector>
 
 int main(int argc,char** argv) {
-    if (argc<2) { std::cerr<<"Usage: hud_preview output.svg [width height] [help] [start|over|menu|controls|graphics|help-page]\n"; return 1; }
+    if (argc<2) { std::cerr<<"Usage: hud_preview output.svg [width height] [help] [start|over|menu|controls|graphics|help-page|loading]\n"; return 1; }
     float width=argc>2 ? std::stof(argv[2]) : 1280;
     float height=argc>3 ? std::stof(argv[3]) : 720;
     if (width<=0 || height<=0) return 1;
@@ -47,7 +48,14 @@ int main(int argc,char** argv) {
     if (banner=="start") state.showMatchStartBanner=true;
     if (banner=="over") { state.showMatchOverBanner=true; state.matchOverText="YOU WIN"; }
     HudGeometry hud;
-    CombatHud::draw(hud,{width,height},state);
+    if (banner=="loading") {
+        LoadingScreen loading;
+        loading.start(true,"ADVANCED TERRAIN - RIDGES - SEED 7331 - 1V1 MATCH");
+        loading.update(LoadingScreen::Stage::Tanks,0,"",.6);
+        loading.update(LoadingScreen::Stage::Terrain,.43f,"SIMULATING RAIN WEARING THE LAND AWAY",.9);
+        loading.update(LoadingScreen::Stage::Terrain,.43f,"SIMULATING RAIN WEARING THE LAND AWAY",5.2);
+        loading.draw(hud,{width,height});
+    } else CombatHud::draw(hud,{width,height},state);
     // Pause menu pages overlay the HUD exactly as in game.
     PauseMenu::State menu;
     menu.matchActive=true;

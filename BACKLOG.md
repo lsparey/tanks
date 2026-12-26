@@ -20,7 +20,7 @@ front armour, six crate power-ups, three AI tiers, replayable matches, menus, HU
 plus free roam. An eroded terrain generator with lakes, material fields and
 playable spawns. PBR shading, linear HDR, TAA with upsampling, ray-traced or
 mapped shadows, and an experimental one-bounce GI module. The Debug build is clean
-and all 36 tests pass. Land and hazy hills continue past the play area
+and all 37 tests pass. Land and hazy hills continue past the play area
 (`TerrainSurround`; drawn only, with no collision or ray tracing). The ground blends
 turf, meadow, mud, soil, gravel and rock by height (`GroundMaterials`), from pictures
 in `assets/ground` made by an image model and prepared by `prepare_ground_textures`. Within

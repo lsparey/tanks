@@ -151,7 +151,7 @@ bool Application::selectTerrain(bool& valleyTerrain, MacroTerrain::Landform& lan
                       GLFW_KEY_A, GLFW_KEY_BACKSPACE, GLFW_KEY_DELETE})
             keys[i] = glfwGetKey(window_, i) == GLFW_PRESS;
         mouseWasDown = mouseDown;
-        presentLoadingProgress(0, [&] {
+        presentOverlay([&] {
             auto extent = swapchain_->extent();
             float s = std::min(extent.width / width, extent.height / height);
             glm::vec2 unit(2*s/extent.width, 2*s/extent.height);

@@ -40,7 +40,8 @@ MeshData buildMesh(const TerrainSurface& surface) {
     return mesh;
 }
 
-BuildResult build(const Settings& settings) {
+BuildResult build(const Settings& settings, const Progress& progress) {
+    auto report = [&](BuildStep step, double fraction = 0) { if (progress) progress(step, fraction); };
     presetName(settings.preset); // reject unknown enum values before allocating
     if (settings.version != kVersion)
         throw std::invalid_argument("unsupported terrain generator version");
@@ -114,16 +115,20 @@ BuildResult build(const Settings& settings) {
     std::optional<TerrainRefinement::Result> refinement;
     HeightmapGenerator::Heightmap hm;
     if (settings.preset != Preset::Legacy) {
+        report(BuildStep::Landform);
         fields = MacroTerrain::generate(settings.resolution, settings.worldSize, settings.seed, settings.macro);
         if (settings.refinementPasses && fields->heightmap.resolution > 1 + 4096 / (1 << settings.refinementPasses))
             throw std::invalid_argument("refined domain including apron exceeds 4097 samples");
         if (settings.preset == Preset::ErodedValley || settings.preset == Preset::DrainedValley)
-            erosion = HydraulicErosion::run(*fields, settings.erosion);
+            erosion = HydraulicErosion::run(*fields, settings.erosion, {},
+                [&](double fraction) { report(BuildStep::Erosion, fraction); });
         if (settings.preset == Preset::DrainedValley) {
             HydraulicErosion::settle(*fields, *erosion);
+            report(BuildStep::Rock);
             if (settings.refinementPasses) refinement = TerrainRefinement::apply(*fields, settings.refinementPasses);
             // Geology precedes channel carving and shallow basin bed shaping.
             if (settings.outcrops) outcrops = RockOutcrops::apply(*fields, settings.seed, *settings.outcrops);
+            report(BuildStep::Water);
             drainage = TerrainDrainage::analyze(*fields, {settings.erosion.rainfall, settings.erosion.infiltration});
             if (settings.lakes) water = LakeWater::build(*fields, *drainage, *settings.lakes);
             if (settings.streams) streams = StreamNetwork::build(*fields, *drainage, *water, *settings.streams);
@@ -170,6 +175,7 @@ BuildResult build(const Settings& settings) {
             }
             if (settings.streamSections) streamSections = StreamSections::build(*fields, *streams, *settings.streamSections);
             if (settings.combinedWater) combinedWater = TerrainWater::build(*fields, *drainage, *water, *streams);
+            report(BuildStep::Materials);
             if (settings.materials)
                 materials = TerrainMaterials::build(*fields, *erosion, *drainage, *water, *combinedWater, *settings.materials);
         }
@@ -184,6 +190,7 @@ BuildResult build(const Settings& settings) {
     auto mesh = buildMesh(surface);
     auto meshDone = Clock::now();
     std::optional<TerrainPlayability::Result> playability;
+    report(BuildStep::Routes);
     if (settings.playability) playability = TerrainPlayability::analyze(combinedWater->surface, *settings.playability);
     auto analysisDone = Clock::now();
     auto ms = [](auto a, auto b) { return std::chrono::duration<double, std::milli>(b - a).count(); };

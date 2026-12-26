@@ -43,8 +43,10 @@ uint32_t seedForAttempt(uint32_t requestedSeed, uint32_t attempt);
 // Cancellation is checked before a build and after the observer, including
 // before accepting a successful candidate. It does NOT interrupt an erosion
 // pass in progress, nor does the attempt bound impose a wall-clock deadline.
+// progress follows the build in hand and starts again with each attempt.
 Result select(const TerrainGenerator::Settings&, const Settings& = {},
-              const std::function<void(const Attempt&)>& observer = {}, std::stop_token stop = {});
+              const std::function<void(const Attempt&)>& observer = {}, std::stop_token stop = {},
+              const TerrainGenerator::Progress& progress = {});
 
 struct LegacyAttempt {
     uint32_t index = 0, seed = 0;

@@ -69,7 +69,8 @@ size_t Result::payloadBytes() const {
             waterExposure.capacity() + throughflow.capacity() + relaxation.capacity()) * sizeof(double);
 }
 
-static Result simulate(MacroTerrain::Fields& fields, const Settings& s, const InitialState& initial) {
+static Result simulate(MacroTerrain::Fields& fields, const Settings& s, const InitialState& initial,
+                       const std::function<void(double)>& progress) {
     int n = fields.heightmap.resolution;
     if (n < 2 || n > 4097 || !range(fields.spacing, .0001, 1000000) ||
         !std::isfinite(fields.heightmap.worldSize) ||
@@ -305,6 +306,7 @@ static Result simulate(MacroTerrain::Fields& fields, const Settings& s, const In
         result.sediment.swap(nextSediment);
         result.simulatedSeconds += dt;
         ++result.steps;
+        if (progress) progress(result.simulatedSeconds / s.duration);
     }
 
     // Limited mobile-soil relaxation: conservative pair-volume transfers,
@@ -362,9 +364,10 @@ static Result simulate(MacroTerrain::Fields& fields, const Settings& s, const In
     return result;
 }
 
-Result run(MacroTerrain::Fields& fields, const Settings& settings, const InitialState& initial) {
+Result run(MacroTerrain::Fields& fields, const Settings& settings, const InitialState& initial,
+           const std::function<void(double)>& progress) {
     auto started = std::chrono::steady_clock::now();
-    auto result = simulate(fields, settings, initial);
+    auto result = simulate(fields, settings, initial, progress);
     // Include allocation, all passes, finalization and scratch/team teardown.
     result.elapsedMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     return result;

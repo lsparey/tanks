@@ -1,12 +1,14 @@
 #pragma once
 
 #include <array>
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <random>
 #include <span>
 #include <string>
+#include <string_view>
 
 #include <vector>
 
@@ -14,6 +16,7 @@
 #include "PauseMenu.h"
 
 #include "../audio/AudioEngine.h"
+#include "LoadingScreen.h"
 #include "../render/GrassField.h"
 #include "../render/AccelerationStructure.h"
 #include "../render/CommandContext.h"
@@ -302,6 +305,8 @@ private:
     std::unique_ptr<AudioEngine> audio_;
     Camera camera_;
 
+    LoadingScreen loadingScreen_;
+    std::chrono::steady_clock::time_point loadingStart_;
     std::unique_ptr<HudRenderer> hud_;
     // Layered ground materials (GroundMaterials), one array layer each.
     std::unique_ptr<Texture> groundColourTexture_;
@@ -725,5 +730,9 @@ private:
     // history, plus every descriptor that points at them.
     void recreateRenderTargets();
     std::string nextScreenshotPath();
-    void presentLoadingProgress(float fraction, const std::function<void()>& drawMenu = {});
+    // Presents one frame of 2D drawing outside the main loop: the terrain menu
+    // or the loading screen.
+    void presentOverlay(const std::function<void()>& draw);
+    // Shows what loading is about to do; see LoadingScreen::update.
+    void showLoading(LoadingScreen::Stage stage, float fraction, std::string_view detail);
 };

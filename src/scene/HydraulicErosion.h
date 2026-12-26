@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <array>
 #include "MacroTerrain.h"
 
@@ -66,7 +67,10 @@ struct Result {
 
 // Conservative CPU reference. Changes fields only after successful completion.
 // Run over the FULL domain before cropping or recomputing final drainage.
-Result run(MacroTerrain::Fields& fields, const Settings& settings = {}, const InitialState& initial = {});
+// progress, if given, hears the share of simulated time done after each step, on
+// the calling thread; it cannot affect the result.
+Result run(MacroTerrain::Fields& fields, const Settings& settings = {}, const InitialState& initial = {},
+           const std::function<void(double)>& progress = {});
 
 // Last height-changing pass before drainage: deposit all suspended solids in
 // place and explicitly remove temporary simulation water. Updates diagnostics

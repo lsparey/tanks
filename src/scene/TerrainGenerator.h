@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <cstddef>
 #include <optional>
 #include "MacroTerrain.h"
@@ -110,6 +111,12 @@ struct BuildResult {
 };
 
 MeshData buildMesh(const TerrainSurface& surface);
-BuildResult build(const Settings& settings);
+// What a build is doing, for a loading screen. Erosion also reports how far it
+// has got, from 0 to 1; other steps report 0 as they start.
+enum class BuildStep { Landform, Erosion, Rock, Water, Materials, Routes };
+using Progress = std::function<void(BuildStep, double)>;
+
+// progress runs on the calling thread and cannot affect the result.
+BuildResult build(const Settings& settings, const Progress& progress = {});
 
 } // namespace TerrainGenerator

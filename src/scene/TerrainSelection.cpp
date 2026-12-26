@@ -22,7 +22,8 @@ uint32_t seedForAttempt(uint32_t requestedSeed, uint32_t attempt) {
     return requestedSeed + 0x9e3779b9u * attempt;
 }
 Result select(const TerrainGenerator::Settings& requested, const Settings& settings,
-              const std::function<void(const Attempt&)>& observer, std::stop_token stop) {
+              const std::function<void(const Attempt&)>& observer, std::stop_token stop,
+              const TerrainGenerator::Progress& progress) {
     auto start = std::chrono::steady_clock::now();
     const auto initial = requested;
     const auto policy = settings;
@@ -39,7 +40,7 @@ Result select(const TerrainGenerator::Settings& requested, const Settings& setti
         if (stop.stop_requested()) { result.status = Status::Cancelled; break; }
         auto recipe = initial;
         recipe.seed = seedForAttempt(initial.seed, index);
-        auto candidate = TerrainGenerator::build(recipe);
+        auto candidate = TerrainGenerator::build(recipe, progress);
         const auto& play = *candidate.playability;
         Attempt attempt;
         attempt.index = index; attempt.seed = recipe.seed; attempt.playability = play.status;
