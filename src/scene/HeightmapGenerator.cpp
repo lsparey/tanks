@@ -1,7 +1,11 @@
 #include "HeightmapGenerator.h"
 
+#include "GroundRelief.h"
+#include "HeightmapFlood.h"
+
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <random>
 
 #include <glm/glm.hpp>
@@ -49,108 +53,42 @@ float fbm(float x, float y, int octaves) {
     return sum / total;  // [0, 1]
 }
 
-// One step of the traced river path -- grid indices (so the carve pass can
-// stamp a local window around it cheaply) plus the *base* height at that
-// point (before any carving), which is what drives both the "only below the
-// halfway mark" gate and the "deeper where the ground is already lower"
-// scaling in carveRiver.
-struct RiverPathPoint {
-    int i, j;
-    float baseHeight;
+// A level lowland river in a broad, gentle valley. It winds right across the
+// map, so it has no visible start or end, and passes well clear of the origin.
+struct River {
+    // Where the game floods low ground to.
+    static constexpr float kLevel = HeightmapFlood::kWaterThreshold, kDeepest = HeightmapFlood::kWaterMaxDepth - 0.05f;
+    glm::vec2 along{1.0f, 0.0f};
+    float offset = 0.0f;
+    glm::vec2 phase{0.0f};
+
+    float centre(float u) const {
+        return offset + 7.0f * std::sin(u / 21.0f + phase.x) + 3.0f * std::sin(u / 9.5f + phase.y);
+    }
+    // Distance from the middle of the stream, near enough; u is how far along.
+    float distance(glm::vec2 p, float& u) const {
+        u = glm::dot(p, along);
+        const float slope = centre(u + 0.5f) - centre(u - 0.5f);
+        return std::abs(glm::dot(p, glm::vec2(-along.y, along.x)) - centre(u)) / std::sqrt(1.0f + slope * slope);
+    }
+    // The highest the ground may stand this far from the stream.
+    float ceiling(float distance, float u) const {
+        const float half = 4.2f + 1.3f * std::sin(u / 13.0f + phase.y * 2.0f);
+        // Shallow stretches between pools, where a tank can cross.
+        const float depth = kDeepest * (0.62f + 0.38f * std::sin(u / 11.0f + phase.x * 3.0f));
+        if (distance < half) {
+            const float t = distance / half;
+            return kLevel - depth * (1.0f - t * t);
+        }
+        // Low banks and a flat margin, then the side of the valley.
+        const float past = distance - half;
+        return kLevel + 0.45f * (1.0f - std::exp(-past / 1.6f)) + 0.27f * (std::sqrt(past * past + 81.0f) - 9.0f);
+    }
 };
 
-// Steepest-descent walk from (startI, startJ): at each step, move to
-// whichever of the 8 neighbors has the lowest height, stopping the moment
-// there is no lower neighbor (a local minimum) or the map edge is reached.
-// Height strictly decreases every single step by construction, so the
-// result is a path that only ever proceeds downward from its starting
-// position -- never uphill, never level -- and always terminates (no
-// cycles are possible when every step strictly decreases a bounded value).
-std::vector<RiverPathPoint> traceRiverPath(const std::vector<float>& baseHeights, int resolution,
-                                            int startI, int startJ) {
-    std::vector<RiverPathPoint> path;
-    int ci = startI, cj = startJ;
-    // Bounded by construction (see above), but cap anyway as a defensive
-    // backstop against surprises rather than trusting that reasoning alone.
-    int maxSteps = resolution * 4;
-    for (int step = 0; step < maxSteps; ++step) {
-        float curHeight = baseHeights[static_cast<size_t>(cj) * resolution + ci];
-        path.push_back({ci, cj, curHeight});
-
-        int bestI = ci, bestJ = cj;
-        float bestHeight = curHeight;
-        for (int dj = -1; dj <= 1; ++dj) {
-            for (int di = -1; di <= 1; ++di) {
-                if (di == 0 && dj == 0) continue;
-                int ni = ci + di, nj = cj + dj;
-                if (ni < 0 || ni >= resolution || nj < 0 || nj >= resolution) continue;
-                float nh = baseHeights[static_cast<size_t>(nj) * resolution + ni];
-                if (nh < bestHeight) {
-                    bestHeight = nh;
-                    bestI = ni;
-                    bestJ = nj;
-                }
-            }
-        }
-        if (bestI == ci && bestJ == cj) break;  // local minimum -- nowhere lower to go
-        ci = bestI;
-        cj = bestJ;
-    }
-    return path;
-}
-
-// Carves the traced path into `heights` in place. Gated to strictly below
-// riverMidHeight (the halfway point between the base terrain's own lowest
-// and highest point) -- a path point at or above it carves nothing at all,
-// which is what keeps the river confined to low ground instead of cutting
-// across the plateau/hilltops it happened to start near. Below the
-// midpoint, depth scales with how far below it the point's own base height
-// already is (0 right at the midpoint, deepest at the terrain's actual
-// lowest point) -- shallower on higher ground, deeper in low ground, per
-// the same reasoning.
-void carveRiver(std::vector<float>& heights, int resolution, float worldSize,
-                 const std::vector<RiverPathPoint>& path, float riverMidHeight, float baseMinHeight,
-                 float maxCarveDepth, float channelWidth, float spawnClearRadius) {
-    float cellSize = worldSize / static_cast<float>(resolution - 1);
-    int radiusCells = static_cast<int>(std::ceil(channelWidth / cellSize)) + 1;
-    float heightSpan = std::max(riverMidHeight - baseMinHeight, 0.001f);
-
-    std::vector<float> carve(heights.size(), 0.0f);
-    for (const RiverPathPoint& p : path) {
-        if (p.baseHeight >= riverMidHeight) continue;  // upper half of the terrain -- no river here
-        float depthT = (riverMidHeight - p.baseHeight) / heightSpan;
-        float carveDepthHere = glm::clamp(depthT, 0.0f, 1.0f) * maxCarveDepth;
-
-        // Same spawn-clearing idea HeightmapGenerator's plateau/river used
-        // before -- fades the carve to 0 within ~12 units of the world
-        // origin so the tank's spawn point is never sitting in a trench,
-        // regardless of where the traced path happens to run.
-        float wx = (static_cast<float>(p.i) / (resolution - 1) - 0.5f) * worldSize;
-        float wz = (static_cast<float>(p.j) / (resolution - 1) - 0.5f) * worldSize;
-        float distFromSpawn = std::sqrt(wx * wx + wz * wz);
-        carveDepthHere *= glm::clamp((distFromSpawn - spawnClearRadius) / 10.0f, 0.0f, 1.0f);
-        if (carveDepthHere <= 0.0f) continue;
-
-        for (int dj = -radiusCells; dj <= radiusCells; ++dj) {
-            int nj = p.j + dj;
-            if (nj < 0 || nj >= resolution) continue;
-            for (int di = -radiusCells; di <= radiusCells; ++di) {
-                int ni = p.i + di;
-                if (ni < 0 || ni >= resolution) continue;
-                float worldDist = std::sqrt(static_cast<float>(di * di + dj * dj)) * cellSize;
-                float falloff = 1.0f - glm::smoothstep(0.0f, channelWidth, worldDist);
-                if (falloff <= 0.0f) continue;
-                size_t idx = static_cast<size_t>(nj) * resolution + ni;
-                // Max rather than sum -- consecutive path points are only
-                // about one cell apart, so their stamps overlap heavily;
-                // summing would double/triple-carve the same ground instead
-                // of tracing a single channel of consistent depth.
-                carve[idx] = std::max(carve[idx], carveDepthHere * falloff);
-            }
-        }
-    }
-
-    for (size_t idx = 0; idx < heights.size(); ++idx) heights[idx] -= carve[idx];
+float smoothMin(float a, float b, float width) {
+    const float h = glm::clamp(0.5f + 0.5f * (b - a) / width, 0.0f, 1.0f);
+    return glm::mix(b, a, h) - width * h * (1.0f - h);
 }
 
 }  // namespace
@@ -228,10 +166,14 @@ HeightmapGenerator::Heightmap HeightmapGenerator::generateHills(int resolution, 
             float x = (static_cast<float>(i) / (resolution - 1) - 0.5f) * worldSize;
             float z = (static_cast<float>(j) / (resolution - 1) - 0.5f) * worldSize;
 
-            float baseHills = amplitude * 0.6f * std::sin(x * freqX1 + phaseX1) *
-                                   std::cos(z * freqZ1 + phaseZ1) +
-                               amplitude * 0.4f * std::sin(x * freqX2 + phaseX2) *
-                                   std::sin(z * freqZ2 + phaseZ2);
+            // Bent first: straight waves make an egg box, with its hollows in rows.
+            const float bx = x + 34.0f * (fbm(x * 0.021f + plateauOffsetY, z * 0.021f + 11.3f, 2) - 0.5f);
+            const float bz = z + 34.0f * (fbm(x * 0.021f + 47.9f, z * 0.021f + plateauOffsetX, 2) - 0.5f);
+            const float swell = 0.55f + 0.9f * fbm(x * 0.016f + 5.7f, z * 0.016f + plateauOffsetY, 2);
+            float baseHills = swell * (amplitude * 0.6f * std::sin(bx * freqX1 + phaseX1) *
+                                           std::cos(bz * freqZ1 + phaseZ1) +
+                                       amplitude * 0.4f * std::sin(bx * freqX2 + phaseX2) *
+                                           std::sin(bz * freqZ2 + phaseZ2));
 
             // Ramps 0 near the tank's spawn (world origin) up to 1 by
             // ~22 units out, so the plateau never appears right at spawn
@@ -275,36 +217,58 @@ HeightmapGenerator::Heightmap HeightmapGenerator::generateHills(int resolution, 
         }
     }
 
-    // Pass 2: trace a river as an actual downhill path across the base
-    // terrain above (steepest descent -- see traceRiverPath), rather than a
-    // per-pixel noise field with no notion of "uphill"/"downhill" at all.
-    // Start from whichever of a handful of random candidates sits highest,
-    // for a longer/more interesting descent than a single random guess
-    // would usually give.
-    float baseMin = map.heights[0], baseMax = map.heights[0];
-    for (float h : map.heights) {
-        baseMin = std::min(baseMin, h);
-        baseMax = std::max(baseMax, h);
+    // Pass 2: folds in the ground that a tank can use for cover.
+    const float spacing = worldSize / static_cast<float>(resolution - 1);
+    std::vector<float> relief(map.heights.size(), 0.0f);
+    if (resolution >= 3) {
+        relief = GroundRelief::offsets(map.heights, resolution, spacing, worldSize * 0.5f, seed,
+                                                  {1.0f, /*clearRadius=*/7.0f});
+        for (size_t i = 0; i < relief.size(); ++i) map.heights[i] += relief[i];
     }
-    float riverMidHeight = (baseMin + baseMax) * 0.5f;
 
-    std::uniform_int_distribution<int> gridDist(0, resolution - 1);
-    int startI = 0, startJ = 0;
-    float startHeight = -1e9f;
-    constexpr int kStartCandidates = 10;
-    for (int c = 0; c < kStartCandidates; ++c) {
-        int ci = gridDist(rng), cj = gridDist(rng);
-        float h = map.heights[static_cast<size_t>(cj) * resolution + ci];
-        if (h > startHeight) {
-            startHeight = h;
-            startI = ci;
-            startJ = cj;
+    // Pass 3: a river along whichever of a handful of courses lies lowest, so
+    // that it follows the ground instead of cutting through the hills.
+    std::uniform_real_distribution<float> awayDist(worldSize * 0.16f, worldSize * 0.30f);
+    River river;
+    float lowest = std::numeric_limits<float>::max();
+    for (int candidate = 0; candidate < 32; ++candidate) {
+        const float angle = phaseDist(rng);
+        River course{{std::cos(angle), std::sin(angle)}, awayDist(rng), {phaseDist(rng), phaseDist(rng)}};
+        float cost = 0.0f;
+        for (float u = -worldSize * 0.7f; u <= worldSize * 0.7f; u += worldSize / 60.0f) {
+            const glm::vec2 p = course.along * u + glm::vec2(-course.along.y, course.along.x) * course.centre(u);
+            const glm::vec2 grid = (p / worldSize + 0.5f) * static_cast<float>(resolution - 1);
+            if (std::min(grid.x, grid.y) < 0.0f || std::max(grid.x, grid.y) > static_cast<float>(resolution - 1)) continue;
+            const float above = std::max(map.at(int(grid.x), int(grid.y)) - River::kLevel, 0.0f);
+            cost += above * above;
         }
+        if (cost < lowest) lowest = cost, river = course;
     }
-
-    std::vector<RiverPathPoint> riverPath = traceRiverPath(map.heights, resolution, startI, startJ);
-    carveRiver(map.heights, resolution, worldSize, riverPath, riverMidHeight, baseMin,
-               /*maxCarveDepth=*/amplitude * 0.9f, /*channelWidth=*/3.0f, /*spawnClearRadius=*/12.0f);
+    for (int j = 0; j < resolution; ++j)
+        for (int i = 0; i < resolution; ++i) {
+            const glm::vec2 p((static_cast<float>(i) / (resolution - 1) - 0.5f) * worldSize,
+                              (static_cast<float>(j) / (resolution - 1) - 0.5f) * worldSize);
+            float& height = map.heights[static_cast<size_t>(j) * resolution + i];
+            float u;
+            const float distance = river.distance(p, u);
+            // The valley's sides are as uneven as the hills they are cut from.
+            const float away = glm::smoothstep(8.0f, 24.0f, distance);
+            const float uneven = fbm(p.x * 0.055f + river.phase.x, p.y * 0.055f + river.phase.y, 3) - 0.5f;
+            const float side = river.ceiling(distance * (1.0f + 0.9f * away * uneven), u) +
+                               away * (relief[static_cast<size_t>(j) * resolution + i] + 1.6f * uneven);
+            height = smoothMin(height, side, 0.01f + 1.6f * glm::smoothstep(5.0f, 20.0f, distance));
+            // Away from the river only a few hollows hold a pond.
+            // None is cut off by the edge of the map, where only the river goes on.
+            const float inside = worldSize * 0.5f - std::max(std::abs(p.x), std::abs(p.y));
+            const float dry = glm::smoothstep(9.0f, 16.0f, distance) *
+                              (1.0f - glm::smoothstep(4.0f, 14.0f, inside) * glm::smoothstep(0.56f, 0.64f, fbm(p.x * 0.03f + river.phase.y, p.y * 0.03f + 3.1f, 2)));
+            const float floor = River::kLevel + 0.6f;
+            if (height < floor) height = glm::mix(height, floor - 0.45f * (1.0f - std::exp((height - floor) / 0.45f)), dry);
+            // Nothing lies deeper than the river, so every pool that meets it
+            // floods to the same level.
+            const float shelf = River::kLevel - 0.5f, room = River::kDeepest - 0.5f;
+            if (height < shelf) height = shelf - room * (1.0f - std::exp((height - shelf) / room));
+        }
 
     return map;
 }

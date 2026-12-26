@@ -32,6 +32,7 @@ TerrainGenerator::Settings recipe(uint32_t seed, float hullWidth, float hullLeng
     // Retain the game's 18-second storm; water feature filtering happens after
     // settlement. The standalone erosion prototype keeps its 24-second default.
     s.erosion.duration = 18; s.erosion.rainDuration = 13.5;
+    s.groundRelief = 1;   // knolls, banks and hollows for cover
     s.outcrops.emplace(); // strata ledges and crests on steep thin-soil faces
     MacroTerrain::landformName(landform); // fail invalid input before generation
     s.macro.landform = landform;
@@ -132,10 +133,10 @@ State retain(TerrainGenerator::BuildResult& build) {
     std::optional<Reservation> reservation;
     if (!legacy) reservation.emplace(build.surface, *build.playability, build.settings.playability->minimumConnectedArea);
     State state{std::move(build.surface), {}, {}, {}, std::move(reservation), {}};
+    state.materials = std::move(build.materials);
     if (!legacy) {
         state.water.emplace(std::move(build.combinedWater->surface));
         state.navigation = std::move(build.playability);
-        state.materials = std::move(build.materials);
         state.playabilitySettings = build.settings.playability;
     }
     return state;

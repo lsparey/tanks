@@ -46,7 +46,7 @@ float groundPattern(vec2 xz) {
 }
 
 // control: UV warp in RG, grass and gravel patch masks in BA.
-// fields: rock, moisture and sediment. fieldsOn is 0 for legacy terrain.
+// fields: rock, moisture and sediment. fieldsOn is 0 without them.
 // pattern/patternWidth: groundPattern and how softly it cuts the edge.
 GroundCover groundCover(vec3 worldPos, vec3 normal, vec4 control, vec4 fields, float fieldsOn,
                         float pattern, float patternWidth) {
@@ -55,13 +55,8 @@ GroundCover groundCover(vec3 worldPos, vec3 normal, vec4 control, vec4 fields, f
     // waterline) is trodden wet earth.
     g.bankMud = smoothstep(0.82, 0.97, fields.g) * fieldsOn;
 
-    // Fade to the low-point (gravel) blend in valleys. Center threshold
-    // tuned against the heightmap's actual range (roughly -2.2..-4 on
-    // the low end, seed-dependent, now that HeightmapGenerator layers a
-    // plateau and a steepest-descent-traced river valley on top of the
-    // base rolling hills, versus the plain +-2.2 of a hills-only
-    // version -- see HeightmapGenerator.cpp). The
-    // threshold itself is jittered by a low-frequency noise rather than
+    // Fade to the low-point (gravel) blend in valleys, for ground without
+    // material fields. The threshold itself is jittered by a low-frequency noise rather than
     // being a pure function of height -- a plain height threshold draws
     // an artificial contour around every hill. Reuse the two finer patch
     // masks to break up the edge locally. Size the transition from the

@@ -1,4 +1,5 @@
 #include "TerrainGenerator.h"
+#include "GroundRelief.h"
 #include "TerrainShallows.h"
 
 #include <algorithm>
@@ -49,6 +50,9 @@ BuildResult build(const Settings& settings, const Progress& progress) {
         throw std::invalid_argument("terrain refinement requires 0, 1 or 2 passes");
     if (settings.refinementPasses && settings.preset != Preset::DrainedValley)
         throw std::invalid_argument("surface refinement requires finalized drained terrain");
+    if (!std::isfinite(settings.groundRelief) || settings.groundRelief < 0 ||
+        (settings.groundRelief > 0 && settings.preset != Preset::DrainedValley))
+        throw std::invalid_argument("ground relief requires finalized drained terrain");
     if (settings.lakes && settings.preset != Preset::DrainedValley)
         throw std::invalid_argument("lake water requires finalized drained-valley terrain");
     if (settings.streamSections) {
@@ -126,6 +130,17 @@ BuildResult build(const Settings& settings, const Progress& progress) {
             HydraulicErosion::settle(*fields, *erosion);
             report(BuildStep::Rock);
             if (settings.refinementPasses) refinement = TerrainRefinement::apply(*fields, settings.refinementPasses);
+            // Before the rock, so ledges form on the final slopes, and before
+            // any water, which must follow the final ground.
+            if (settings.groundRelief > 0) {
+                auto& f = *fields;
+                const auto relief = GroundRelief::offsets(f.heightmap.heights, f.heightmap.resolution, f.spacing,
+                                                          f.playableWorldSize * .5f, settings.seed, {settings.groundRelief, 0, true});
+                for (size_t i = 0; i < relief.size(); ++i) {
+                    f.bedrock[i] += relief[i];
+                    f.heightmap.heights[i] = f.bedrock[i] + f.soil[i];
+                }
+            }
             // Geology precedes channel carving and shallow basin bed shaping.
             if (settings.outcrops) outcrops = RockOutcrops::apply(*fields, settings.seed, *settings.outcrops);
             report(BuildStep::Water);
@@ -183,6 +198,9 @@ BuildResult build(const Settings& settings, const Progress& progress) {
     } else {
         hm = HeightmapGenerator::generateHills(settings.resolution, settings.worldSize,
                                                settings.amplitude, settings.seed);
+        if (hm.resolution >= 2)
+            materials = TerrainMaterials::fromFlood(
+                HeightmapFlood::compute(hm, HeightmapFlood::kWaterThreshold, HeightmapFlood::kWaterMaxDepth), settings.seed);
     }
     auto heightsDone = Clock::now();
     TerrainSurface surface(std::move(hm));

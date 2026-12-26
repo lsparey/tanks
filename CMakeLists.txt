@@ -19,6 +19,7 @@ target_link_libraries(hud_preview PRIVATE combat_hud)
 
 add_library(terrain_generation STATIC
     src/scene/HeightmapGenerator.cpp
+    src/scene/GroundRelief.cpp
     src/scene/HeightmapFlood.cpp
     src/scene/MacroTerrain.cpp
     src/scene/TerrainRefinement.cpp
@@ -72,6 +73,9 @@ if(BUILD_TESTING)
     add_executable(terrain_refinement_test tests/TerrainRefinementTest.cpp)
     target_link_libraries(terrain_refinement_test PRIVATE terrain_generation)
     add_test(NAME terrain_refinement COMMAND terrain_refinement_test)
+    add_executable(ground_relief_test tests/GroundReliefTest.cpp)
+    target_link_libraries(ground_relief_test PRIVATE terrain_generation)
+    add_test(NAME ground_relief COMMAND ground_relief_test)
     add_executable(terrain_surface_test tests/TerrainSurfaceTest.cpp)
     target_link_libraries(terrain_surface_test PRIVATE terrain_generation)
     add_test(NAME terrain_surface COMMAND terrain_surface_test)

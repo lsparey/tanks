@@ -14,8 +14,8 @@ bool Application::selectTerrain(bool& valleyTerrain, MacroTerrain::Landform& lan
     constexpr float width = 1024, height = 810;
     struct Mode { const char* title; const char* description; int erosion, passes; };
     constexpr Mode modes[] = {
-        {"ORIGINAL TERRAIN - FAST", "CLASSIC HEIGHTMAP. NO EROSION SIMULATION.", 257, 0},
-        {"ADVANCED TERRAIN", "ERODED LANDFORMS, RIVERS, LAKES AND CLASSIFIED GROUND.", 257, 1},
+        {"ORIGINAL TERRAIN - FAST", "ROLLING HILLS AND A WINDING RIVER. LOADS QUICKLY.", 257, 0},
+        {"ADVANCED TERRAIN", "RAIN-WORN HILLS, ROCK FACES AND LAKES. SLOWER TO LOAD.", 257, 1},
     };
     constexpr MacroTerrain::Landform forms[] = {
         MacroTerrain::Landform::Mixed, MacroTerrain::Landform::Hills,

@@ -37,6 +37,7 @@ struct Settings {
     float amplitude = 2.2f; // legacy recipe only
     MacroTerrain::Settings macro; // valley recipes
     HydraulicErosion::Settings erosion; // eroded/drained-valley prototypes
+    float groundRelief = 0; // tank-sized folds (GroundRelief) after erosion; drained valley only, legacy always has them
     std::optional<RockOutcrops::Settings> outcrops; // post-refinement geology detail; drained valley only
     std::optional<LakeWater::Settings> lakes; // opt-in drained-valley extension
     std::optional<StreamNetwork::Settings> streams; // requires lake loss/overflow resolution

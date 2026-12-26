@@ -148,4 +148,49 @@ Fields build(const MacroTerrain::Fields& f, const HydraulicErosion::Result& eros
     return r;
 }
 
+Fields fromFlood(const HeightmapFlood::Field& water, uint32_t seed, const Settings& s) {
+    auto started = std::chrono::steady_clock::now();
+    validate(s);
+    const int n = water.resolution;
+    const size_t count = size_t(std::max(n, 0)) * std::max(n, 0);
+    if (n < 2 || water.submerged.size() != count || !std::isfinite(water.worldSize) || water.worldSize <= 0)
+        throw std::invalid_argument("invalid flood field for ground materials");
+    Fields r;
+    r.resolution = n;
+    r.worldSize = water.worldSize;
+    r.rock.assign(count, 0);
+    r.moisture.assign(count, 0);
+    r.sediment.assign(count, 0);
+    const float spacing = water.worldSize / (n - 1);
+    const int reach = int(std::ceil(s.bankMoistureDistance / spacing));
+    auto unit = [&](int x, int z) {
+        uint32_t h = uint32_t(x) * 374761393u + uint32_t(z) * 668265263u + seed * 2246822519u;
+        h = (h ^ (h >> 13)) * 1274126177u;
+        return float((h ^ (h >> 16)) & 0xffffffu) / float(0xffffffu);
+    };
+    for (int z = 0; z < n; ++z) for (int x = 0; x < n; ++x) {
+        const size_t i = size_t(z) * n + x;
+        // Shingle collects in stretches some eleven metres long.
+        const float gx = x * spacing / 11, gz = z * spacing / 11;
+        const int cx = int(gx), cz = int(gz);
+        const float tx = smoothstepAt(0, 1, gx - cx), tz = smoothstepAt(0, 1, gz - cz);
+        const float stretch = std::lerp(std::lerp(unit(cx, cz), unit(cx + 1, cz), tx),
+                                        std::lerp(unit(cx, cz + 1), unit(cx + 1, cz + 1), tx), tz);
+        r.sediment[i] = .9f * smoothstepAt(.62f, .80f, stretch);
+        if (!water.submerged[i]) continue;
+        r.moisture[i] = 1;
+        // Only the water's edge can be nearest to any dry ground.
+        const bool inside = x > 0 && z > 0 && x < n - 1 && z < n - 1 && water.submerged[i - 1] &&
+                            water.submerged[i + 1] && water.submerged[i - n] && water.submerged[i + n];
+        if (inside) continue;
+        for (int dz = -reach; dz <= reach; ++dz) for (int dx = -reach; dx <= reach; ++dx) {
+            if (x + dx < 0 || x + dx >= n || z + dz < 0 || z + dz >= n) continue;
+            float& m = r.moisture[size_t(z + dz) * n + x + dx];
+            m = std::max(m, 1 - std::hypot(float(dx), float(dz)) * spacing / s.bankMoistureDistance);
+        }
+    }
+    r.elapsedMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+    return r;
+}
+
 } // namespace TerrainMaterials

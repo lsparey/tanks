@@ -1,5 +1,6 @@
 #pragma once
 
+#include "HeightmapFlood.h"
 #include "HydraulicErosion.h"
 #include "TerrainWater.h"
 
@@ -45,6 +46,10 @@ struct Fields {
 Fields build(const MacroTerrain::Fields& fields, const HydraulicErosion::Result& erosion,
              const TerrainDrainage::Result& drainage, const LakeWater::Result& lakes,
              const TerrainWater::Result& water, const Settings& settings = {});
+// The same for a basic map, which has no erosion history: damp banks beside the
+// flooded ground, with a bar of shingle here and there. No rock; steep ground
+// shows that by itself.
+Fields fromFlood(const HeightmapFlood::Field& water, uint32_t seed, const Settings& settings = {});
 void validate(const Settings& settings);
 
 } // namespace TerrainMaterials

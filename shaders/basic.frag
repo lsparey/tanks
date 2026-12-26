@@ -70,9 +70,9 @@ layout(set = 1, binding = 0) uniform sampler2D materialTex;
 // sets bind their regular texture here because their shader paths never read
 // this binding.
 layout(set = 1, binding = 1) uniform sampler2D terrainControlTex;
-// Generated ground classification for the upgraded terrain: R exposed rock,
+// Generated ground classification: R exposed rock,
 // G persistent moisture, B recent sediment/deposition. A is the enable flag:
-// 0 keeps legacy analytic height rules; 1 enables generated material fields.
+// 0 keeps the analytic height rules; 1 enables generated material fields.
 layout(set = 1, binding = 2) uniform sampler2D terrainFieldTex;
 layout(set = 2, binding = 0) uniform accelerationStructureEXT sceneTLAS;
 layout(set = 3, binding = 0) uniform sampler2D historyShadow;
@@ -1241,7 +1241,7 @@ void main() {
         roughness = terrainRoughness; f0Dielectric = 0.035;
         // Damp ground gets a slightly stronger Fresnel term and a gloss on top
         // of its material's own roughness -- the sun sheen you read on real
-        // mud at the waterline. Legacy terrain has zero fields and stays dry.
+        // mud at the waterline.
         float wetGround = smoothstep(0.5, 1.0, terrainFields.g) * fieldsOn;
         roughness = mix(roughness, min(roughness, 0.46), wetGround);
         f0Dielectric = mix(f0Dielectric, 0.05, wetGround);

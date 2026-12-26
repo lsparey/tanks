@@ -117,7 +117,10 @@ int main(int argc, char**) {
     rejects([] { TerrainRuntime::recipe(0, 0, 4); });
     auto state = retained(s);
     require(stress(state, s.seed) > 0, "wet fixture lost its water coverage");
-    auto dry = retained(smallRecipe(2654443100u));
+    // Picked because its ground, before any relief, holds nothing but small dips.
+    auto dryRecipe = smallRecipe(2654443100u);
+    dryRecipe.groundRelief = 0;
+    auto dry = retained(dryRecipe);
     require(stress(dry, 2654443100u) == 0, "small-feature-only map retained water");
     auto trees = TerrainRuntime::placeTrees(state, s.seed, 6, 4);
     require(trees.size() == 100, "runtime did not preserve tree count");

@@ -6,8 +6,8 @@
 
 // Produces a flat, row-major grid of height values: gentle rolling hills
 // (a hand-rolled sum of sines) as a base layer, plus a raised flat-topped
-// plateau, one or two isolated higher peaks, and a carved winding
-// river/valley channel (all hand-rolled procedural fields) layered on top.
+// plateau, one or two isolated higher peaks, tank-sized folds in the ground
+// (GroundRelief), and a level river winding across the map in a broad valley.
 // Major raised features stay away from the world origin so the tank's spawn
 // point lands on the plain rolling-hills base -- see generateHills' comments.
 // `seed` randomizes frequencies/phases/offsets throughout so different

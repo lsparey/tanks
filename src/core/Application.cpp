@@ -129,21 +129,8 @@ int selectLodWithHysteresis(int currentLod, float projectedRadius, float nearThr
     return 2;
 }
 
-// Terrain height below which a basin can start filling with water -- tuned
-// against the heightmap's actual range (roughly -2.2..-4 on the low end,
-// seed-dependent, now that HeightmapGenerator layers a plateau and a
-// steepest-descent-traced river valley on top of the base rolling hills,
-// versus the plain +-2.2 of a hills-only field), and against the rock
-// texture's own rockyThreshold blend band in basic.frag, so water sits
-// within the already-rocky lowest terrain (the river's deepest points)
-// rather than on obviously grassy ground.
-constexpr float kWaterThreshold = -1.9f;
-// How deep any single body of water is allowed to get above its own basin
-// floor -- kept shallow per the user's request, and this is also what
-// keeps separate basins from all settling at one shared "sea level" (see
-// WaterGenerator). Nudged up slightly from the old 0.6 alongside the wider
-// height range above.
-constexpr float kWaterMaxDepth = 0.9f;
+using HeightmapFlood::kWaterMaxDepth;
+using HeightmapFlood::kWaterThreshold;
 
 // How far in from the terrain's actual edge the play-area boundary sits,
 // as a fraction of the terrain's total width (see BoundaryGenerator).
@@ -564,10 +551,9 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     terrainControlTexture_ = std::make_unique<Texture>(Texture::fromPixels(
         *context_, *commands_, kTerrainControlRes, kTerrainControlRes, terrainControlPixels,
         /*repeat=*/false));
-    // Generated rock/moisture/sediment classification for the upgraded
-    // terrain. Legacy terrain binds one neutral zero texel: alpha 0 keeps
-    // basic.frag's analytic height/slope rules in charge there. Alpha 1 enables
-    // the generated natural material fields for upgraded terrain.
+    // Generated rock/moisture/sediment classification. Alpha 1 enables it. A
+    // map without any binds one zero texel, which leaves basic.frag's analytic
+    // height/slope rules in charge.
     std::vector<uint8_t> terrainFieldPixels(4, 0);
     uint32_t terrainFieldRes = 1;
     if (terrainBuild.materials) {
@@ -2084,6 +2070,21 @@ void Application::applyReferenceCamera() {
             });
         target = rock.position + glm::vec3(0.0f, 0.3f * rock.scale, 0.0f);
         offset = glm::vec3(2.2f, 1.3f, -2.8f) * std::max(rock.scale, 1.0f);
+    } else if (referenceView_ == "river") {
+        // Outwards along the water where it first crosses the boundary.
+        const float edge = boundaryHalfExtent_ - 1.0f;
+        glm::vec2 wet(edge, 0.0f), out(1.0f, 0.0f);
+        float deepest = 0.0f;
+        for (int side = 0; side < 4; ++side)
+            for (float t = -edge; t <= edge; t += 1.0f) {
+                const glm::vec2 way = side == 0 ? glm::vec2(1, 0) : side == 1 ? glm::vec2(0, 1) : side == 2 ? glm::vec2(-1, 0) : glm::vec2(0, -1);
+                const glm::vec2 p = way * edge + glm::vec2(-way.y, way.x) * t;
+                const auto level = waterLevelAt(p.x, p.y);
+                const float depth = level ? *level - terrain_->heightAt(p.x, p.y) : 0.0f;
+                if (depth > deepest) deepest = depth, wet = p, out = way;
+            }
+        target = glm::vec3(wet.x + out.x * 8.0f, terrain_->heightAt(wet.x, wet.y) + 1.5f, wet.y + out.y * 8.0f);
+        offset = glm::vec3(-out.x * 22.0f, 5.5f, -out.y * 22.0f);
     } else if (referenceView_ == "horizon") {
         // Out over the surrounding land, from just inside the boundary.
         float x = boundaryHalfExtent_ - 2.0f;
@@ -2211,7 +2212,15 @@ glm::vec2 Application::findScenerySpot(std::mt19937& rng, const std::vector<glm:
             std::any_of(placed.begin(), placed.end(), [&](glm::vec2 p) {
                 return glm::length(p - candidate) < minDistanceBetween;
             });
-        if (tooCloseToSpawn || tooCloseToOther || !allowsScenery(candidate, allowsSceneryRadius) ||
+        // A basic map has no reservation to keep things out of its river.
+        bool wet = false;
+        if (!terrain_->state().reservation)
+            for (int k = 0; k < 8 && !wet; ++k) {
+                const float angle = k * 0.7853982f;
+                const glm::vec2 rim = candidate + allowsSceneryRadius * glm::vec2(std::cos(angle), std::sin(angle));
+                wet = isUnderwater(rim.x, rim.y) || isUnderwater(candidate.x, candidate.y);
+            }
+        if (tooCloseToSpawn || tooCloseToOther || wet || !allowsScenery(candidate, allowsSceneryRadius) ||
             !sameComponentAsSpawn(candidate))
             continue;
         *found = true;
@@ -2225,7 +2234,7 @@ void Application::spawnBoxes() {
     constexpr float kMinDistanceFromSpawn = 10.0f;
     constexpr float kMinDistanceBetweenBoxes = 6.0f;
     constexpr float kAllowsSceneryRadius = 1.732052f;
-    constexpr int kMaxAttemptsPerBox = 50;
+    constexpr int kMaxAttemptsPerBox = 2000;  // a map that is mostly lake needs many
 
     std::mt19937 rng(worldSeed_ ^ 0x201u);
     std::uniform_real_distribution<float> yawDist(0.0f, 6.2831853f);
@@ -2608,11 +2617,10 @@ void Application::spawnSmallRocks() {
 void Application::spawnReeds() {
     // Reeds and rushes fringe the generated shoreline: dry ground right at
     // the water's edge on gentle banks, thinned by the same moisture field
-    // the ground shading uses. Legacy terrain has no shoreline queries or
-    // material fields and keeps its original look. Reeds are drive-through
-    // vegetation with no collision obstacle.
+    // the ground shading uses. Reeds are drive-through vegetation with no
+    // collision obstacle.
     const auto& state = terrain_->state();
-    if (!state.water || !state.materials) return;
+    if (!state.materials) return;
     constexpr float kMinShoreDistance = 0.06f;  // dry, not standing in water
     constexpr float kMaxShoreDistance = 1.25f;  // world units of fringed bank
     constexpr float kMaxSteepness = 0.22f;
@@ -2629,6 +2637,28 @@ void Application::spawnReeds() {
     // One thinned candidate per shoreline contour segment: segment density
     // already tracks bank length, so the fringe follows the actual shore
     // instead of a grid hunting for water.
+    if (!state.water) {
+        // Basic maps have no shoreline to follow: try the dry ground beside
+        // each flooded point, in stands with gaps between them.
+        const int n = legacyWaterField_.resolution;
+        const float spacing = legacyWaterField_.worldSize / static_cast<float>(n - 1);
+        for (int z = 1; z < n - 1; ++z)
+            for (int x = 1; x < n - 1; ++x) {
+                const size_t i = static_cast<size_t>(z) * n + x;
+                if (legacyWaterField_.submerged[i] ||
+                    !(legacyWaterField_.submerged[i - 1] || legacyWaterField_.submerged[i + 1] ||
+                      legacyWaterField_.submerged[i - n] || legacyWaterField_.submerged[i + n])) continue;
+                const glm::vec2 pos = (glm::vec2(x, z) - static_cast<float>(n - 1) * 0.5f) * spacing +
+                                      0.4f * glm::vec2(jitterDist(rng), jitterDist(rng));
+                const float stand = terrainValueNoise(pos * 0.13f + glm::vec2(7.7f, 31.4f));
+                if (unitDist(rng) > 0.75f * glm::smoothstep(0.42f, 0.68f, stand)) continue;
+                if (std::max(std::abs(pos.x), std::abs(pos.y)) > half || glm::length(pos - spawnXZ_) < kMinDistanceFromSpawn ||
+                    1.0f - terrain_->contactNormalAt(pos.x, pos.y).y > kMaxSteepness ||
+                    state.materials->sedimentAt(pos.x, pos.y) > 0.6f) continue;
+                reeds_.push_back({glm::vec3(pos.x, terrain_->heightAt(pos.x, pos.y), pos.y), yawDist(rng), scaleDist(rng), variantDist(rng)});
+            }
+        return;
+    }
     for (const auto& shore : state.water->shores()) {
         if (unitDist(rng) > 0.35f) continue;
         glm::vec2 pos = (shore.a + shore.b) * 0.5f + glm::vec2(jitterDist(rng), jitterDist(rng));

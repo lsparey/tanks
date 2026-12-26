@@ -14,6 +14,10 @@
 // alias for HeightmapFlood::Field; WaterGenerator::computeFloodField
 // delegates to compute() below.
 namespace HeightmapFlood {
+// Ground below this can hold water on a basic map, and how far a body of water
+// may rise above its own bed. HeightmapGenerator digs its river to suit both.
+inline constexpr float kWaterThreshold = -1.9f, kWaterMaxDepth = 0.9f;
+
 struct Field {
     int resolution = 0;
     float worldSize = 0.0f;
