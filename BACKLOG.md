@@ -82,6 +82,7 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 | P4 | **Separate ray pass at reduced resolution.** Trace shadow, AO and reflection rays outside material shading, then upsample using depth and normals. | L | Base | carried |
 | P5 | Shrink tree reflection proxies in the ray scene (0.1-1.7M triangles depending on view). | M | Base | carried |
 | P6 | Cut tree geometry cost further: close-up bark, and fewer full-detail leaves (up to 7.4M triangles a pass). Tree appearance is protected. | M | Base | carried |
+| P15 | **Win back the ray-traced modes.** The visual work before `2c117fe` slowed them, almost all in the terrain and sky stage: ray-traced tree shadows were 40.7 ms and `--gi` 78.8 ms on the trees view. The stored baseline now accepts the slower times. | M | Base | new |
 | P7 | Batch track marks (up to 256 draws) and short-lived effects, keeping smoke sorted. | S | Base | carried |
 | P8 | Reuse per-frame CPU storage for instances, foliage draws and ray instances. Low value now: visibility and recording take under 2 ms. | S | Base | carried |
 | P9 | Terrain chunk culling and LOD. Needed before T4 adds much geometry. | M | Base | carried |
