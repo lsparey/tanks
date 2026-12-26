@@ -167,6 +167,7 @@ add_executable(tanks
     src/render/Mesh.cpp
     src/render/PlantGeometry.cpp
     src/render/RockGeometry.cpp
+    src/render/CragGeometry.cpp
     src/render/VoxelSurface.cpp
     src/render/Pipeline.cpp
     src/render/GrassField.cpp
@@ -260,6 +261,12 @@ if(BUILD_TESTING)
     target_include_directories(rock_geometry_test PRIVATE src)
     target_link_libraries(rock_geometry_test PRIVATE glm::glm Vulkan::Vulkan glfw)
     add_test(NAME rock_geometry COMMAND rock_geometry_test)
+    add_executable(crag_geometry_test tests/CragGeometryTest.cpp src/render/CragGeometry.cpp
+        src/render/Mesh.cpp src/render/VoxelSurface.cpp src/render/Buffer.cpp
+        src/render/SingleTimeCommands.cpp src/scene/TreeGenerator.cpp)
+    target_include_directories(crag_geometry_test PRIVATE src)
+    target_link_libraries(crag_geometry_test PRIVATE glm::glm Vulkan::Vulkan glfw)
+    add_test(NAME crag_geometry COMMAND crag_geometry_test)
     add_executable(terrain_scenery_test tests/TerrainSceneryTest.cpp src/render/Mesh.cpp
         src/render/VoxelSurface.cpp src/render/Buffer.cpp src/render/SingleTimeCommands.cpp
         src/scene/TreeGenerator.cpp)

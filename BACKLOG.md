@@ -55,7 +55,7 @@ scale, Arc A370M, 26 December. GPU ms per frame:
   installing it and set `VK_DRIVER_FILES` to an ICD file naming its
   `libvulkan_intel.so` by absolute path.
 
-**Biggest visual gaps**, from captures at seeds 7331 and 42: crags have real stone texture but no shape of their own; the land outside the play area is bare. September captures look the same, so these are art gaps, not regressions.
+**Biggest visual gaps**, from captures at seeds 7331 and 42: the land outside the play area is bare. September captures look the same, so these are art gaps, not regressions.
 
 **Corrections to the old notes**
 
@@ -96,7 +96,7 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 | ID | Item | Size | Tier | Source |
 | --- | --- | --- | --- | --- |
 | T4 | **Stronger landforms.** Hummocks, terracettes, ditches, sunken lanes, valley breaks and scree slopes at tank scale, so the ground offers cover and hull-down positions. | M | Base | new |
-| T5 | **Real rock faces.** Crags with visible strata, ledges and fallen blocks as geometry. Rock is still a flat texture projected from above, so it stretches on the steepest faces. | M | Base | new |
+| T5 | **Finish the rock faces.** Broken ledges, side-projected stone and fallen blocks are done. Left: cliffs tall enough to be landmarks, which needs the ground itself to change, and rock faces on the hills outside the play area. | M | Base | new |
 | T6 | **Finish the water.** Colour, clarity, ripples, reflections and wet banks are done. Left: sunlight patterns on the bed, a bed that looks bent through the surface, floating plants, and wet banks on the original maps, which have no moisture data. | S | Base | new + carried |
 | T7 | **More kinds of plant**, such as bracken, to join the bushes, reeds (`PlantGeometry`) and boulders (`RockGeometry`), which are done. | M | Base | new |
 | T8 | **Plants among the grass.** Meadow flowers, clover, seed heads and leaf litter between the blades, which so far are all plain grass. Must not cost noticeable frame time. | S | Base | new + carried |
@@ -174,6 +174,9 @@ cost no longer lands on the others. Never give a trace its own ray query object.
   grass reflects (`kTurfDepth`), blade roots are shaded, and the sun shines through
   blades and glints off them (`kSurfaceGrass` in `basic.frag`). Keep sky reflection on
   blades weak: more turns distant grass grey when seen from low down.
+- **Rock faces** (`CragGeometry`) are one mesh of ledges built onto ground steeper than 38
+  degrees, which tanks cannot climb, so they need no collision. Drawn before the ground,
+  or ray-traced lighting is paid for twice. `--view crags --seed 42` shows the most.
 - **Water** carries its depth in metres in the red vertex colour (`WaterGenerator`).
   `basic.frag` derives clarity and reflection from it, and fades ripples too fine for a
   pixel into roughness, which is what stops the honeycomb in distant reflections.

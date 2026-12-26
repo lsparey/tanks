@@ -23,6 +23,7 @@
 
 #include "../render/PlantGeometry.h"
 #include "../render/RockGeometry.h"
+#include "../render/CragGeometry.h"
 #include "../render/Buffer.h"
 #include "../render/DrawStatistics.h"
 #include "../render/ScreenshotWriter.h"
@@ -999,6 +1000,7 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     spawnRocks();
     spawnShrubs();
     spawnSmallRocks();
+    buildCrags();
     spawnReeds();
     showLoading(Stage::Ground, 0.6f, "SOWING GRASS");
     grassField_ = std::make_unique<GrassField>(*context_, *commands_, *terrain_,
@@ -1225,6 +1227,7 @@ void Application::cleanup() noexcept {
     treeLeafShadowBLAS_.clear();
     treeBarkBLAS_.clear();
     rockBLAS_.clear();
+    cragBLAS_.reset();
     shellBLAS_.reset();
     boxBLAS_.reset();
     whiteTexture_.reset();
@@ -1248,6 +1251,7 @@ void Application::cleanup() noexcept {
     boundaryWallMesh_.reset();
     boundaryLineMesh_.reset();
     waterMesh_.reset();
+    cragMesh_.reset();
     rockProxyMeshes_.clear();
     smallRockMeshes_.clear();
     farRockMeshes_.clear();
@@ -2058,6 +2062,13 @@ void Application::applyReferenceCamera() {
             });
         target = rock.position + glm::vec3(0.0f, 0.3f * rock.scale, 0.0f);
         offset = glm::vec3(2.2f, 1.3f, -2.8f) * std::max(rock.scale, 1.0f);
+    } else if (referenceView_ == "crags") {
+        // The most built-up rock face, from below and to one side.
+        if (glm::length(cragDownhill_) > 0.5f) {
+            target = cragView_;
+            glm::vec2 side(-cragDownhill_.y, cragDownhill_.x), away = cragDownhill_ * 8.0f + side * 3.5f;
+            offset = {away.x, 1.5f, away.y};
+        }
     } else if (referenceView_ == "props" && !boxes_.empty()) {
         // Close-up on the crate nearest the tank -- the reference framing
         // for evaluating prop materials (crate texture, nearby shrubs/rocks
@@ -2361,6 +2372,66 @@ void Application::spawnRocks() {
             rocks_.push_back(rock);
         }
     }
+}
+
+void Application::buildCrags() {
+    CragGeometry::Ground ground;
+    ground.halfSize = terrain_->worldSize() * 0.5f;
+    ground.height = [this](float x, float z) { return terrain_->heightAt(x, z); };
+    ground.normal = [this](float x, float z) { return terrain_->normalAt(x, z); };
+    ground.bare = [this](float x, float z) {
+        // The same two causes of bare rock as ground_cover.glsl.
+        const auto& materials = terrain_->state().materials;
+        float steepness = glm::smoothstep(0.32f, 0.62f, 1.0f - terrain_->normalAt(x, z).y);
+        return std::max(materials ? materials->rockAt(x, z) : 0.0f, steepness);
+    };
+    ground.allowed = [this](glm::vec2 at, float radius) {
+        return !isUnderwater(at.x, at.y) && allowsScenery(at, radius) && glm::length(at - spawnXZ_) > 6.0f + radius;
+    };
+    CragGeometry::Crags crags = CragGeometry::build(ground, worldSeed_);
+    cragView_ = crags.best;
+    cragDownhill_ = crags.downhill;
+    cragChunks_ = std::move(crags.chunks);
+    if (!crags.mesh.indices.empty())
+        cragMesh_ = std::make_unique<Mesh>(*context_, *commands_, crags.mesh.vertices, crags.mesh.indices);
+
+    // Fallen blocks join the boulders, and the smaller ones the loose stones,
+    // so they stop tanks and shells in the same way. Only boulders are traced
+    // by rays, and those have limited room.
+    constexpr size_t kMostBoulders = 40;
+    constexpr float kBoulderScale = 0.35f;
+    const int forms = static_cast<int>(rockMeshes_.size()) / 2;
+    size_t boulders = 0, stones = 0;
+    for (size_t i = 0; i < crags.fallen.size(); ++i) {
+        const auto& fallen = crags.fallen[i];
+        const bool boulder = fallen.scale >= kBoulderScale;
+        if (boulder && boulders >= kMostBoulders) continue;
+        RockInstance rock;
+        rock.meshVariant = forms + static_cast<int>(i % static_cast<size_t>(forms));
+        rock.yaw = fallen.yaw;
+        rock.scale = fallen.scale;
+        rock.position = {fallen.position.x,
+                         terrain_->heightAt(fallen.position.x, fallen.position.y) - 0.12f * fallen.scale,
+                         fallen.position.y};
+        const float radius = rockMeshes_.at(rock.meshVariant)->horizontalBoundingRadius() * rock.scale;
+        if (!ground.allowed(fallen.position, radius)) continue;
+        if (hasOpponent_ && glm::length(fallen.position - opponentSpawnXZ_) < 6.0f + radius) continue;
+        const bool overlaps = std::any_of(rocks_.begin(), rocks_.end(), [&](const RockInstance& other) {
+            return glm::length(glm::vec2(other.position.x, other.position.z) - fallen.position) <
+                   0.9f * (other.scale + rock.scale);
+        });
+        const bool onCrate = std::any_of(boxes_.begin(), boxes_.end(), [&](const Box& box) {
+            return glm::length(glm::vec2(box.position.x, box.position.z) - fallen.position) < box.size + radius;
+        });
+        const bool onTree = std::any_of(trees_.begin(), trees_.end(), [&](const TreeInstance& tree) {
+            return glm::length(glm::vec2(tree.position.x, tree.position.z) - fallen.position) < 0.4f + radius;
+        });
+        if (overlaps || onCrate || onTree) continue;
+        (boulder ? rocks_ : smallRocks_).push_back(rock);
+        ++(boulder ? boulders : stones);
+    }
+    std::cout << "Crags: " << crags.ledges << " ledges, " << crags.mesh.indices.size() / 3 << " triangles in "
+              << cragChunks_.size() << " chunks; " << boulders << " fallen boulders, " << stones << " stones\n";
 }
 
 void Application::spawnShrubs() {
@@ -3305,6 +3376,9 @@ void Application::buildAccelerationStructures() {
         rockBLAS_.push_back(std::make_unique<AccelerationStructure>(
             AccelerationStructure::buildBLAS(*context_, *commands_, *mesh)));
     }
+    if (cragMesh_)
+        cragBLAS_ = std::make_unique<AccelerationStructure>(
+            AccelerationStructure::buildBLAS(*context_, *commands_, *cragMesh_));
     for (const auto& mesh : farTreeBarkMeshes_) {
         treeBarkBLAS_.push_back(std::make_unique<AccelerationStructure>(
             AccelerationStructure::buildBLAS(*context_, *commands_, *mesh)));
@@ -3418,6 +3492,9 @@ std::vector<AccelerationStructure::Instance> Application::gatherRayTracingInstan
             performanceSample_.treeReflectionTriangles += treeReflectionMeshes_[lod][variant]->indexCount()/3;
         }
     }
+    if (cragBLAS_)
+        instances.push_back({cragBLAS_->deviceAddress(), glm::mat4(1.0f), RayInstance::kSolidMask,
+                             RayInstance::kRock});
     for (const auto& rock : rocks_) {
         instances.push_back({rockBLAS_[rock.meshVariant]->deviceAddress(), rock.worldMatrix(),
                              RayInstance::kSolidMask, RayInstance::kRock});
@@ -4894,6 +4971,28 @@ void Application::drawFrame() {
         grassField_->draw(frame.commandBuffer, pipeline_->layout(), pixelSize);
         bindSurface(Pipeline::Surface::Grass);
         grassField_->draw(frame.commandBuffer, pipeline_->layout(), pixelSize);
+    }
+
+    // Rock faces are one mesh in world space, drawn a chunk at a time.
+    // They go before the ground, so the hillside behind them is never shaded:
+    // with ray-traced lighting that would cost several milliseconds.
+    if (cragMesh_) {
+        bindSurface(Pipeline::Surface::Rock);
+        Pipeline::PushConstants cragPc{};
+        cragPc.model = glm::mat4(1.0f);
+        cragPc.materialType = 3.0f;
+        vkCmdBindDescriptorSets(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_->layout(),
+                                 1, 1, &whiteMaterialSet_, 0, nullptr);
+        vkCmdPushConstants(frame.commandBuffer, pipeline_->layout(),
+                            VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                            sizeof(cragPc), &cragPc);
+        // Nearest first, so they hide each other before they are shaded too.
+        std::sort(cragChunks_.begin(), cragChunks_.end(), [&](const auto& a, const auto& b) {
+            return glm::distance(a.center, camera_.position()) < glm::distance(b.center, camera_.position());
+        });
+        for (const auto& chunk : cragChunks_)
+            if (sphereIntersectsFrustum(planes, chunk.center, chunk.radius))
+                cragMesh_->bindAndDrawRange(frame.commandBuffer, {chunk.indexCount, 1, chunk.firstIndex, 0, 0});
     }
 
     bindSurface(Pipeline::Surface::Terrain);

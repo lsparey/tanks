@@ -1067,7 +1067,7 @@ void main() {
     }
     // Terrain's UV is world X/Z at a uniform scale, so the stored height
     // gradients perturb the normal directly in world space.
-    vec2 terrainBump = vec2(0.0);
+    vec3 terrainBump = vec3(0.0);
     float terrainRoughness = 0.85;
     if (heightBlend > 0.5) {
         // Two decisions per pixel: how bare the ground is (rockiness), and
@@ -1131,6 +1131,33 @@ void main() {
             }
             rockiness = heightMix(grass.a, bare.a, rockiness, softness);
         }
+        // Seen from above, the picture of rock would smear down a steep face,
+        // so there it is projected from the sides, like the ledges built on it
+        // (see CragGeometry).
+        float cliff = smoothstep(0.14, 0.30, steepness) * clamp(bareKind - 2.0, 0.0, 1.0);
+        vec3 cliffGradient = vec3(0.0);
+        if (cliff * rockiness > 0.02) {
+            vec3 p = fragWorldPos / 1.9, px = vec3(uvDx.x, 0.0, uvDx.y) * (3.0 / 1.9), py = vec3(uvDy.x, 0.0, uvDy.y) * (3.0 / 1.9);
+            vec3 up = normalize(fragNormal);
+            // Height follows from the slope: a derivative cannot be taken here.
+            px.y = -dot(px.xz, up.xz) / max(up.y, 0.2);
+            py.y = -dot(py.xz, up.xz) / max(up.y, 0.2);
+            float side = smoothstep(0.35, 0.65, abs(up.x) / max(abs(up.x) + abs(up.z), 1e-4));
+            vec4 face = vec4(0.0);
+            if (side > 0.01) {
+                vec2 uv = p.zy + vec2(0.37, 0.11);
+                face += groundColour(5.0, uv, px.zy, py.zy, 1.0) * side;
+                vec2 s = groundSurface(5.0, uv, px.zy, py.zy, 1.0).xy;
+                cliffGradient += vec3(0.0, s.y, s.x) * side;
+            }
+            if (side < 0.99) {
+                vec2 uv = p.xy + vec2(0.71, 0.53);
+                face += groundColour(5.0, uv, px.xy, py.xy, 1.0) * (1.0 - side);
+                vec2 s = groundSurface(5.0, uv, px.xy, py.xy, 1.0).xy;
+                cliffGradient += vec3(s.x, s.y, 0.0) * (1.0 - side);
+            }
+            bare = mix(bare, face, cliff);
+        }
         vec3 grassColor = grass.rgb;
         // Wet and drying patches of mud a few metres across, in world space so
         // they never repeat.
@@ -1180,7 +1207,7 @@ void main() {
             if (rockiness * bareMix > 0.02)
                 surface += groundSurface(3.0 + bareLayer, sampleUV, uvDx, uvDy, bareScale.y) * rockiness * bareMix;
             float detail = 1.0 - smoothstep(kDetailEnd * 0.6, kDetailEnd, currentViewDist);
-            terrainBump = surface.xy * detail;
+            terrainBump = mix(vec3(surface.x, 0.0, surface.y), cliffGradient, cliff * rockiness) * detail;
             terrainRoughness = mix(terrainRoughness, clamp(surface.z, 0.3, 1.0), detail);
         }
     }
@@ -1733,7 +1760,7 @@ void main() {
     // comes from.
     vec3 litNormal = normal;
     if (heightBlend > 0.5) {
-        litNormal = normalize(normal - vec3(terrainBump.x, 0.0, terrainBump.y));
+        litNormal = normalize(normal - terrainBump);
     } else if (rockMaterial) {
         litNormal = normalize(normal - (rockGradient - normal * dot(rockGradient, normal)));
     } else if (bumpStrength > 0.001) {

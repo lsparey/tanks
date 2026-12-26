@@ -20,6 +20,7 @@
 #include "../render/GrassField.h"
 #include "../render/AccelerationStructure.h"
 #include "../render/CommandContext.h"
+#include "../render/CragGeometry.h"
 #include "../render/HistoryBuffer.h"
 #include "../render/HudRenderer.h"
 #include "../render/Mesh.h"
@@ -366,6 +367,11 @@ private:
     // -- also used by Tank::update to keep the hull from driving through
     // the boundary's wall of light.
     float boundaryHalfExtent_ = 0.0f;
+    std::unique_ptr<Mesh> cragMesh_;  // ledges on the steep rock faces; null when a map has none
+    std::unique_ptr<AccelerationStructure> cragBLAS_;
+    std::vector<CragGeometry::Chunk> cragChunks_;
+    glm::vec3 cragView_{0.0f};     // for --view crags
+    glm::vec2 cragDownhill_{0.0f};
     std::vector<std::unique_ptr<Mesh>> rockMeshes_;        // LOD 0: 5120 faces
     std::vector<std::unique_ptr<Mesh>> mediumRockMeshes_;  // LOD 1: 1280 faces
     std::vector<std::unique_ptr<Mesh>> farRockMeshes_;     // LOD 2: 320 faces
@@ -638,6 +644,9 @@ private:
     void spawnBoxes();
     void spawnTrees();
     void spawnRocks();
+    // Rock faces and what has fallen from them. Runs after all other scenery,
+    // so nothing else moves.
+    void buildCrags();
     void spawnShrubs();
     void spawnSmallRocks();
     void spawnReeds();
