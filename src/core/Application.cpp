@@ -4282,9 +4282,9 @@ void Application::drawFrame() {
                        gpuTimestampPeriodNs_ / 1'000'000.0f;
             };
             float tlasMs = elapsedMs(0, 1);
-            float terrainMs = elapsedMs(11, 2);
+            float terrainMs = elapsedMs(9, 2);  // leaf depth comes first, and counts as scenery
             float foregroundMs = elapsedMs(2, 3);
-            float sceneryMs = elapsedMs(3, 4);
+            float sceneryMs = elapsedMs(3, 4) + elapsedMs(11, 9);
             float effectsMs = elapsedMs(4, 6);
             float hudMs = elapsedMs(6, 7);
             float totalMs = elapsedMs(0, 7);
@@ -4295,8 +4295,8 @@ void Application::drawFrame() {
             gpuForegroundMs_ = glm::mix(gpuForegroundMs_, foregroundMs, blend);
             gpuSceneryMs_ = glm::mix(gpuSceneryMs_, sceneryMs, blend);
             gpuTreeBarkMs_ = glm::mix(gpuTreeBarkMs_, elapsedMs(3, 8), blend);
-            gpuFoliageDepthMs_ = glm::mix(gpuFoliageDepthMs_, elapsedMs(8, 9), blend);
-            gpuFoliageLightingMs_ = glm::mix(gpuFoliageLightingMs_, elapsedMs(9, 10), blend);
+            gpuFoliageDepthMs_ = glm::mix(gpuFoliageDepthMs_, elapsedMs(11, 9), blend);
+            gpuFoliageLightingMs_ = glm::mix(gpuFoliageLightingMs_, elapsedMs(8, 10), blend);
             gpuOtherSceneryMs_ = glm::mix(gpuOtherSceneryMs_, elapsedMs(10, 4), blend);
             gpuEffectsMs_ = glm::mix(gpuEffectsMs_, effectsMs, blend);
             gpuHudMs_ = glm::mix(gpuHudMs_, hudMs, blend);
@@ -5030,6 +5030,44 @@ void Application::drawFrame() {
     vkCmdBindDescriptorSets(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
                              pipeline_->layout(), 3, 1, &historySet, 0, nullptr);
 
+    // Leaves, drawn twice: depth alone before everything else, so whatever they
+    // hide is never shaded, then their lighting with the rest of the trees.
+    auto drawFoliage = [&](bool depthOnly) {
+        const auto stream = depthOnly ? Mesh::Stream::Positions : Mesh::Stream::Full;
+        vkCmdBindPipeline(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                          depthOnly ? pipeline_->foliageDepthHandle()
+                                    : pipeline_->handle(Pipeline::Surface::TreeFoliage, giPipelineActive()));
+        for (size_t variant = 0; variant < treeVariantCount; ++variant) {
+            const auto& batch = foliageBatches[variant];
+            if (!batch.count) continue;
+            vkCmdBindDescriptorSets(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_->layout(),
+                                     1, 1, &leafMaterialSets_[variant], 0, nullptr);
+            Pipeline::PushConstants leafPc{};
+            // The foliage lighting pipeline specializes these material flags
+            // (type 2; unlit/height blend/bump/waves/reflection/dynamic all zero).
+            // Keep its basic.frag specialization in sync if this draw changes.
+            leafPc.materialType = 2;
+            leafPc.isInstanced = 1;
+            vkCmdPushConstants(frame.commandBuffer, pipeline_->layout(),
+                                VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(leafPc), &leafPc);
+            if (context_->multiDrawIndirect()) {
+                for (uint32_t i = 0; i < batch.count;) {
+                    uint32_t count = std::min(batch.count - i, context_->maxIndirectDrawCount());
+                    treeFoliageMeshes_[variant]->bindAndDrawIndirect(
+                        frame.commandBuffer, pipeline_->foliageDrawBuffer(currentFrame_),
+                        (batch.first + i) * sizeof(VkDrawIndexedIndirectCommand), count, stream);
+                    i += count;
+                }
+            } else {
+                for (uint32_t i = 0; i < batch.count; ++i)
+                    treeFoliageMeshes_[variant]->bindAndDrawRange(frame.commandBuffer, foliageDraws[batch.first + i], stream);
+            }
+        }
+    };
+    drawFoliage(true);
+    vkCmdWriteTimestamp2(frame.commandBuffer, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                         gpuTimestampPool_, timestampBase + 9);
+
     // Sky: centered on the camera; the vertex shader places it at far depth
     // so distant terrain cannot be hidden by the backdrop's authored radius.
     // Shaded by the shared directional environment and deliberately never
@@ -5283,41 +5321,11 @@ void Application::drawFrame() {
 
     vkCmdWriteTimestamp2(frame.commandBuffer, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                          gpuTimestampPool_, timestampBase + 8);
-    // An opaque depth pass resolves foliage visibility before ray queries.
-    // The lighting pass uses equal-depth testing and can reject hidden leaves early.
-    uint32_t foliageTimestamp = 9;
-    for (VkPipeline foliagePass : {pipeline_->foliageDepthHandle(),
-                                   pipeline_->handle(Pipeline::Surface::TreeFoliage, giPipelineActive())}) {
-        const auto stream = foliagePass == pipeline_->foliageDepthHandle() ? Mesh::Stream::Positions : Mesh::Stream::Full;
-        vkCmdBindPipeline(frame.commandBuffer,VK_PIPELINE_BIND_POINT_GRAPHICS,foliagePass);
-        for (size_t variant=0;variant<treeVariantCount;++variant) {
-            const auto& batch=foliageBatches[variant];
-            if (!batch.count) continue;
-            vkCmdBindDescriptorSets(frame.commandBuffer,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline_->layout(),
-                1,1,&leafMaterialSets_[variant],0,nullptr);
-            Pipeline::PushConstants leafPc{};
-            // The foliage lighting pipeline specializes these material flags
-            // (type 2; unlit/height blend/bump/waves/reflection/dynamic all zero).
-            // Keep its basic.frag specialization in sync if this draw changes.
-            leafPc.materialType=2;
-            leafPc.isInstanced=1;
-            vkCmdPushConstants(frame.commandBuffer,pipeline_->layout(),
-                VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(leafPc),&leafPc);
-            if (context_->multiDrawIndirect()) {
-                for (uint32_t i=0;i<batch.count;) {
-                    uint32_t count=std::min(batch.count-i,context_->maxIndirectDrawCount());
-                    treeFoliageMeshes_[variant]->bindAndDrawIndirect(frame.commandBuffer,
-                        pipeline_->foliageDrawBuffer(currentFrame_),(batch.first+i)*sizeof(VkDrawIndexedIndirectCommand),count,stream);
-                    i+=count;
-                }
-            } else {
-                for (uint32_t i=0;i<batch.count;++i)
-                    treeFoliageMeshes_[variant]->bindAndDrawRange(frame.commandBuffer,foliageDraws[batch.first+i],stream);
-            }
-        }
-        vkCmdWriteTimestamp2(frame.commandBuffer, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-                             gpuTimestampPool_, timestampBase + foliageTimestamp++);
-    }
+    // The leaves are already in the depth buffer (see drawFoliage(true) above),
+    // so an equal test shades exactly the leaves that show.
+    drawFoliage(false);
+    vkCmdWriteTimestamp2(frame.commandBuffer, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                         gpuTimestampPool_, timestampBase + 10);
     bindSurface(Pipeline::Surface::Rock);
 
     // Rocks: one culled, instanced draw per geometry/material/LOD group.

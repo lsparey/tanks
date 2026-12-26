@@ -81,7 +81,7 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 | P1 | **Report the Mesa regression.** Worked around here. Reduce it to a small shader with three ray query objects, find the first bad version, and report it upstream. | S | Base | new |
 | P4 | **Separate ray pass at reduced resolution.** Trace shadow, AO and reflection rays outside material shading, then upsample using depth and normals. | L | Base | carried |
 | P5 | Shrink tree reflection proxies in the ray scene (0.1-1.7M triangles depending on view). | M | Base | carried |
-| P6 | Cut tree geometry cost further: close-up bark, and fewer full-detail leaves (up to 7.4M triangles a pass). Tree appearance is protected. | M | Base | carried |
+| P6 | **Cut tree geometry cost further.** What leaves hide is no longer shaded, so the leaves themselves are now most of a wood's cost, in step with their triangle count (up to 7.4M a pass). Left: skip boughs hidden behind others, or fewer full-detail leaves. Tree appearance is protected. | M | Base | carried |
 | P15 | **Win back the ray-traced modes.** The visual work before `2c117fe` slowed them, almost all in the terrain and sky stage: ray-traced tree shadows were 40.7 ms and `--gi` 78.8 ms on the trees view. The stored baseline now accepts the slower times. | M | Base | new |
 | P7 | Batch track marks (up to 256 draws) and short-lived effects, keeping smoke sorted. | S | Base | carried |
 | P8 | Reuse per-frame CPU storage for instances, foliage draws and ray instances. Low value now: visibility and recording take under 2 ms. | S | Base | carried |
@@ -184,6 +184,8 @@ cost no longer lands on the others. Never give a trace its own ray query object.
   holds the limits that keep it drivable.
 - **The basic map's river** (`HeightmapGenerator`) is level and runs from edge to edge;
   `TerrainSurround` carries it on outside. `--view river` looks along it.
+- **Leaf depth is drawn before everything else** in the main pass, so ground, grass,
+  water and trunks behind leaves are never shaded. New opaque surfaces go after it.
 - **Flowers are grass blades** (`grass.vert`): the first 72 of each tile can pair up as a
   head and its stem, so they add no geometry. `--view meadow` looks down at them.
 - **The land outside the map** (`Countryside`) is one mesh of hedges, woods and buildings, drawn only.
