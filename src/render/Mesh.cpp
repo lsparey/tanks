@@ -457,6 +457,14 @@ Mesh::Mesh(VulkanContext& ctx, CommandContext& commands, const std::vector<Verte
     horizontalBoundingRadius_ = std::nextafter(float(radius), std::numeric_limits<float>::infinity());
 }
 
+void Mesh::uploadPositions(VulkanContext& ctx, CommandContext& commands, const std::vector<Vertex>& vertices) {
+    std::vector<glm::vec3> positions;
+    positions.reserve(vertices.size());
+    for (const Vertex& vertex : vertices) positions.push_back(vertex.position);
+    positionBuffer_.emplace(Buffer::uploadDeviceLocal(ctx, commands, positions.data(),
+        sizeof(glm::vec3) * positions.size(), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT));
+}
+
 void Mesh::bindAndDraw(VkCommandBuffer cmd) const {
     VkBuffer buffers[] = {vertexBuffer_.handle()};
     VkDeviceSize offsets[] = {0};
@@ -842,16 +850,16 @@ Mesh::Geometry Mesh::treeDistantLeafGeometry(glm::vec3 tint, const TreeGenerator
 }
 
 void Mesh::bindAndDrawIndirect(VkCommandBuffer cmd, VkBuffer commands, VkDeviceSize offset,
-                               uint32_t count) const {
-    VkBuffer buffers[]={vertexBuffer_.handle()};
+                               uint32_t count, Stream stream) const {
+    VkBuffer buffers[]={stream == Stream::Positions ? positionBuffer_.value().handle() : vertexBuffer_.handle()};
     VkDeviceSize offsets[]={0};
     vkCmdBindVertexBuffers(cmd,0,1,buffers,offsets);
     vkCmdBindIndexBuffer(cmd,indexBuffer_.handle(),0,VK_INDEX_TYPE_UINT32);
     vkCmdDrawIndexedIndirect(cmd,commands,offset,count,sizeof(VkDrawIndexedIndirectCommand));
     ++DrawStatistics::calls;
 }
-void Mesh::bindAndDrawRange(VkCommandBuffer cmd, const VkDrawIndexedIndirectCommand& draw) const {
-    VkBuffer buffers[]={vertexBuffer_.handle()};
+void Mesh::bindAndDrawRange(VkCommandBuffer cmd, const VkDrawIndexedIndirectCommand& draw, Stream stream) const {
+    VkBuffer buffers[]={stream == Stream::Positions ? positionBuffer_.value().handle() : vertexBuffer_.handle()};
     VkDeviceSize offsets[]={0};
     vkCmdBindVertexBuffers(cmd,0,1,buffers,offsets);
     vkCmdBindIndexBuffer(cmd,indexBuffer_.handle(),0,VK_INDEX_TYPE_UINT32);

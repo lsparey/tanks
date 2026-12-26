@@ -1,8 +1,10 @@
 #include "render/Mesh.h"
 #include "scene/TreeGenerator.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <deque>
 #include <future>
 #include <map>
 #include <stdexcept>
@@ -40,6 +42,18 @@ bool inside(glm::vec3 p, const Mesh::Geometry& mesh) {
     }
     return hits != 0;
 }
+// Vertices the GPU must process per triangle, with a 16-entry FIFO cache.
+double missesPerTriangle(const Mesh::Geometry& mesh) {
+    std::deque<uint32_t> cache;
+    size_t misses = 0;
+    for (uint32_t index : mesh.indices) {
+        if (std::find(cache.begin(),cache.end(),index) != cache.end()) continue;
+        ++misses;
+        cache.push_back(index);
+        if (cache.size() > 16) cache.pop_front();
+    }
+    return double(misses) / double(mesh.indices.size()/3);
+}
 }
 int main() {
     std::array<TreeGenerator::Tree,3> trees;
@@ -54,6 +68,9 @@ int main() {
     for (int i=0;i<3;++i) {
         auto serial = build(trees[i]);
         auto parallel = jobs[i].get();
+        // Scattered triangles need almost two each, which once cost 3.5 ms a frame.
+        for (int leaves : {1,3,5,8})
+            require(missesPerTriangle(serial[leaves]) < 1.45, "Leaf triangles are in a poor order for the GPU");
         for (int mesh=0;mesh<9;++mesh) {
             const auto& a=serial[mesh]; const auto& b=parallel[mesh];
             require(a.indices==b.indices && a.vertices.size()==b.vertices.size(), "Parallel build changed topology");

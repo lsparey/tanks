@@ -953,6 +953,7 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
             farTreeBarkMeshes_.push_back(upload(geometry.bark[2]));
             distantTreeBarkMeshes_.push_back(upload(geometry.distantBark));
             treeFoliageMeshes_.push_back(upload(geometry.foliage.mesh));
+            treeFoliageMeshes_.back()->uploadPositions(*context_, *commands_, geometry.foliage.mesh.vertices);
             treeFoliageGroups_.push_back(std::move(geometry.foliage.groups));
             treeLeafProxyMeshes_.push_back(upload(geometry.proxy));
             treeLeafShadowMeshes_.push_back(upload(geometry.leafShadow));
@@ -4742,19 +4743,25 @@ void Application::drawFrame() {
                     const Mesh* bark = cascade == 0 ? treeBarkMeshes_[variant].get()
                         : cascade == 1 ? mediumTreeBarkMeshes_[variant].get() : farTreeBarkMeshes_[variant].get();
                     bark->bindAndDrawInstanced(frame.commandBuffer,batch.count,batch.first);
+                }
+                vkCmdBindPipeline(frame.commandBuffer,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline_->foliageShadowHandle());
+                for (size_t variant=0; variant<treeVariantCount; ++variant) {
                     const auto& leaves = shadowFoliageBatches[cascade][variant];
                     if (context_->multiDrawIndirect()) {
                         for (uint32_t i=0; i<leaves.count;) {
                             uint32_t count = std::min(leaves.count-i,context_->maxIndirectDrawCount());
                             treeFoliageMeshes_[variant]->bindAndDrawIndirect(frame.commandBuffer,
-                                pipeline_->foliageDrawBuffer(currentFrame_),(leaves.first+i)*sizeof(VkDrawIndexedIndirectCommand),count);
+                                pipeline_->foliageDrawBuffer(currentFrame_),(leaves.first+i)*sizeof(VkDrawIndexedIndirectCommand),count,
+                                Mesh::Stream::Positions);
                             i += count;
                         }
                     } else {
                         for (uint32_t i=0; i<leaves.count; ++i)
-                            treeFoliageMeshes_[variant]->bindAndDrawRange(frame.commandBuffer,foliageDraws[leaves.first+i]);
+                            treeFoliageMeshes_[variant]->bindAndDrawRange(frame.commandBuffer,foliageDraws[leaves.first+i],
+                                Mesh::Stream::Positions);
                     }
                 }
+                vkCmdBindPipeline(frame.commandBuffer,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline_->treeShadowHandle());
                 auto drawPlants = [&](const std::vector<InstanceBatch>& batches, const auto& meshes, int lod) {
                     for (size_t variant = 0; variant < batches.size(); ++variant)
                         if (batches[variant].count)
@@ -5213,6 +5220,7 @@ void Application::drawFrame() {
     uint32_t foliageTimestamp = 9;
     for (VkPipeline foliagePass : {pipeline_->foliageDepthHandle(),
                                    pipeline_->handle(Pipeline::Surface::TreeFoliage, giPipelineActive())}) {
+        const auto stream = foliagePass == pipeline_->foliageDepthHandle() ? Mesh::Stream::Positions : Mesh::Stream::Full;
         vkCmdBindPipeline(frame.commandBuffer,VK_PIPELINE_BIND_POINT_GRAPHICS,foliagePass);
         for (size_t variant=0;variant<treeVariantCount;++variant) {
             const auto& batch=foliageBatches[variant];
@@ -5231,12 +5239,12 @@ void Application::drawFrame() {
                 for (uint32_t i=0;i<batch.count;) {
                     uint32_t count=std::min(batch.count-i,context_->maxIndirectDrawCount());
                     treeFoliageMeshes_[variant]->bindAndDrawIndirect(frame.commandBuffer,
-                        pipeline_->foliageDrawBuffer(currentFrame_),(batch.first+i)*sizeof(VkDrawIndexedIndirectCommand),count);
+                        pipeline_->foliageDrawBuffer(currentFrame_),(batch.first+i)*sizeof(VkDrawIndexedIndirectCommand),count,stream);
                     i+=count;
                 }
             } else {
                 for (uint32_t i=0;i<batch.count;++i)
-                    treeFoliageMeshes_[variant]->bindAndDrawRange(frame.commandBuffer,foliageDraws[batch.first+i]);
+                    treeFoliageMeshes_[variant]->bindAndDrawRange(frame.commandBuffer,foliageDraws[batch.first+i],stream);
             }
         }
         vkCmdWriteTimestamp2(frame.commandBuffer, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,

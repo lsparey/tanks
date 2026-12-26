@@ -1,7 +1,9 @@
 #include "VoxelSurface.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <unordered_map>
 
@@ -55,6 +57,72 @@ glm::vec3 surfacePosition(const Cells& cells, glm::ivec3 corner, float voxelSize
     return (glm::vec3(corner) + (count ? crossings / static_cast<float>(count) : glm::vec3(0))) * voxelSize;
 }
 
+// The cells come out of a hash set, so their triangles start in scattered
+// order and the GPU can reuse almost no vertices between them. Walk from each
+// triangle to its neighbours instead (Sander et al. 2007, "Tipsify"), then
+// store vertices in the order they are used. The surface itself is unchanged.
+void orderForGpu(std::vector<Vertex>& vertices, std::vector<uint32_t>& indices,
+                 size_t firstVertex, size_t firstIndex) {
+    constexpr uint32_t kCacheSize = 16;
+    const uint32_t vertexCount = static_cast<uint32_t>(vertices.size() - firstVertex);
+    const uint32_t indexCount = static_cast<uint32_t>(indices.size() - firstIndex);
+    std::vector<uint32_t> source(indexCount), users(vertexCount + 1), remaining(vertexCount);
+    for (uint32_t i = 0; i < indexCount; ++i) {
+        source[i] = indices[firstIndex + i] - static_cast<uint32_t>(firstVertex);
+        ++remaining[source[i]];
+    }
+    for (uint32_t v = 0; v < vertexCount; ++v) users[v + 1] = users[v] + remaining[v];
+    std::vector<uint32_t> triangles(indexCount), filled(users.begin(), users.end() - 1);
+    for (uint32_t i = 0; i < indexCount; ++i) triangles[filled[source[i]]++] = i / 3;
+
+    std::vector<uint32_t> stamp(vertexCount), newIndex(vertexCount, UINT32_MAX), recent;
+    std::vector<bool> done(indexCount / 3);
+    std::vector<Vertex> ordered;
+    ordered.reserve(vertexCount);
+    size_t out = firstIndex;
+    uint32_t time = kCacheSize + 1, next = 0;
+    for (uint32_t fan = 0; fan < vertexCount;) {
+        const size_t ringStart = recent.size();
+        for (uint32_t u = users[fan]; u < users[fan + 1]; ++u) {
+            const uint32_t triangle = triangles[u];
+            if (done[triangle]) continue;
+            done[triangle] = true;
+            for (uint32_t corner = 0; corner < 3; ++corner) {
+                const uint32_t v = source[triangle * 3 + corner];
+                if (newIndex[v] == UINT32_MAX) {
+                    newIndex[v] = static_cast<uint32_t>(firstVertex + ordered.size());
+                    ordered.push_back(vertices[firstVertex + v]);
+                }
+                indices[out++] = newIndex[v];
+                recent.push_back(v);
+                --remaining[v];
+                if (time - stamp[v] > kCacheSize) stamp[v] = time++;
+            }
+        }
+        // Prefer the oldest neighbour that will still be cached once its
+        // own triangles are drawn, then back up, then take the next unused.
+        uint32_t best = UINT32_MAX;
+        int bestAge = -1;
+        for (size_t i = ringStart; i < recent.size(); ++i) {
+            const uint32_t v = recent[i];
+            if (!remaining[v]) continue;
+            const uint32_t age = time - stamp[v];
+            const int priority = age + 2 * remaining[v] <= kCacheSize ? static_cast<int>(age) : 0;
+            if (priority > bestAge) { bestAge = priority; best = v; }
+        }
+        while (best == UINT32_MAX && !recent.empty()) {
+            if (remaining[recent.back()]) best = recent.back();
+            recent.pop_back();
+        }
+        if (best == UINT32_MAX) {
+            while (next < vertexCount && !remaining[next]) ++next;
+            best = next;
+        }
+        fan = best;
+    }
+    std::copy(ordered.begin(), ordered.end(), vertices.begin() + static_cast<std::ptrdiff_t>(firstVertex));
+}
+
 }  // namespace
 
 void appendMesh(std::vector<Vertex>& vertices, std::vector<uint32_t>& indices,
@@ -91,6 +159,7 @@ void appendMesh(std::vector<Vertex>& vertices, std::vector<uint32_t>& indices,
             points[c].normal += n;
         }
     }
+    const size_t firstVertex = vertices.size(), firstIndex = indices.size();
     vertices.reserve(vertices.size() + points.size() * 2);
     indices.reserve(indices.size() + quads.size() * 6);
     for (const Quad& quad : quads) {
@@ -111,6 +180,7 @@ void appendMesh(std::vector<Vertex>& vertices, std::vector<uint32_t>& indices,
             indices.push_back(index);
         }
     }
+    orderForGpu(vertices, indices, firstVertex, firstIndex);
 }
 
 }  // namespace VoxelSurface

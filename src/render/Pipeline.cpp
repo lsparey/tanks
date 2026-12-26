@@ -50,6 +50,7 @@ Pipeline::Pipeline(VulkanContext& ctx, VkFormat colorFormat, VkFormat depthForma
 Pipeline::~Pipeline() {
     if (treeShadowPipeline_) vkDestroyPipeline(ctx_.device(), treeShadowPipeline_, nullptr);
     if (foliageDepthPipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(ctx_.device(), foliageDepthPipeline_, nullptr);
+    if (foliageShadowPipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(ctx_.device(), foliageShadowPipeline_, nullptr);
     if (grassDepthPipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(ctx_.device(), grassDepthPipeline_, nullptr);
     for (const auto& variants : surfacePipelines_)
         for (VkPipeline pipeline : variants)
@@ -609,13 +610,26 @@ void Pipeline::createPipeline(VkFormat colorFormat, VkFormat depthFormat, VkForm
     // Keeping discard out of the lighting shader preserves early depth rejection
     // before its expensive ray queries, including for leaves hidden by other boughs.
     VkShaderModule foliageDepthModule = loadShaderModule("foliage_depth.frag.spv");
+    VkShaderModule foliageDepthVertModule = loadShaderModule("foliage_depth.vert.spv");
+    const VkVertexInputBindingDescription positionBinding{0, sizeof(glm::vec3), VK_VERTEX_INPUT_RATE_VERTEX};
+    const VkVertexInputAttributeDescription positionAttribute{0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0};
+    VkPipelineVertexInputStateCreateInfo positionsOnly{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    positionsOnly.vertexBindingDescriptionCount = 1;
+    positionsOnly.pVertexBindingDescriptions = &positionBinding;
+    positionsOnly.vertexAttributeDescriptionCount = 1;
+    positionsOnly.pVertexAttributeDescriptions = &positionAttribute;
+    stages[0].module = foliageDepthVertModule;
     stages[1].module = foliageDepthModule;
+    pipelineInfo.pVertexInputState = &positionsOnly;
     colorBlendAttachments[0].colorWriteMask = 0;
     colorBlendAttachments[1].colorWriteMask = 0;
     colorBlendAttachments[2].colorWriteMask = 0;
     colorBlendAttachments[3].colorWriteMask = 0;
     VK_CHECK(vkCreateGraphicsPipelines(ctx_.device(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr,
                                       &foliageDepthPipeline_));
+    vkDestroyShaderModule(ctx_.device(), foliageDepthVertModule, nullptr);
+    stages[0].module = vertModule;
+    pipelineInfo.pVertexInputState = &vertexInput;
     stages[1].module = fragModule;
     colorBlendAttachments[0] = colorBlendAttachment;
     colorBlendAttachments[1] = historyBlendAttachment;
@@ -686,6 +700,9 @@ void Pipeline::createPipeline(VkFormat colorFormat, VkFormat depthFormat, VkForm
     renderingInfo.depthAttachmentFormat = VK_FORMAT_D32_SFLOAT;
     VK_CHECK(vkCreateGraphicsPipelines(ctx_.device(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr,
                                       &treeShadowPipeline_));
+    pipelineInfo.pVertexInputState = &positionsOnly;
+    VK_CHECK(vkCreateGraphicsPipelines(ctx_.device(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr,
+                                      &foliageShadowPipeline_));
     vkDestroyShaderModule(ctx_.device(), shadowModule, nullptr);
     vkDestroyShaderModule(ctx_.device(), vertModule, nullptr);
     vkDestroyShaderModule(ctx_.device(), fragModule, nullptr);

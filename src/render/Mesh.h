@@ -1,7 +1,8 @@
 #pragma once
 
-#include <vector>
 #include <array>
+#include <optional>
+#include <vector>
 
 #include "Buffer.h"
 #include "CommandContext.h"
@@ -18,12 +19,18 @@ public:
     Mesh(VulkanContext& ctx, CommandContext& commands, const std::vector<Vertex>& vertices,
          const std::vector<uint32_t>& indices, float horizontalInscribedRadius = 0.0f);
 
+    enum class Stream { Full, Positions };
     void bindAndDraw(VkCommandBuffer cmd) const;
     void bindAndDrawInstanced(VkCommandBuffer cmd, uint32_t instanceCount,
                               uint32_t firstInstance) const;
     void bindAndDrawIndirect(VkCommandBuffer cmd, VkBuffer commands, VkDeviceSize offset,
-                             uint32_t count) const;
-    void bindAndDrawRange(VkCommandBuffer cmd, const VkDrawIndexedIndirectCommand& draw) const;
+                             uint32_t count, Stream stream = Stream::Full) const;
+    void bindAndDrawRange(VkCommandBuffer cmd, const VkDrawIndexedIndirectCommand& draw,
+                          Stream stream = Stream::Full) const;
+
+    // Keep a tightly packed copy of the positions for depth-only pipelines,
+    // which then read 12 bytes a vertex rather than all 44.
+    void uploadPositions(VulkanContext& ctx, CommandContext& commands, const std::vector<Vertex>& vertices);
 
     // Exposed so a BLAS can be built directly from this mesh's existing GPU
     // buffers (see AccelerationStructure::buildBLAS) without a second copy.
@@ -132,6 +139,7 @@ public:
 private:
     Buffer vertexBuffer_;
     Buffer indexBuffer_;
+    std::optional<Buffer> positionBuffer_;
     uint32_t vertexCount_;
     uint32_t indexCount_;
     float horizontalInscribedRadius_ = 0.0f;

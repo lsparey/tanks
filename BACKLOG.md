@@ -81,7 +81,7 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 | P1 | **Report the Mesa regression.** Worked around here. Reduce it to a small shader with three ray query objects, find the first bad version, and report it upstream. | S | Base | new |
 | P4 | **Separate ray pass at reduced resolution.** Trace shadow, AO and reflection rays outside material shading, then upsample using depth and normals. | L | Base | carried |
 | P5 | Shrink tree reflection proxies in the ray scene (0.1-1.7M triangles depending on view). | M | Base | carried |
-| P6 | Cut tree geometry cost: close-up bark, shadow-map passes, continuous LOD. Tree appearance is protected. | M | Base | carried |
+| P6 | Cut tree geometry cost further: close-up bark, and fewer full-detail leaves (up to 7.4M triangles a pass). Tree appearance is protected. | M | Base | carried |
 | P7 | Batch track marks (up to 256 draws) and short-lived effects, keeping smoke sorted. | S | Base | carried |
 | P8 | Reuse per-frame CPU storage for instances, foliage draws and ray instances. Low value now: visibility and recording take under 2 ms. | S | Base | carried |
 | P9 | Terrain chunk culling and LOD. Needed before T4 adds much geometry. | M | Base | carried |
@@ -174,6 +174,10 @@ cost no longer lands on the others. Never give a trace its own ray query object.
   grass reflects (`kTurfDepth`), blade roots are shaded, and the sun shines through
   blades and glints off them (`kSurfaceGrass` in `basic.frag`). Keep sky reflection on
   blades weak: more turns distant grass grey when seen from low down.
+- **Leaf geometry is limited by vertex work.** `VoxelSurface` orders its triangles so
+  the GPU reuses vertices, and the leaf depth and shadow passes read positions only.
+  `foliage_depth.vert` and `basic.vert` must compute the same `gl_Position`, or leaves
+  get holes.
 - **The land outside the map** (`Countryside`) is one mesh of hedges and woods, drawn only.
   `fields.glsl` paints the fields on the ground from the same layout, so change both
   together. `--view horizon` looks out from the boundary, the worst case for its cost.

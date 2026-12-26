@@ -53,6 +53,9 @@ layout(location = 8) out vec3 fragRayNormal;
 
 layout(location = 9) flat out vec4 fragFoliageFade;
 
+// foliage_depth.vert must reach exactly the same leaf positions.
+invariant gl_Position;
+
 void main() {
     mat4 model = pc.isInstanced > 0.5 ? instanceData.instances[gl_InstanceIndex].model : pc.model;
     // Previous-frame model matrix for the motion-vector buffer (see
