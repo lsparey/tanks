@@ -1,3 +1,4 @@
+#include "render/Buildings.h"
 #include "render/Countryside.h"
 
 #include <cmath>
@@ -36,11 +37,15 @@ int main() {
     for (const Vertex& v : land.mesh.vertices) {
         require(std::isfinite(v.position.x + v.position.y + v.position.z), "finite positions");
         require(std::abs(glm::length(v.normal) - 1.0f) < 1e-3f, "unit normals");
-        require(v.uv.x >= 0 && v.uv.x <= 1 && v.uv.y >= 0 && v.uv.y <= 0.5f, "light terms in range");
+        require(v.uv.x >= 0 && v.uv.x <= 1 && (v.uv.y == Buildings::kMasonry || (v.uv.y >= 0 && v.uv.y <= 0.5f)), "light terms in range");
         // Crowns lean over the clear strip, but never reach the map.
         require(std::max(std::abs(v.position.x), std::abs(v.position.z)) > kHalf + 7.0f, "nothing reaches the map");
         require(std::hypot(v.position.x, v.position.z) < kFurthest + 8.0f, "nothing stands beyond the haze");
     }
+    require(!land.farms.empty() && land.village, "there are farms and a village");
+    size_t masonry = 0;
+    for (const Vertex& v : land.mesh.vertices) masonry += v.uv.y == Buildings::kMasonry;
+    require(masonry > 1000 && masonry < 30000, "buildings are there, and simple");
     require(!surround.water.vertices.empty(), "the lake carries on");
     for (size_t i = 0; i < land.mesh.vertices.size(); i += 401)
         for (const auto& w : surround.water.vertices)
@@ -61,7 +66,7 @@ int main() {
     for (int z = 0; z < kShadeSide; ++z)
         for (int x = 0; x < kShadeSide; ++x) {
             const uint8_t* texel = &land.shade[(size_t(z) * kShadeSide + x) * 4];
-            if (texel[0] == 255 && texel[1] == 255) continue;
+            if (texel[0] == 255 && texel[1] == 255 && texel[2] == 255) continue;
             glm::vec2 p = (glm::vec2(x, z) + 0.5f) * (kShadeWidth / kShadeSide) - kShadeWidth * 0.5f;
             require(std::max(std::abs(p.x), std::abs(p.y)) > kHalf, "no baked shade on the map");
             require(x > 0 && z > 0 && x < kShadeSide - 1 && z < kShadeSide - 1, "the picture's edge is clear");

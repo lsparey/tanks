@@ -779,10 +779,13 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     auto countryside = Countryside::build(surround, terrain_->worldSize() * 0.5f, builtTerrain.seed, kSunlight);
     countrysideMesh_ = std::make_unique<Mesh>(*context_, *commands_, countryside.mesh.vertices, countryside.mesh.indices);
     countrysideChunks_ = std::move(countryside.chunks);
+    countrysideFarms_ = countryside.farms;
+    countrysideVillage_ = countryside.village;
     countrysideShade_ = std::make_unique<Texture>(Texture::fromPixels(
         *context_, *commands_, Countryside::kShadeSide, Countryside::kShadeSide, countryside.shade, /*repeat=*/false));
     pipeline_->updateCountrysideDescriptor(*countrysideShade_);
     std::cout << "Countryside: " << countryside.trees << " trees, " << countryside.hedge << " m of hedge, "
+              << countryside.farms.size() << " farms, " << (countryside.village ? "a village, " : "no village, ")
               << countryside.mesh.indices.size() / 3 << " triangles, "
               << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - countrysideStart).count()
               << " ms\n";
@@ -2086,6 +2089,29 @@ void Application::applyReferenceCamera() {
         float x = boundaryHalfExtent_ - 2.0f;
         target = {x + 10.0f, terrain_->heightAt(x, 0.0f) + 2.2f, 5.0f};
         offset = {-10.0f, 0.8f, -5.0f};
+    } else if ((referenceView_ == "farm" && !countrysideFarms_.empty()) || (referenceView_ == "village" && countrysideVillage_)) {
+        // From the boundary, looking across to it.
+        glm::vec3 site = referenceView_ == "farm" ? countrysideFarms_.front() : *countrysideVillage_;
+        const float edge = boundaryHalfExtent_ - 1.0f;
+        const glm::vec2 nearest = glm::vec2(site.x, site.z) * edge / std::max(std::abs(site.x), std::abs(site.z));
+        glm::vec2 from = nearest;
+        float leastHidden = std::numeric_limits<float>::max();
+        // The spot on that side with the least of the map in the way.
+        for (int k = 0; k < 11; ++k) {
+            glm::vec2 p = nearest;
+            float& slide = std::abs(site.x) > std::abs(site.z) ? p.y : p.x;
+            slide = glm::clamp(slide + (k % 2 ? 1.0f : -1.0f) * ((k + 1) / 2) * 12.0f, -edge, edge);
+            const float eye = terrain_->heightAt(p.x, p.y) + 2.2f;
+            float hidden = 0.0f;
+            for (float t = 0.02f; t < 1.0f; t += 0.02f) {
+                const glm::vec2 q = glm::mix(p, glm::vec2(site.x, site.z), t);
+                if (std::max(std::abs(q.x), std::abs(q.y)) > 89.0f) break;
+                hidden = std::max(hidden, terrain_->heightAt(q.x, q.y) - glm::mix(eye, site.y + 1.0f, t));
+            }
+            if (hidden < leastHidden - 0.1f) leastHidden = hidden, from = p;
+        }
+        target = site + glm::vec3(0.0f, 1.0f, 0.0f);
+        offset = glm::vec3(from.x, terrain_->heightAt(from.x, from.y) + 2.2f, from.y) - target;
     } else if (referenceView_ == "meadow") {
         // Down into the grass where a commander would look, for its plants.
         glm::vec2 at = spawnXZ_ + glm::vec2(-6, 9);

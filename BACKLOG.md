@@ -55,7 +55,7 @@ scale, Arc A370M, 26 December. GPU ms per frame:
   installing it and set `VK_DRIVER_FILES` to an ICD file naming its
   `libvulkan_intel.so` by absolute path.
 
-**Biggest visual gaps**, from captures at seeds 7331 and 42: no farm or village is ever in sight.
+**Biggest visual gaps**, from captures at seeds 7331 and 42: nothing moves in the fields outside the map, and trees up close still have large, plain leaves.
 
 **Corrections to the old notes**
 
@@ -108,7 +108,7 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 | T13 | Lasting ground damage: ruts, craters and flattened grass. Craters also affect collision, water and routes. | L | Base | carried |
 | T14 | Extended driving checks on generated maps, across seeds and landforms. | S | Base | carried |
 | T15 | Climate and biomes from temperature and rainfall. Deferred at Luke's request while British summer is refined. | L | Base | carried |
-| T16 | **Finish the surrounding land.** Fields, hedges, woods and their shadows are done. Left: farm buildings, and animals in the fields. | S | Base | new |
+| T16 | **Finish the surrounding land.** Fields, hedges, woods, farms and a village are done. Left: animals in the fields, and lanes that join the farms and village up. | S | Base | new |
 | T17 | Let water reflect the surrounding hills. They are left out of the ray-traced scene, so lakes facing outwards reflect sky. | S | Base | new |
 
 ## Rendering realism
@@ -181,9 +181,10 @@ cost no longer lands on the others. Never give a trace its own ray query object.
   get holes.
 - **Flowers are grass blades** (`grass.vert`): the first 72 of each tile can pair up as a
   head and its stem, so they add no geometry. `--view meadow` looks down at them.
-- **The land outside the map** (`Countryside`) is one mesh of hedges and woods, drawn only.
+- **The land outside the map** (`Countryside`) is one mesh of hedges, woods and buildings, drawn only.
   `fields.glsl` paints the fields on the ground from the same layout, so change both
-  together. `--view horizon` looks out from the boundary, the worst case for its cost.
+  together. `--view horizon` looks out from the boundary, the worst case for its cost;
+  `--view farm` and `--view village` look at the buildings (`Buildings`).
   Its shadows are baked while loading into one picture laid over the ground, so a
   sun that moves would need them done another way.
 - **Rock faces** (`CragGeometry`) are one mesh of ledges built onto ground steeper than 38

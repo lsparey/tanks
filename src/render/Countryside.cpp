@@ -1,5 +1,7 @@
 #include "Countryside.h"
 
+#include "Buildings.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -85,14 +87,27 @@ int detailAt(glm::vec3 p, float halfMap) {
     return distance < 34.0f ? 0 : distance < 75.0f ? 1 : distance < 140.0f ? 2 : 3;
 }
 
-// A crown or a clump of hedge, for the shade it casts.
+// A crown, a clump of hedge or a block of building, for the shade it casts.
 struct Caster {
     glm::vec3 center, radii, along;
     float foot;  // height of the ground it stands on
+    bool block = false;
+};
+
+// A straight stretch of bare ground: a lane, or a yard if it is short and wide.
+struct Track {
+    glm::vec2 from, to;
+    float halfWidth;
+    float distance(glm::vec2 p) const {
+        const glm::vec2 way = to - from;
+        const float t = glm::clamp(glm::dot(p - from, way) / std::max(glm::dot(way, way), 1e-6f), 0.0f, 1.0f);
+        return glm::distance(p, from + way * t);
+    }
 };
 
 // Marks where each caster stands between the ground and the sun.
-std::vector<uint8_t> bakeShade(const Ground& ground, const std::vector<Caster>& casters, glm::vec3 sunlight) {
+std::vector<uint8_t> bakeShade(const Ground& ground, const std::vector<Caster>& casters,
+                               const std::vector<Track>& tracks, glm::vec3 sunlight) {
     using namespace Countryside;
     constexpr float kTexel = kShadeWidth / kShadeSide, kStep = 4.0f;
     constexpr int kHeights = int(kShadeWidth / kStep) + 2;
@@ -147,7 +162,10 @@ std::vector<uint8_t> bakeShade(const Ground& ground, const std::vector<Caster>& 
                     uint8_t* texel = &shade[(size_t(z) * kShadeSide + x) * 4];
                     // How near the way to the sun passes to the middle of the crown.
                     const float along = -glm::dot(from, ray) / glm::dot(ray, ray);
-                    if (along > 0.0f) {
+                    if (caster.block) {
+                        const glm::vec3 a = (-1.0f - from) / ray, b = (1.0f - from) / ray, in = glm::min(a, b), out = glm::max(a, b);
+                        if (std::min({out.x, out.y, out.z}) > std::max({in.x, in.y, in.z, 0.0f})) texel[0] = std::min<uint8_t>(texel[0], 30);
+                    } else if (along > 0.0f) {
                         const float light = 0.12f + 0.88f * glm::smoothstep(0.62f, 1.18f, glm::length(from + ray * along));
                         texel[0] = std::min(texel[0], uint8_t(light * 255.0f));
                     }
@@ -156,6 +174,18 @@ std::vector<uint8_t> bakeShade(const Ground& ground, const std::vector<Caster>& 
                 }
         }
     });
+    for (const Track& track : tracks) {
+        auto cell = [&](float v) { return std::clamp(int((v + kShadeWidth * 0.5f) / kTexel), 1, kShadeSide - 2); };
+        const float reach = track.halfWidth * 1.5f + 1.0f;
+        for (int z = cell(std::min(track.from.y, track.to.y) - reach); z <= cell(std::max(track.from.y, track.to.y) + reach); ++z)
+            for (int x = cell(std::min(track.from.x, track.to.x) - reach); x <= cell(std::max(track.from.x, track.to.x) + reach); ++x) {
+                const glm::vec2 p = glm::vec2(x + 0.5f, z + 0.5f) * kTexel - kShadeWidth * 0.5f;
+                const float ragged = 0.8f + 0.4f * hash(x / 3, z / 3, 13);
+                const float worn = 1.0f - glm::smoothstep(0.7f, 1.3f, track.distance(p) / (track.halfWidth * ragged));
+                uint8_t& texel = shade[(size_t(z) * kShadeSide + x) * 4 + 2];
+                texel = std::min(texel, uint8_t(255.0f * (1.0f - worn)));
+            }
+    }
     return shade;
 }
 
@@ -306,14 +336,121 @@ Countryside::Land Countryside::build(const TerrainSurround::Result& surround, fl
         for (int z = -1; z <= 1; ++z)
             for (int x = -1; x <= 1; ++x)
                 wet[wetKey(int(std::floor(v.position.x / 4.0f)) + x, int(std::floor(v.position.z / 4.0f)) + z)] = true;
+    std::vector<Track> tracks;
+    std::vector<glm::vec3> built;  // x, z and the radius to keep clear
     auto footing = [&](glm::vec2 p, float steepest) -> std::optional<glm::vec3> {
         if (std::max(std::abs(p.x), std::abs(p.y)) < halfMap + kClearStrip || glm::length(p) > kFurthest) return {};
         if (wet.count(wetKey(int(std::floor(p.x / 4.0f)), int(std::floor(p.y / 4.0f))))) return {};
+        for (glm::vec3 b : built)
+            if (glm::distance(p, glm::vec2(b)) < b.z + 1.0f) return {};
+        for (const Track& track : tracks)
+            if (track.distance(p) < track.halfWidth + 1.1f) return {};
         auto hit = ground.at(p);
         if (!hit || hit->normal.y < steepest) return {};
         return glm::vec3(p.x, hit->height, p.y);
     };
     auto isWood = [&](glm::ivec2 field) { return hash(field.x, field.y, 5) < 0.15f; };
+
+    // Farms near the map and one village further out, each on fairly level
+    // ground that can be seen from the edge of the map.
+    std::mt19937 siting(seed ^ 0xFA12u);
+    auto roll = [&](float low, float high) { return std::uniform_real_distribution<float>(low, high)(siting); };
+    auto direction = [](float angle) { return glm::vec2(std::cos(angle), std::sin(angle)); };
+    auto put = [&](Buildings::Kind kind, glm::vec2 p, glm::vec2 along) {
+        auto foot = footing(p, 0.93f);
+        const float radius = Buildings::reach(kind);
+        if (!foot) return false;
+        for (glm::vec3 b : built)
+            if (glm::distance(p, glm::vec2(b)) < b.z + radius) return false;
+        std::vector<Buildings::Block> blocks;
+        Buildings::add(planter.partAt(*foot), blocks, kind, *foot, glm::normalize(along), siting);
+        for (const auto& block : blocks) planter.casters.push_back({block.center, block.radii, block.along, foot->y, true});
+        built.push_back({p.x, p.y, radius});
+        return true;
+    };
+    // How well a place would do, or nothing if it will not.
+    auto suits = [&](glm::vec2 p, float radius) -> std::optional<float> {
+        float low = 1e9f, high = -1e9f;
+        for (int i = 0; i < 17; ++i) {
+            glm::vec2 q = p + direction(i * kPi / 4.0f) * radius * (i == 16 ? 0.0f : i < 8 ? 0.5f : 1.0f);
+            auto foot = footing(q, 0.90f);
+            if (!foot || isWood(fieldAt(layout(q, offset)))) return {};
+            low = std::min(low, foot->y);
+            high = std::max(high, foot->y);
+        }
+        if (high - low > radius * 0.28f) return {};
+        auto end = ground.at(p);
+        if (!end) return {};
+        // From places along the nearest side of the map: how much is in the way.
+        const float rim = halfMap + 0.5f;
+        const bool east = std::abs(p.x) > std::abs(p.y);
+        const glm::vec2 nearest = p * rim / std::max(std::abs(p.x), std::abs(p.y));
+        float hidden = 0.0f;
+        for (int k = -2; k <= 2; ++k) {
+            glm::vec2 from = nearest;
+            float& slide = east ? from.y : from.x;
+            slide = std::clamp(slide + k * 25.0f, -rim, rim);
+            auto start = ground.at(from);
+            float over = start ? 0.0f : 4.0f;
+            for (int i = 1; start && i < 16; ++i) {
+                const float t = i / 16.0f;
+                const glm::vec2 q = glm::mix(from, p, t);
+                if (auto hit = ground.at(q))
+                    over = std::max(over, hit->height + (isWood(fieldAt(layout(q, offset))) ? 3.5f : 0.0f) -
+                                              glm::mix(start->height + 1.6f, end->height + 1.0f, t));
+            }
+            hidden += std::min(over, 4.0f) / 5.0f;
+        }
+        return high - low + hidden * 3.0f - 0.05f * end->height;
+    };
+    auto findSite = [&](float nearest, float furthest, float radius, float apart) {
+        std::optional<glm::vec2> best;
+        float bestScore = 1e9f;
+        for (int i = 0; i < 700; ++i) {
+            glm::vec2 way = direction(roll(0.0f, 2.0f * kPi));
+            glm::vec2 p = way * (halfMap / std::max(std::abs(way.x), std::abs(way.y)) + roll(nearest, furthest));
+            bool crowded = false;
+            for (glm::vec3 b : built) crowded |= glm::dot(glm::normalize(glm::vec2(b)), glm::normalize(p)) > std::cos(apart);
+            if (crowded) continue;
+            auto score = suits(p, radius);
+            if (score && *score < bestScore) bestScore = *score, best = p;
+        }
+        return best;
+    };
+    using Buildings::Kind;
+    // A few trees standing round the buildings.
+    auto shelter = [&](glm::vec2 site, float nearest, float furthest, int count) {
+        for (int i = 0; i < count; ++i)
+            if (auto foot = footing(site + direction(roll(0.0f, 2.0f * kPi)) * roll(nearest, furthest), 0.86f)) planter.tree(*foot, true, true);
+    };
+    if (auto site = findSite(55.0f, 125.0f, 17.0f, 0.9f)) {
+        // One street, seen side on, with the church at its head.
+        const glm::vec2 out = glm::normalize(*site), street = glm::normalize(glm::vec2(-out.y, out.x) + out * roll(-0.35f, 0.35f));
+        const glm::vec2 side(-street.y, street.x);
+        put(Kind::Church, *site + side * 8.6f, street);
+        for (int i = -4; i <= 4; ++i)
+            for (float hand : {-1.0f, 1.0f})
+                if (roll(0.0f, 1.0f) < 0.86f)
+                    put(roll(0.0f, 1.0f) < 0.1f ? Kind::Barn : Kind::House,
+                        *site + street * (i * 6.1f + roll(-0.7f, 0.7f)) + side * hand * roll(3.1f, 4.0f), street + side * roll(-0.12f, 0.12f));
+        tracks.push_back({*site - street * 44.0f, *site + street * 44.0f, 0.75f});
+        shelter(*site, 6.0f, 32.0f, 16);
+        if (auto hit = ground.at(*site)) land.village = glm::vec3(site->x, hit->height, site->y);
+    }
+    for (int farm = 0; farm < 3; ++farm) {
+        auto site = findSite(24.0f, 62.0f, 11.0f, 1.1f);
+        if (!site) break;
+        // Buildings round three sides of a yard.
+        const glm::vec2 out = glm::normalize(*site), a = glm::normalize(glm::vec2(-out.y, out.x) + out * roll(-0.5f, 0.5f)), c(-a.y, a.x);
+        put(Kind::House, *site - a * 6.4f + c * roll(-1.0f, 1.0f), c);
+        put(Kind::Barn, *site + c * 5.4f, a);
+        put(Kind::Barn, *site + a * 8.0f, c);
+        put(Kind::Shed, *site - c * 5.8f + a * roll(-0.4f, 0.4f), a);
+        tracks.push_back({*site - a * 2.0f, *site + a * 2.0f, 2.7f});
+        tracks.push_back({*site - a * 1.5f, *site - a * 3.4f - c * 30.0f, 0.65f});
+        shelter(*site, 9.0f, 17.0f, 7);
+        if (auto hit = ground.at(*site)) land.farms.push_back({site->x, hit->height, site->y});
+    }
 
     // Hedges, a short length at a time along each side of the fields.
     auto hedge = [&](glm::vec2 from, glm::vec2 to, int id) {
@@ -406,6 +543,6 @@ Countryside::Land Countryside::build(const TerrainSurround::Result& surround, fl
         for (uint32_t i : part.indices) land.mesh.indices.push_back(base + i);
         land.chunks.push_back(chunk);
     }
-    land.shade = bakeShade(ground, planter.casters, sunlight);
+    land.shade = bakeShade(ground, planter.casters, tracks, sunlight);
     return land;
 }

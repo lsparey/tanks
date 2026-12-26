@@ -168,7 +168,7 @@ add_executable(tanks
     src/render/PlantGeometry.cpp
     src/render/RockGeometry.cpp
     src/render/CragGeometry.cpp
-    src/render/Countryside.cpp
+    src/render/Countryside.cpp src/render/Buildings.cpp
     src/render/VoxelSurface.cpp
     src/render/Pipeline.cpp
     src/render/GrassField.cpp
@@ -268,7 +268,7 @@ if(BUILD_TESTING)
     target_include_directories(crag_geometry_test PRIVATE src)
     target_link_libraries(crag_geometry_test PRIVATE glm::glm Vulkan::Vulkan glfw)
     add_test(NAME crag_geometry COMMAND crag_geometry_test)
-    add_executable(countryside_test tests/CountrysideTest.cpp src/render/Countryside.cpp
+    add_executable(countryside_test tests/CountrysideTest.cpp src/render/Countryside.cpp src/render/Buildings.cpp
         src/render/Mesh.cpp src/render/VoxelSurface.cpp src/render/Buffer.cpp
         src/render/SingleTimeCommands.cpp src/scene/TreeGenerator.cpp)
     target_compile_definitions(countryside_test PRIVATE SHADER_ROOT="${CMAKE_SOURCE_DIR}/shaders")

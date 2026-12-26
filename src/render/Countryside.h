@@ -3,8 +3,10 @@
 #include "../scene/TerrainSurround.h"
 #include "Mesh.h"
 
-// What grows on the land outside the map: hedges round the fields, trees in the
-// hedges, and woods. Seen only from a distance and never reached, so each plant
+#include <optional>
+
+// What stands on the land outside the map: hedges round the fields, trees in the
+// hedges, woods, a few farms and a village. Seen only from a distance and never reached, so each plant
 // is built once with the detail its distance deserves. Drawn only: there is no
 // collision, and nothing is traced by rays.
 //
@@ -21,7 +23,8 @@ struct Chunk {
     uint32_t firstIndex = 0, indexCount = 0;
 };
 // Light reaching the ground beneath all of that, over kShadeWidth centred on the
-// map: red is the share of sunlight, green of skylight. RGBA8, 255 is open.
+// map: red is the share of sunlight, green of skylight. Blue
+// is 0 on lanes and yards. RGBA8, 255 is open.
 // Baked, since neither the sun nor these plants ever move.
 constexpr int kShadeSide = 1536;
 constexpr float kShadeWidth = 2.0f * (kFurthest + 24.0f);  // as in basic.frag
@@ -30,6 +33,8 @@ struct Land {
     std::vector<Chunk> chunks;
     int trees = 0;
     float hedge = 0.0f;  // metres
+    std::vector<glm::vec3> farms;      // the middle of each yard
+    std::optional<glm::vec3> village;  // by the church
     std::vector<uint8_t> shade;
 };
 

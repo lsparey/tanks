@@ -295,6 +295,8 @@ private:
     std::unique_ptr<Terrain> terrain_;
     std::unique_ptr<Mesh> countrysideMesh_;  // hedges and woods on surroundMesh_
     std::vector<Countryside::Chunk> countrysideChunks_;
+    std::vector<glm::vec3> countrysideFarms_;      // for the reference views
+    std::optional<glm::vec3> countrysideVillage_;
     std::unique_ptr<Texture> countrysideShade_;
     std::unique_ptr<Mesh> surroundMesh_;  // scenery-only land and hills beyond terrain_
     std::unique_ptr<Mesh> surroundWaterMesh_;  // edge lakes continued into it; null if none

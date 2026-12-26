@@ -60,7 +60,7 @@ layout(set = 0, binding = 3) uniform sampler2DArray treeShadowMap;
 layout(set = 0, binding = 4) uniform sampler2DArray groundColourTex;
 layout(set = 0, binding = 5) uniform sampler2DArray groundSurfaceTex;
 // Countryside::Land::shade: sunlight in R and skylight in G reaching the ground
-// under the woods and hedges beyond the map.
+// under the woods and hedges beyond the map, and lanes in B.
 layout(set = 0, binding = 8) uniform sampler2D countrysideShadeTex;
 const float kCountrysideShadeWidth = 768.0;
 // The draw's own texture. Terrain reads the ground arrays above instead.
@@ -1755,11 +1755,13 @@ void main() {
     // it needs no accumulation and must not contaminate the history's
     // disagreement classifier. Shares the F5 master shadows toggle.
     if (shadowsEnabled) shadowFactor *= cloudShadow(fragWorldPos);
-    vec2 countrysideLight = vec2(1.0);
+    vec3 countrysideLight = vec3(1.0);
     if (kSurface == kSurfaceTerrain) {
         vec2 uv = fragWorldPos.xz / kCountrysideShadeWidth + 0.5, dx = dFdx(uv), dy = dFdy(uv);
         if (max(abs(fragWorldPos.x), abs(fragWorldPos.z)) > 0.5 * kTerrainWorldSize)
-            countrysideLight = textureGrad(countrysideShadeTex, uv, dx, dy).rg;
+            countrysideLight = textureGrad(countrysideShadeTex, uv, dx, dy).rgb;
+        // Lanes and farmyards, worn down to stone and dust.
+        albedo = mix(vec3(0.185, 0.160, 0.118) * (0.85 + 0.3 * valueNoise2D(fragWorldPos.xz * 1.7)), albedo, countrysideLight.b);
         if (shadowsEnabled) shadowFactor *= countrysideLight.r;
     }
     // A sentinel distance while shadows are off, not currentViewDist: re-
@@ -1858,11 +1860,21 @@ void main() {
     if (kSurface == kSurfacePlant) {
         // PlantGeometry bakes how open to the light each point is, and whether
         // it is a thin leaf or something solid.
-        float thin = fragUV.y, open = fragUV.x;
+        float thin = max(fragUV.y, 0.0), open = fragUV.x;
+        // Or it is a building (Buildings::kMasonry).
+        const bool masonry = fragUV.y < -0.5;
         bladeNormal = normal;
         // Woods and hedges beyond the map (Countryside) are built from larger
         // pieces, so leaf-sized light and dark breaks those up.
-        if (max(abs(fragWorldPos.x), abs(fragWorldPos.z)) > 0.5 * kTerrainWorldSize + 8.0) {
+        if (masonry) {
+            // Courses of tile or brick, and weathering in larger patches.
+            vec3 p = fragWorldPos;
+            float near = 1.0 - smoothstep(40.0, 110.0, currentViewDist);
+            float flatways = dot(p.xz, normalize(vec2(-normal.z, normal.x) + 1e-4));
+            float courses = valueNoise2D(vec2(flatways * 3.0, p.y * 9.0));
+            float weather = valueNoise2D(vec2(flatways * 0.9, p.y * 0.8) + 17.0);
+            albedo *= mix(1.0, 0.72 + 0.56 * courses, near * 0.6) * (0.82 + 0.36 * weather);
+        } else if (max(abs(fragWorldPos.x), abs(fragWorldPos.z)) > 0.5 * kTerrainWorldSize + 8.0) {
             vec3 p = fragWorldPos;
             float leaves = valueNoise2D(p.xz * 7.0 + p.y * vec2(5.3, -6.1)) * 0.6 +
                            valueNoise2D(p.zx * 15.0 + p.y * vec2(-12.7, 11.3)) * 0.4;
@@ -1876,7 +1888,8 @@ void main() {
         vec3 sun = frame.sunColor.rgb * frame.sunColor.w * shadowFactor * bladeOpen;
         lighting = ambientFill * mix(bladeOpen, 1.0, 0.45) + sun * (reflected + through * vec3(1.38, 1.38, 0.45));
         // Leaves pass light on to each other, so a bush is never black inside.
-        lighting += frame.sunColor.rgb * frame.sunColor.w * vec3(0.11, 0.13, 0.05) * bladeOpen * aoFactor;
+        lighting += frame.sunColor.rgb * frame.sunColor.w * bladeOpen * aoFactor *
+                    (masonry ? vec3(0.05, 0.055, 0.04) : vec3(0.11, 0.13, 0.05));
     }
     if (kSurface == kSurfaceGrass) {
         // Above 1 it is a flower head, not a blade; see grass.vert.
@@ -2089,7 +2102,7 @@ void main() {
             // A waxy sheen from the sun, and the sky glancing off the tips.
             // The face is softened towards the ground's so it reads as a
             // sweep of light over the grass instead of glitter.
-            vec3 sheenNormal = normalize(mix(normal, bladeNormal, 0.45 * fragUV.y));
+            vec3 sheenNormal = normalize(mix(normal, bladeNormal, 0.45 * max(fragUV.y, 0.0)));
             BrdfResult sheen = evaluateGGX(sheenNormal, viewDir, toLight, 0.6, 0.0, vec3(0.04));
             float tip = bladeOpen * bladeOpen;
             // Rolled off where it would whiten: at a low angle most of the light
@@ -2097,7 +2110,7 @@ void main() {
             specular = sheen.specular / (1.0 + 14.0 * sheen.specular) * shadowFactor * tip * vec3(0.85, 1.0, 0.55);
             float grazing = pow(1.0 - max(dot(sheenNormal, viewDir), 0.0), 5.0);
             ambientSpecular = skyAmbientTint(sheenNormal) * frame.ambientColor.w * aoFactor * tip *
-                              (0.02 + 0.05 * grazing * fragUV.y) * vec3(0.8, 1.0, 0.6);
+                              (0.02 + 0.05 * grazing * max(fragUV.y, 0.0)) * vec3(0.8, 1.0, 0.6);
         }
         if (tankMaterial) {
             // A broad sky/ground reflection gives armour a moving sheen
