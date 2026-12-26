@@ -23,7 +23,7 @@ public:
     VkDeviceAddress deviceAddress() const;
 
     // Only valid for host-visible buffers.
-    void copyData(const void* data, VkDeviceSize size);
+    void copyData(const void* data, VkDeviceSize size, VkDeviceSize offset = 0);
     // The read-back counterpart to copyData -- only valid for host-visible
     // buffers, used to read GPU-written data back to the CPU (see
     // ScreenshotWriter's caller in Application::drawFrame).

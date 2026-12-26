@@ -1048,30 +1048,6 @@ Mesh Mesh::reedClump(VulkanContext& ctx, CommandContext& commands, glm::vec3 col
     return Mesh(ctx, commands, vertices, indices);
 }
 
-Mesh Mesh::grassClump(VulkanContext& ctx, CommandContext& commands, glm::vec3 color, uint32_t seed) {
-    std::vector<Vertex> vertices;
-    std::vector<uint32_t> indices;
-    std::mt19937 rng(seed);
-    std::uniform_real_distribution<float> angleDist(0.0f, 2.0f * kPi);
-    std::uniform_real_distribution<float> radiusDist(0.0f, 0.1f);
-    std::uniform_real_distribution<float> heightDist(0.2f, 0.36f);
-    std::uniform_real_distribution<float> widthDist(0.05f, 0.08f);
-    std::uniform_real_distribution<float> leanDist(-0.09f, 0.09f);
-    std::uniform_real_distribution<float> shadeDist(0.7f, 1.3f);
-    constexpr int kBladeCount = 6;
-    for (int i = 0; i < kBladeCount; ++i) {
-        float placementAngle = angleDist(rng);
-        float placementRadius = radiusDist(rng);
-        glm::vec2 base(std::cos(placementAngle) * placementRadius,
-                       std::sin(placementAngle) * placementRadius);
-        glm::vec2 lean(leanDist(rng), leanDist(rng));
-        glm::vec3 bladeColor = glm::clamp(color * shadeDist(rng), 0.0f, 1.0f);
-        appendGrassBlade(vertices, indices, base, heightDist(rng), widthDist(rng), lean,
-                        angleDist(rng), bladeColor);
-    }
-    return Mesh(ctx, commands, vertices, indices);
-}
-
 Mesh::Geometry Mesh::treeBarkGeometry(glm::vec3 tint,
                     const TreeGenerator::Tree& tree, int lod) {
     lod = std::clamp(lod, 0, 2);

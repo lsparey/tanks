@@ -20,6 +20,7 @@ function(compile_shaders TARGET_NAME)
             COMMAND ${GLSLC_EXECUTABLE} ${SHADER_OPTIONS} ${SHADER_INPUT} -o ${SHADER_OUTPUT}
             DEPENDS ${SHADER_INPUT}
                 "${CMAKE_SOURCE_DIR}/shaders/frame.glsl"
+                "${CMAKE_SOURCE_DIR}/shaders/ground_cover.glsl"
                 "${CMAKE_SOURCE_DIR}/shaders/tree_wind.glsl"
                 "${CMAKE_SOURCE_DIR}/shaders/tree_shadow_filter.glsl"
             COMMENT "Compiling shader ${SHADER_SOURCE}"
@@ -37,6 +38,7 @@ function(compile_shaders TARGET_NAME)
                 COMMAND ${GLSLC_EXECUTABLE} ${SHADER_OPTIONS} -DGLOBAL_ILLUMINATION ${SHADER_INPUT} -o ${GI_OUTPUT}
                 DEPENDS ${SHADER_INPUT}
                     "${CMAKE_SOURCE_DIR}/shaders/frame.glsl"
+                    "${CMAKE_SOURCE_DIR}/shaders/ground_cover.glsl"
                     "${CMAKE_SOURCE_DIR}/shaders/tree_wind.glsl"
                     "${CMAKE_SOURCE_DIR}/shaders/tree_shadow_filter.glsl"
                 COMMENT "Compiling shader ${SHADER_SOURCE} (GLOBAL_ILLUMINATION)"

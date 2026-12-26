@@ -77,9 +77,9 @@ VkDeviceAddress Buffer::deviceAddress() const {
     return vkGetBufferDeviceAddress(ctx_->device(), &info);
 }
 
-void Buffer::copyData(const void* data, VkDeviceSize size) {
+void Buffer::copyData(const void* data, VkDeviceSize size, VkDeviceSize offset) {
     void* mapped = nullptr;
-    VK_CHECK(vkMapMemory(ctx_->device(), memory_, 0, size, 0, &mapped));
+    VK_CHECK(vkMapMemory(ctx_->device(), memory_, offset, size, 0, &mapped));
     std::memcpy(mapped, data, static_cast<size_t>(size));
     vkUnmapMemory(ctx_->device(), memory_);
 }

@@ -119,6 +119,10 @@ if(BUILD_TESTING)
     add_executable(terrain_surround_test tests/TerrainSurroundTest.cpp)
     target_link_libraries(terrain_surround_test PRIVATE terrain_generation)
     add_test(NAME terrain_surround COMMAND terrain_surround_test)
+    add_executable(grass_tiles_test tests/GrassTilesTest.cpp)
+    target_include_directories(grass_tiles_test PRIVATE src)
+    target_link_libraries(grass_tiles_test PRIVATE glm::glm)
+    add_test(NAME grass_tiles COMMAND grass_tiles_test)
     find_package(Python3 COMPONENTS Interpreter)
     if(Python3_FOUND)
         # The logic only; the check itself needs a quiet GPU and an unlocked screen.
@@ -159,6 +163,7 @@ add_executable(tanks
     src/render/Mesh.cpp
     src/render/VoxelSurface.cpp
     src/render/Pipeline.cpp
+    src/render/GrassField.cpp
     src/render/HudRenderer.cpp
     src/render/ResolveTarget.cpp
     src/render/TonemapPass.cpp
@@ -216,7 +221,7 @@ target_link_libraries(tanks PRIVATE
 )
 
 include(cmake/CompileShaders.cmake)
-compile_shaders(tanks basic.vert basic.frag tree_shadow.vert foliage_depth.frag hud.vert hud.frag tonemap.vert tonemap.frag taa_blend.frag)
+compile_shaders(tanks basic.vert basic.frag grass.vert tree_shadow.vert foliage_depth.frag hud.vert hud.frag tonemap.vert tonemap.frag taa_blend.frag)
 
 if(BUILD_TESTING)
     add_executable(ground_material_test tests/GroundMaterialTest.cpp src/scene/GroundMaterials.cpp)

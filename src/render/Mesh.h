@@ -159,18 +159,9 @@ public:
     // way Mesh::rock's seed does.
     static Mesh shrub(VulkanContext& ctx, CommandContext& commands, glm::vec3 color, uint32_t seed);
 
-    // A small ground-level tuft of a handful of gently-leaning blade
-    // triangles around a shared base point, for near-field grass clumps
-    // scattered across grassy terrain (see Application::spawnGrassClumps).
-    // Real geometry, not a billboard card -- `seed` varies blade count/
-    // placement/lean per variant the same way Mesh::shrub's seed does.
-    // A tall waterside reed/rush clump: straighter, taller blades than
-    // grassClump plus a few dark bulrush seed heads. Placed along generated
-    // shorelines (see Application::spawnReeds); drawn through the same
-    // instanced near-field path as grass tufts.
+    // A tall waterside reed clump: straight blades plus a few dark bulrush
+    // heads. Placed along generated shorelines (see Application::spawnReeds).
     static Mesh reedClump(VulkanContext& ctx, CommandContext& commands, glm::vec3 color,
-                           uint32_t seed);
-    static Mesh grassClump(VulkanContext& ctx, CommandContext& commands, glm::vec3 color,
                            uint32_t seed);
 
 private:

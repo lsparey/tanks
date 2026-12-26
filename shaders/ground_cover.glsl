@@ -1,0 +1,134 @@
+// What the ground is made of at a point. basic.frag shades the terrain with
+// it and grass.vert plants blades with it, so grass never grows on ground
+// drawn as mud, gravel or rock, and always matches the turf beneath it.
+
+float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+}
+
+float valueNoise2D(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    float a = hash21(i);
+    float b = hash21(i + vec2(1.0, 0.0));
+    float c = hash21(i + vec2(0.0, 1.0));
+    float d = hash21(i + vec2(1.0, 1.0));
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+const float kTerrainWorldSize = 180.0;
+
+// UV of the control and field maps, which cover the whole terrain. Half-texel
+// inset maps its world-space edges to texel centres, preserving the CPU-baked
+// noise without sampling beyond the clamped texture edge. The surrounding land
+// (TerrainSurround) continues past the maps, so mirror them there: clamping
+// would drag each edge texel into a stripe.
+vec2 terrainMapUV(vec2 xz) {
+    const float kControlTexel = 1.0 / 512.0;
+    vec2 uv = (xz / kTerrainWorldSize + 0.5) * (1.0 - kControlTexel) + 0.5 * kControlTexel;
+    return 1.0 - abs(1.0 - mod(uv, 2.0));
+}
+
+struct GroundCover {
+    float bankMud;        // trodden wet earth at a waterline
+    float sedimentBar;    // bare deposits beside water
+    float slope;          // rise over run
+    float steepness;
+    float slopeRockiness;
+    float rockiness;      // 0 grass, 1 bare ground
+};
+
+float groundPattern(vec2 xz) {
+    return 0.1 + valueNoise2D(xz * 0.9 + vec2(37.1, 214.6)) * 0.8;
+}
+
+// control: UV warp in RG, grass and gravel patch masks in BA.
+// fields: rock, moisture and sediment. fieldsOn is 0 for legacy terrain.
+// pattern/patternWidth: groundPattern and how softly it cuts the edge.
+GroundCover groundCover(vec3 worldPos, vec3 normal, vec4 control, vec4 fields, float fieldsOn,
+                        float pattern, float patternWidth) {
+    GroundCover g;
+    // The innermost bank strip (moisture saturates within ~0.6 m of the
+    // waterline) is trodden wet earth.
+    g.bankMud = smoothstep(0.82, 0.97, fields.g) * fieldsOn;
+
+    // Fade to the low-point (gravel) blend in valleys. Center threshold
+    // tuned against the heightmap's actual range (roughly -2.2..-4 on
+    // the low end, seed-dependent, now that HeightmapGenerator layers a
+    // plateau and a steepest-descent-traced river valley on top of the
+    // base rolling hills, versus the plain +-2.2 of a hills-only
+    // version -- see HeightmapGenerator.cpp). The
+    // threshold itself is jittered by a low-frequency noise rather than
+    // being a pure function of height -- a plain height threshold draws
+    // an artificial contour around every hill. Reuse the two finer patch
+    // masks to break up the edge locally. Size the transition from the
+    // terrain slope so it covers a short, roughly consistent distance
+    // across the ground. Within that transition, use fine world-space
+    // noise as a coverage threshold: small grass and gravel patches
+    // interlock instead of forming a solid intermediate-colour ring.
+    float rockyThreshold =
+        -1.7 + (valueNoise2D(worldPos.xz * 0.05 + vec2(153.2, 88.7)) - 0.5) * 1.05;
+    float boundaryBreakup = (control.b - control.a) * 0.28;
+    float rockyBoundary = rockyThreshold - (worldPos.y + boundaryBreakup);
+    g.slope = length(normal.xz) / max(abs(normal.y), 0.15);
+    float physicalBlendWidth = clamp(g.slope * 0.9, 0.035, 0.14);
+    float blendCoverage = smoothstep(-physicalBlendWidth, physicalBlendWidth, rockyBoundary);
+    // Generated terrain drives exposure from its actual soil/erosion
+    // history instead of the legacy height threshold: thin or scarred
+    // soil reads as rock and strong deposition reads as bare bars. The
+    // patch masks still break the boundary into interlocking pieces.
+    // Deposition only reads as a bare bar right against the water: the
+    // moisture gate keeps broad valley-floor sediment under its grass.
+    g.sedimentBar = max(fields.b - 0.5, 0.0) * 2.0 *
+                    smoothstep(0.55, 0.85, fields.g);
+    // Bare mud margins hug every stream and lake: grass gives way to wet
+    // earth right at the waterline instead of running into the water.
+    float fieldCoverage = clamp(fields.r + g.sedimentBar + g.bankMud * 0.85 +
+                                boundaryBreakup * 0.5, 0.0, 1.0);
+    blendCoverage = mix(blendCoverage, fieldCoverage, fieldsOn);
+    g.rockiness = smoothstep(pattern - patternWidth,
+                             pattern + patternWidth, blendCoverage);
+    // Saturated lake beds and the inner bank are continuously bare mud.
+    // Do this after the noise threshold so it cannot punch grass patches
+    // through the submerged material, even on flat, soil-filled floors.
+    g.rockiness = max(g.rockiness, g.bankMud);
+
+    // Steep ground reads as rocky regardless of height -- the plateau's
+    // raised edges and the river/valley's banks (see HeightmapGenerator)
+    // are exactly the steepest parts of the terrain, and real slopes
+    // that steep don't hold a grass root system/soil the way flatter
+    // ground does; they show bare rock/scree instead.
+    // Steepness only needs the geometric slope, not the
+    // bump-mapped shading normal. smoothstep range chosen so
+    // gentle hillsides (most of the map) stay grass and only genuinely
+    // steep faces pick this up.
+    g.steepness = 1.0 - normal.y;
+    g.slopeRockiness = smoothstep(0.32, 0.62, g.steepness);
+    g.rockiness = max(g.rockiness, g.slopeRockiness);
+    return g;
+}
+
+// Offsets that bend the grass texture and break up its patches.
+vec2 grassPatchNoise(vec2 xz) {
+    return vec2(valueNoise2D(xz * 0.43 + vec2(7.3, 91.2)),
+                valueNoise2D(xz * 0.37 + vec2(55.9, 23.4))) - 0.5;
+}
+
+// 0 turf, 1 meadow.
+float meadowAmount(float grassPatch, vec2 patchNoise) {
+    return smoothstep(0.22, 0.82, grassPatch + patchNoise.x * 0.55);
+}
+
+// Field-scale turf colour: sunnier yellow-green on open and sloping ground,
+// deeper green in damp hollows, lush throughout. The control map's broad warp
+// noise and patch mask break the moisture field up so it never reads as
+// contours. Moisture is near zero away from water, so it only pulls towards
+// the deeper end.
+vec3 turfTint(vec4 control, vec4 fields, float fieldsOn, float slope) {
+    float openness = control.r * 0.75 + control.b * 0.25 - fields.g * 0.5 * fieldsOn +
+                     min(slope, 0.6) * 0.2;
+    return mix(vec3(0.76, 0.86, 0.80), vec3(1.07, 1.04, 0.95), smoothstep(0.18, 0.85, openness));
+}

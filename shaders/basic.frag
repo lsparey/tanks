@@ -21,6 +21,7 @@ const int kSurfaceRock = 7;
 const int kSurfacePlant = 8;    // shrubs and grass clumps: leaf shading, own rays
 const int kSurfaceProp = 9;     // material type 0, lit or unlit
 const int kSurfaceEffects = 10; // flash and smoke cards: material types 8-9
+const int kSurfaceGrass = 11;   // blades from grass.vert, coloured and lit like the ground
 // One-bounce indirect lighting compiled in (see traceIndirect). A
 // preprocessor define -- CompileShaders.cmake builds this file twice, the
 // second time as basic_gi.frag.spv with GLOBAL_ILLUMINATION set -- rather
@@ -265,22 +266,7 @@ float heightMix(float a, float b, float amount, float softness) {
     return smoothstep(-softness, softness, (b - a) * 0.5 + (amount * 2.0 - 1.0) * (0.5 + softness));
 }
 
-float hash21(vec2 p) {
-    p = fract(p * vec2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return fract(p.x * p.y);
-}
-
-float valueNoise2D(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    float a = hash21(i);
-    float b = hash21(i + vec2(1.0, 0.0));
-    float c = hash21(i + vec2(0.0, 1.0));
-    float d = hash21(i + vec2(1.0, 1.0));
-    vec2 u = f * f * (3.0 - 2.0 * f);
-    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-}
+#include "ground_cover.glsl"
 
 // Slow shared cloud drift, in texture UV per second of wind time. Added
 // identically to the visible sky's lookup (skyColor) and the ground shadow
@@ -988,19 +974,10 @@ void main() {
     vec4 terrainFields = vec4(0.0);
     float fieldsOn = 0.0;
     if (heightBlend > 0.5) {
-        // The control map covers the whole 180-unit terrain. Half-texel
-        // inset maps its world-space edges to texel centres, preserving the
-        // CPU-baked noise without sampling beyond the clamped texture edge.
-        const float kTerrainWorldSize = 180.0;
-        const float kControlTexel = 1.0 / 512.0;
-        vec2 controlUV = (fragWorldPos.xz / kTerrainWorldSize + 0.5) * (1.0 - kControlTexel) +
-                         0.5 * kControlTexel;
-        // The surrounding land (TerrainSurround) continues past the maps.
-        // Mirror them there: clamping would drag each edge texel into a
-        // stripe. Rock, damp and sediment belong to real ground features, so
-        // they fade out instead of repeating; shores continued out there carry
-        // their moisture in the mesh.
-        controlUV = 1.0 - abs(1.0 - mod(controlUV, 2.0));
+        // Rock, damp and sediment belong to real ground features, so past the
+        // maps they fade out instead of repeating; shores continued out there
+        // carry their moisture in the mesh.
+        vec2 controlUV = terrainMapUV(fragWorldPos.xz);
         terrainControl = texture(terrainControlTex, controlUV);
         terrainFields = texture(terrainFieldTex, controlUV);
         fieldsOn = step(0.25, terrainFields.a);
@@ -1029,71 +1006,15 @@ void main() {
         // variation from lining up with each other or with the boundary.
         float grassPatch = terrainControl.b;
         float gravelPatch = terrainControl.a;
-        // The innermost bank strip (moisture saturates within ~0.6 m of the
-        // waterline) is trodden wet earth.
-        float bankMud = smoothstep(0.82, 0.97, terrainFields.g) * fieldsOn;
-
-        // Fade to the low-point (gravel) blend in valleys. Center threshold
-        // tuned against the heightmap's actual range (roughly -2.2..-4 on
-        // the low end, seed-dependent, now that HeightmapGenerator layers a
-        // plateau and a steepest-descent-traced river valley on top of the
-        // base rolling hills, versus the plain +-2.2 of a hills-only
-        // version -- see HeightmapGenerator.cpp). The
-        // threshold itself is jittered by a low-frequency noise rather than
-        // being a pure function of height -- a plain height threshold draws
-        // an artificial contour around every hill. Reuse the two finer patch
-        // masks to break up the edge locally. Size the transition from the
-        // terrain slope so it covers a short, roughly consistent distance
-        // across the ground. Within that transition, use fine world-space
-        // noise as a coverage threshold: small grass and gravel patches
-        // interlock instead of forming a solid intermediate-colour ring.
-        float rockyThreshold =
-            -1.7 + (valueNoise2D(fragWorldPos.xz * 0.05 + vec2(153.2, 88.7)) - 0.5) * 1.05;
-        float boundaryBreakup = (grassPatch - gravelPatch) * 0.28;
-        float rockyBoundary = rockyThreshold - (fragWorldPos.y + boundaryBreakup);
-        vec3 terrainNormal = normalize(fragNormal);
-        float terrainSlope = length(terrainNormal.xz) / max(abs(terrainNormal.y), 0.15);
-        float physicalBlendWidth = clamp(terrainSlope * 0.9, 0.035, 0.14);
-        float blendCoverage = smoothstep(-physicalBlendWidth, physicalBlendWidth, rockyBoundary);
-        // Generated terrain drives exposure from its actual soil/erosion
-        // history instead of the legacy height threshold: thin or scarred
-        // soil reads as rock and strong deposition reads as bare bars. The
-        // patch masks still break the boundary into interlocking pieces.
-        // Deposition only reads as a bare bar right against the water: the
-        // moisture gate keeps broad valley-floor sediment under its grass.
-        float sedimentBar = max(terrainFields.b - 0.5, 0.0) * 2.0 *
-                            smoothstep(0.55, 0.85, terrainFields.g);
-        // Bare mud margins hug every stream and lake: grass gives way to wet
-        // earth right at the waterline instead of running into the water.
-        float fieldCoverage = clamp(terrainFields.r + sedimentBar + bankMud * 0.85 +
-                                    boundaryBreakup * 0.5, 0.0, 1.0);
-        blendCoverage = mix(blendCoverage, fieldCoverage, fieldsOn);
-        float materialPattern =
-            0.1 + valueNoise2D(fragWorldPos.xz * 0.9 + vec2(37.1, 214.6)) * 0.8;
+        float materialPattern = groundPattern(fragWorldPos.xz);
         // Wide enough nearby for the materials' own height to shape the edge.
         float patternEdgeWidth = max(fwidth(materialPattern) * 1.5,
                                      mix(0.14, 0.03, smoothstep(15.0, 60.0, currentViewDist)));
-        float rockiness = smoothstep(materialPattern - patternEdgeWidth,
-                                     materialPattern + patternEdgeWidth, blendCoverage);
-        // Saturated lake beds and the inner bank are continuously bare mud.
-        // Do this after the noise threshold so it cannot punch grass patches
-        // through the submerged material, even on flat, soil-filled floors.
-        rockiness = max(rockiness, bankMud);
-
-        // Steep ground reads as rocky regardless of height -- the plateau's
-        // raised edges and the river/valley's banks (see HeightmapGenerator)
-        // are exactly the steepest parts of the terrain, and real slopes
-        // that steep don't hold a grass root system/soil the way flatter
-        // ground does; they show bare rock/scree instead. Uses the raw
-        // interpolated fragNormal directly (not the later-computed `normal`
-        // variable, which doesn't exist yet at this point in main()) --
-        // steepness only needs the geometric slope, not the fully
-        // normalized/bump-mapped shading normal. smoothstep range chosen so
-        // gentle hillsides (most of the map) stay grass and only genuinely
-        // steep faces pick this up.
-        float steepness = 1.0 - terrainNormal.y;
-        float slopeRockiness = smoothstep(0.32, 0.62, steepness);
-        rockiness = max(rockiness, slopeRockiness);
+        GroundCover cover = groundCover(fragWorldPos, normalize(fragNormal), terrainControl, terrainFields,
+                                        fieldsOn, materialPattern, patternEdgeWidth);
+        float bankMud = cover.bankMud, sedimentBar = cover.sedimentBar, terrainSlope = cover.slope;
+        float steepness = cover.steepness, slopeRockiness = cover.slopeRockiness;
+        float rockiness = cover.rockiness;
 
         // Bare layers run mud, soil, gravel, rock, so any mix of them is a
         // blend of two neighbours: crags break into scree, then soil, and bars
@@ -1106,15 +1027,17 @@ void main() {
         float bareMix = bareKind - bareLayer;
         // Turf and meadow interleave in patches a couple of metres across, and
         // the same noise bends the grass UVs so tufts never line up in rows.
-        vec2 grassNoise = vec2(valueNoise2D(fragWorldPos.xz * 0.43 + vec2(7.3, 91.2)),
-                               valueNoise2D(fragWorldPos.xz * 0.37 + vec2(55.9, 23.4))) - 0.5;
-        float grassMix = smoothstep(0.35, 0.65, grassPatch + grassNoise.x * 0.45);
+        vec2 grassNoise = grassPatchNoise(fragWorldPos.xz);
+        float grassMix = meadowAmount(grassPatch, grassNoise);
 
         // Different tile sizes keep two layers from repeating in step. Take the
         // derivatives before branching on what this pixel needs.
         vec2 uvDx = dFdx(sampleUV), uvDy = dFdy(sampleUV);
         vec2 grassUV = sampleUV + grassNoise * 0.22;
-        vec2 grassDx = dFdx(grassUV), grassDy = dFdy(grassUV);
+        // Where real blades stand (see grass.vert), the picture under them only
+        // fills gaps: sample it blurred, or its large flat blades show through.
+        float underBlades = mix(2.5, 1.0, smoothstep(18.0, 42.0, currentViewDist));
+        vec2 grassDx = dFdx(grassUV) * underBlades, grassDy = dFdy(grassUV) * underBlades;
         vec2 grassScale = vec2(1.5, 1.03);  // about 2 m and 3 m a tile
         vec2 bareScale = vec2(bareLayer < 0.5 ? 0.61 : 1.0, bareLayer > 1.5 ? 0.57 : 1.0);
         // Height decides which material shows inside a transition. Distant
@@ -1143,15 +1066,7 @@ void main() {
         // they never repeat.
         float mudAmount = clamp(1.0 - bareKind, 0.0, 1.0);
         bare.rgb *= mix(1.0, 0.72 + 0.56 * valueNoise2D(fragWorldPos.xz * 0.35 + vec2(61.7, 17.9)), mudAmount);
-        // Field-scale turf colour: sunnier yellow-green on open and sloping
-        // ground, deeper green in damp hollows, lush throughout. The control
-        // map's broad warp noise and patch mask break the moisture field up so
-        // it never reads as contours. Moisture is near zero away from water,
-        // so it only pulls towards the deeper end.
-        float turfOpenness = terrainControl.r * 0.45 + grassPatch * 0.55 -
-                             terrainFields.g * 0.5 * fieldsOn + min(terrainSlope, 0.6) * 0.2;
-        grassColor *= mix(vec3(0.76, 0.86, 0.80), vec3(1.14, 1.05, 0.95),
-                          smoothstep(0.18, 0.85, turfOpenness));
+        grassColor *= turfTint(terrainControl, terrainFields, fieldsOn, terrainSlope);
         texColor = mix(grassColor, bare.rgb * mix(0.90, 1.10, gravelPatch), rockiness);
 
         // Damp, low-lying ground: distinct from the low+steep gravel switch
@@ -1224,6 +1139,9 @@ void main() {
         roughness = 0.75; f0Dielectric = 0.035;
     } else if (barkMaterial) {
         roughness = 0.8; f0Dielectric = 0.035;
+    }
+    if (kSurface == kSurfaceGrass) {
+        roughness = 0.7; f0Dielectric = 0.035;
     }
     // Only tank colour channels carry baked edge distances. Natural stone
     // retains its authored tint, independently of geometric feature masks.
@@ -1397,6 +1315,14 @@ void main() {
     // filter ever sees it. Two rays can only ever say "none, half or all".
     int leafSamples = rayQuality ? (currentViewDist < 45.0 ? 10 : 6)
                     : currentViewDist < 18.0 ? 4 : 2;
+    // Grass covers much of the view in slivers too thin to show a noisy pixel,
+    // so one shadow and one contact ray each are enough: 1.4 ms less than the
+    // ground's own budget in a match view. The ray-traced mode keeps it all.
+    if (kSurface == kSurfaceGrass && !rayQuality) {
+        shadowSamples = 1;
+        shadowEdgeSamples = 0;
+        aoSamples = min(aoSamples, 1);
+    }
     bool shadowsEnabled = frame.windTime.z > 0.5;
     // One-bounce indirect (see traceIndirect): rays-mode only, and the
     // single most expensive thing in it -- each sample is a closest-hit

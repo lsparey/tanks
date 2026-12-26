@@ -258,6 +258,7 @@ public:
         Plant,
         Prop,
         Effects,
+        Grass,
     };
 
     Pipeline(VulkanContext& ctx, VkFormat colorFormat, VkFormat depthFormat, VkFormat historyFormat,
@@ -277,6 +278,9 @@ public:
     void updateTreeShadowDescriptor(VkImageView view, VkSampler sampler);
     // The terrain's layered materials (GroundMaterials), as arrays.
     void updateGroundDescriptor(const Texture& colour, const Texture& surface);
+    // What grass.vert plants blades on; see GrassField.
+    void updateGrassDescriptor(const Buffer& heights, const Buffer& pressed);
+    VkPipeline grassDepthHandle() const { return grassDepthPipeline_; }
     VkPipeline foliageDepthHandle() const { return foliageDepthPipeline_; }
     // terrainControl (UV warp and patch masks) and terrainFields (generated
     // rock/moisture/sediment) are only read by terrain draws.
@@ -322,6 +326,7 @@ private:
     VkDescriptorSetLayout historySetLayout_ = VK_NULL_HANDLE;
     VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
     VkPipeline treeShadowPipeline_ = VK_NULL_HANDLE;
+    VkPipeline grassDepthPipeline_ = VK_NULL_HANDLE;
 
     // Host-written every frame, so one set per frame-in-flight slot: the CPU
     // can record frame N+1 while the GPU still reads frame N's copies.
@@ -331,7 +336,7 @@ private:
     std::array<FrameBuffers, CommandContext::kFramesInFlight> frameBuffers_;
     VkPipeline foliageDepthPipeline_ = VK_NULL_HANDLE;
     // [default, one-bounce indirect lighting][Surface].
-    std::array<std::array<VkPipeline, static_cast<size_t>(Surface::Effects) + 1>, 2> surfacePipelines_{};
+    std::array<std::array<VkPipeline, static_cast<size_t>(Surface::Grass) + 1>, 2> surfacePipelines_{};
     VkDescriptorPool descriptorPool_ = VK_NULL_HANDLE;
     std::array<VkDescriptorSet, CommandContext::kFramesInFlight> descriptorSets_{};
     std::array<VkDescriptorSet, CommandContext::kFramesInFlight> tlasDescriptorSets_{};

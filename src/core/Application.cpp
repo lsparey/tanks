@@ -967,47 +967,14 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
         shrubMeshes_.push_back(std::make_unique<Mesh>(
             Mesh::shrub(*context_, *commands_, leafTint, static_cast<uint32_t>(i) + 101)));
     }
-    // Near-field grass tufts. Unlike shrubs, these carry their own real
-    // grass-green vertex color rather than a pale near-white multiplier --
-    // they're drawn with whiteMaterialSet_, not leafMaterialSets_ (see the
-    // grassClumps_ draw loop's comment on why), so this color IS the final
-    // albedo rather than a tint over a textured detail pass.
-    //
-    // One base tint per mesh variant (not just the per-blade shade jitter
-    // already inside Mesh::grassClump) -- a single shared tint across every
-    // tuft on the map read as flat and repetitive once there was enough of
-    // it to actually compare tuft to tuft. Weighted toward the darker end
-    // (mossy/shaded-patch greens) rather than centered, since an even
-    // spread still read as uniformly bright/yellow-green overall; real
-    // rough grass has a lot more dark clumps mixed in than pale ones.
-    // spawnGrassClumps assigns variants uniformly at random per tuft, so
-    // this palette is what actually produces the map-wide variation.
-    // The bright end tracks GroundMaterials' turf palettes: a
-    // tuft may sit anywhere on the ground blend, so its albedo must not
-    // exceed the brightest ground tone by much or it reads as a pale
-    // mint-green star stuck onto the turf rather than growing out of it.
-    const std::array<glm::vec3, kTreeVariantCount> grassPalette = {
-        glm::vec3(0.067f, 0.118f, 0.029f),  // deep shaded green
-        glm::vec3(0.086f, 0.150f, 0.035f),  // dark green
-        glm::vec3(0.108f, 0.185f, 0.042f),  // mid green
-        glm::vec3(0.132f, 0.220f, 0.051f),  // fresh green
-        glm::vec3(0.160f, 0.252f, 0.061f),  // light green
-        glm::vec3(0.194f, 0.268f, 0.077f),  // sunny yellow-green
-    };
-    for (int i = 0; i < kTreeVariantCount; ++i) {
-        grassClumpMeshes_.push_back(std::make_unique<Mesh>(
-            Mesh::grassClump(*context_, *commands_, grassPalette[i], static_cast<uint32_t>(i) + 151)));
-    }
-    // Waterside reed clumps live in the same pool/draw path AFTER the tuft
-    // variants; spawnGrassClumps only rolls tuft indices, spawnReeds only
-    // reed indices. Muted waterside greens; the bulrush heads inside
-    // Mesh::reedClump carry their own brown.
-    grassTuftVariants_ = static_cast<int>(grassClumpMeshes_.size());
+    // Waterside reeds, in muted greens; the bulrush heads inside
+    // Mesh::reedClump carry their own brown. Drawn with whiteMaterialSet_, so
+    // these colours are the final albedo.
     const glm::vec3 reedPalette[] = {
         {0.095f, 0.165f, 0.035f}, {0.125f, 0.205f, 0.042f}, {0.165f, 0.230f, 0.055f},
     };
     for (size_t i = 0; i < sizeof(reedPalette) / sizeof(reedPalette[0]); ++i) {
-        grassClumpMeshes_.push_back(std::make_unique<Mesh>(
+        reedMeshes_.push_back(std::make_unique<Mesh>(
             Mesh::reedClump(*context_, *commands_, reedPalette[i], static_cast<uint32_t>(i) + 331)));
     }
     // Geometry supplies sky directions; basic.frag shares the cloud lookup
@@ -1036,8 +1003,10 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     spawnRocks();
     spawnShrubs();
     spawnSmallRocks();
-    spawnGrassClumps();
     spawnReeds();
+    grassField_ = std::make_unique<GrassField>(*context_, *commands_, *terrain_,
+                                               [this](float x, float z) { return isUnderwater(x, z); });
+    pipeline_->updateGrassDescriptor(grassField_->heights(), grassField_->pressed());
 
     // Static collision circles for the tank's own movement (see
     // Tank::update) -- trees/rocks never move, so this is built once
@@ -1275,6 +1244,7 @@ void Application::cleanup() noexcept {
     rockStandaloneTextures_.clear();
     cloudTexture_.reset();
     trackTexture_.reset();
+    grassField_.reset();
     terrainControlTexture_.reset();
     terrainFieldTexture_.reset();
     groundSurfaceTexture_.reset();
@@ -1299,7 +1269,7 @@ void Application::cleanup() noexcept {
     treeShadowBounds_.clear();
     treeBarkMeshes_.clear();
     shrubMeshes_.clear();
-    grassClumpMeshes_.clear();
+    reedMeshes_.clear();
     trackMarkMesh_.reset();
     debrisEmberMesh_.reset();
     debrisChunkMeshes_.clear();
@@ -2514,89 +2484,11 @@ void Application::spawnSmallRocks() {
     }
 }
 
-void Application::spawnGrassClumps() {
-    // Same grid-scan idiom as spawnSmallRocks (density follows the visible
-    // terrain material rather than assuming a shape), inverted: grass wants
-    // LOW gravel/slope rather than high. terrainGravelAmount already folds
-    // in both the height-based soil/gravel blend and a slope term (see its
-    // own comment), so there's no separate steepness check needed here --
-    // steep ground already reads as high gravel and gets excluded the same
-    // way. This stands in for PLAN.md's "final soil/moisture and route
-    // fields" (the basic/legacy terrain path this project currently uses
-    // has neither -- see terrainGravelAmount's own callers) with the
-    // closest equivalent signal the basic generator actually exposes.
-    //
-    // A finer grid than scree's, since these are much cheaper individually
-    // (6 flat triangles vs. a subdivided icosphere) and meant to read as
-    // continuous ground cover up close rather than scattered rubble.
-    constexpr float kGridStep = 1.6f;
-    constexpr float kMaxGravelForGrass = 0.6f;
-    constexpr float kEdgeMargin = 3.0f;
-    constexpr float kMinDistanceFromSpawn = 4.0f;
-    constexpr float kJitter = kGridStep * 0.5f;
-    constexpr float kSpawnChance = 0.6f;
-
-    std::mt19937 rng(worldSeed_ ^ 0x9a5u);
-    std::uniform_real_distribution<float> jitterDist(-kJitter, kJitter);
-    std::uniform_real_distribution<float> yawDist(0.0f, 6.2831853f);
-    std::uniform_real_distribution<float> scaleDist(0.7f, 1.3f);
-    std::uniform_real_distribution<float> chanceDist(0.0f, 1.0f);
-    std::uniform_int_distribution<int> countDist(1, 2);
-    std::uniform_int_distribution<int> variantDist(0, grassTuftVariants_ - 1);
-
-    float half = terrain_->worldSize() * 0.5f - kEdgeMargin;
-    for (float gx = -half; gx <= half; gx += kGridStep) {
-        for (float gz = -half; gz <= half; gz += kGridStep) {
-            if (glm::length(glm::vec2(gx, gz) - spawnXZ_) < kMinDistanceFromSpawn) continue;
-            if (terrainGravelAmount(*terrain_, gx, gz) > kMaxGravelForGrass) continue;
-            // Generated moisture drives tuft density and palette: damp
-            // ground grows denser, lusher (darker) tufts, dry uplands grow
-            // sparser yellow-green ones. The tuft palette is ordered lush
-            // to dry, so the moisture just slides an index window over it.
-            // Legacy terrain has no fields and keeps the uniform behaviour.
-            float moisture = -1.0f;
-            if (const auto& materials = terrain_->state().materials) {
-                moisture = materials->moistureAt(gx, gz);
-                if (chanceDist(rng) > kSpawnChance * (0.7f + moisture * 0.6f)) continue;
-            } else if (chanceDist(rng) > kSpawnChance) {
-                continue;
-            }
-
-            int count = countDist(rng);
-            for (int k = 0; k < count; ++k) {
-                float px = gx + jitterDist(rng);
-                float pz = gz + jitterDist(rng);
-                if (isUnderwater(px, pz)) continue;
-
-                GrassClumpInstance clump;
-                clump.position = glm::vec3(px, terrain_->heightAt(px, pz), pz);
-                clump.yaw = yawDist(rng);
-                clump.scale = scaleDist(rng);
-                if (moisture >= 0.0f) {
-                    float lushIndex = (1.0f - moisture) * (grassTuftVariants_ - 1) +
-                                      (chanceDist(rng) - 0.5f) * 3.0f;
-                    clump.meshVariant = std::clamp(static_cast<int>(std::lround(lushIndex)),
-                                                   0, grassTuftVariants_ - 1);
-                } else {
-                    clump.meshVariant = variantDist(rng);
-                }
-                float radius =
-                    grassClumpMeshes_.at(clump.meshVariant)->horizontalBoundingRadius() * clump.scale;
-                if (!allowsScenery({px, pz}, radius) || (terrain_->state().reservation &&
-                    glm::length(glm::vec2(px, pz) - spawnXZ_) < kMinDistanceFromSpawn + radius)) continue;
-                grassClumps_.push_back(clump);
-            }
-        }
-    }
-}
-
 void Application::spawnReeds() {
     // Reeds and rushes fringe the generated shoreline: dry ground right at
     // the water's edge on gentle banks, thinned by the same moisture field
     // the ground shading uses. Legacy terrain has no shoreline queries or
-    // material fields and keeps its original look. Reeds join grassClumps_
-    // (variants at/after grassTuftVariants_) so they reuse the tufts'
-    // culled instanced draw path, and like tufts they are drive-through
+    // material fields and keeps its original look. Reeds are drive-through
     // vegetation with no collision obstacle.
     const auto& state = terrain_->state();
     if (!state.water || !state.materials) return;
@@ -2611,8 +2503,7 @@ void Application::spawnReeds() {
     std::uniform_real_distribution<float> jitterDist(-0.9f, 0.9f);
     std::uniform_real_distribution<float> yawDist(0.0f, 6.2831853f);
     std::uniform_real_distribution<float> scaleDist(0.8f, 1.3f);
-    std::uniform_int_distribution<int> variantDist(grassTuftVariants_,
-                                                   static_cast<int>(grassClumpMeshes_.size()) - 1);
+    std::uniform_int_distribution<int> variantDist(0, static_cast<int>(reedMeshes_.size()) - 1);
     float half = terrain_->worldSize() * 0.5f - kEdgeMargin;
     // One thinned candidate per shoreline contour segment: segment density
     // already tracks bank length, so the fringe follows the actual shore
@@ -2627,7 +2518,7 @@ void Application::spawnReeds() {
             continue;
         if (1.0f - terrain_->contactNormalAt(pos.x, pos.y).y > kMaxSteepness) continue;
         if (unitDist(rng) > 0.35f + state.materials->moistureAt(pos.x, pos.y) * 0.65f) continue;
-        GrassClumpInstance reed;
+        ReedInstance reed;
         reed.position = glm::vec3(pos.x, terrain_->heightAt(pos.x, pos.y), pos.y);
         reed.yaw = yawDist(rng);
         reed.scale = scaleDist(rng);
@@ -2635,7 +2526,7 @@ void Application::spawnReeds() {
         // Radius 0: reeds may overhang the waterline like real rushes; the
         // wet-centre and route-reservation checks still apply.
         if (!allowsScenery(pos, 0)) continue;
-        grassClumps_.push_back(reed);
+        reeds_.push_back(reed);
     }
 }
 
@@ -2890,6 +2781,11 @@ void Application::collectBox(Box& box, CombatantId collector) {
 }
 
 void Application::updateTrackMarks(float deltaTime) {
+    for (const Tank* tank : {tank_.get(), hasOpponent_ ? opponentTank_.get() : nullptr}) {
+        if (!tank) continue;
+        grassField_->press(tank->leftTrackGroundPosition(), tank->trackWidth() * 0.6f);
+        grassField_->press(tank->rightTrackGroundPosition(), tank->trackWidth() * 0.6f);
+    }
     constexpr float kTrackMarkSpacing = 0.34f;
     constexpr float kDustSpacing = 0.72f;
     constexpr size_t kMaxTrackMarks = 256;
@@ -4439,7 +4335,7 @@ void Application::drawFrame() {
     std::vector<std::vector<glm::mat4>> rockGroups(rockVariantCount * kLodCount);
     std::vector<std::vector<glm::mat4>> smallRockGroups(smallRockMeshes_.size());
     std::vector<std::vector<glm::mat4>> shrubGroups(shrubMeshes_.size());
-    std::vector<std::vector<glm::mat4>> grassGroups(grassClumpMeshes_.size());
+    std::vector<std::vector<glm::mat4>> reedGroups(reedMeshes_.size());
     // Projected sizes in *rendered* pixels: below full render scale, detail
     // finer than an internal pixel is lost before TAA ever upsamples it, so
     // LOD bands follow the internal resolution rather than the window's.
@@ -4516,35 +4412,21 @@ void Application::drawFrame() {
         if (sphereIntersectsFrustum(planes, center, 0.8f * shrub.scale))
             shrubGroups[shrub.meshVariant].push_back(shrub.worldMatrix());
     }
-    for (const GrassClumpInstance& clump : grassClumps_) {
-        // Short draw radius, not just frustum culling -- these are only
-        // meant to read as ground cover up close (see PLAN.md's "near-
-        // field"), and cutting off just short of where distance fog
-        // (frame.atmosphere.x, ~45 units) starts means the encroaching haze
-        // masks the pop-in/out boundary instead of it being a visible hard
-        // edge on clear ground.
-        constexpr float kGrassDrawDistance = 40.0f;
-        if (glm::distance(camera_.position(), clump.position) > kGrassDrawDistance) continue;
-        // Reed clumps (pool variants at/after grassTuftVariants_) stand over
-        // a metre tall; a tuft-sized cull sphere would clip them at the
-        // frustum edges.
-        bool reed = clump.meshVariant >= grassTuftVariants_;
-        glm::vec3 center = clump.position + glm::vec3(0.0f, (reed ? 0.65f : 0.15f) * clump.scale, 0.0f);
-        if (sphereIntersectsFrustum(planes, center, (reed ? 0.9f : 0.3f) * clump.scale))
-            grassGroups[clump.meshVariant].push_back(clump.worldMatrix());
+    for (const ReedInstance& reed : reeds_) {
+        // Only worth drawing where they can be made out.
+        constexpr float kReedDrawDistance = 40.0f;
+        if (glm::distance(camera_.position(), reed.position) > kReedDrawDistance) continue;
+        glm::vec3 center = reed.position + glm::vec3(0.0f, 0.65f * reed.scale, 0.0f);
+        if (sphereIntersectsFrustum(planes, center, 0.9f * reed.scale))
+            reedGroups[reed.meshVariant].push_back(reed.worldMatrix());
     }
     struct InstanceBatch {
         uint32_t first = 0;
         uint32_t count = 0;
     };
     std::vector<RasterInstance> rasterInstances;
-    // grassClumps_ is deliberately left out of this reserve: unlike the
-    // other pools, it's baked over the WHOLE terrain (tens of thousands of
-    // candidates), and almost all of that is cut by kGrassDrawDistance
-    // before it ever reaches here -- reserving for the full baked count
-    // would make every frame allocate for a size it never actually uses.
-    // The vector still grows normally (and stabilizes after the first
-    // frame) without it.
+    // reeds_ is left out of this reserve: most of the map's are beyond
+    // kReedDrawDistance in any one frame.
     rasterInstances.reserve(trees_.size()*64 + rocks_.size() + smallRocks_.size() +
                                      shrubs_.size());
     auto appendGroups = [&](const auto& groups, bool wind = false) {
@@ -4574,7 +4456,7 @@ void Application::drawFrame() {
     std::vector<InstanceBatch> rockBatches = appendGroups(rockGroups);
     std::vector<InstanceBatch> smallRockBatches = appendGroups(smallRockGroups);
     std::vector<InstanceBatch> shrubBatches = appendGroups(shrubGroups, true);
-    std::vector<InstanceBatch> grassBatches = appendGroups(grassGroups, true);
+    std::vector<InstanceBatch> reedBatches = appendGroups(reedGroups, true);
     performanceSample_.visibleProps = static_cast<double>(rasterInstances.size());
     auto gearBatches = appendGroups(tank_->gearTransforms());
     // hasOpponent_ is false whenever opponentTank_ was never placed (see
@@ -4971,6 +4853,19 @@ void Application::drawFrame() {
                         &skyPc);
     cloudDomeMesh_->bindAndDraw(frame.commandBuffer);
 
+    // Grass before the ground: it takes the ground's own materials and light,
+    // and whatever it covers is then never shaded twice.
+    {
+        vkCmdBindDescriptorSets(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                 pipeline_->layout(), 1, 1, &terrainMaterialSet_, 0, nullptr);
+        float pixelSize = 2.0f / (std::abs(ubo.proj[1][1]) * static_cast<float>(sceneExtent.height));
+        grassField_->update(camera_.position(), planes);
+        vkCmdBindPipeline(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_->grassDepthHandle());
+        grassField_->draw(frame.commandBuffer, pipeline_->layout(), pixelSize);
+        bindSurface(Pipeline::Surface::Grass);
+        grassField_->draw(frame.commandBuffer, pipeline_->layout(), pixelSize);
+    }
+
     bindSurface(Pipeline::Surface::Terrain);
     vkCmdBindDescriptorSets(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
                              pipeline_->layout(), 1, 1, &terrainMaterialSet_, 0, nullptr);
@@ -5265,27 +5160,21 @@ void Application::drawFrame() {
         shrubMeshes_[variant]->bindAndDrawInstanced(frame.commandBuffer, batch.count, batch.first);
     }
 
-    // Near-field grass tufts. Not ray-traced (see GrassClumpInstance's
-    // comment). Unlike shrubs, deliberately NOT bound to leafMaterialSets_:
-    // that texture is dense, high-contrast mottled detail meant to multiply
-    // against an already brightly-lit rounded blob, and on a blade this
-    // thin its sampled/minified color reads as a uniformly dark speckle
-    // instead -- confirmed directly (swapping to whiteMaterialSet_ turned
-    // visibly-too-dark blades bright, isolating the texture as the actual
-    // cause rather than lighting/shadow/AO). whiteMaterialSet_ leaves each
-    // blade's own vertex color (see Mesh::grassClump) as the final albedo.
-    for (size_t variant = 0; variant < grassBatches.size(); ++variant) {
-        const InstanceBatch& batch = grassBatches[variant];
+    // Waterside reeds. Deliberately not bound to leafMaterialSets_: that dense,
+    // high-contrast texture turns to dark speckle on a blade this thin, so each
+    // keeps its own vertex colour.
+    for (size_t variant = 0; variant < reedBatches.size(); ++variant) {
+        const InstanceBatch& batch = reedBatches[variant];
         if (batch.count == 0) continue;
         vkCmdBindDescriptorSets(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_->layout(),
                                  1, 1, &whiteMaterialSet_, 0, nullptr);
-        Pipeline::PushConstants grassPc{};
-        grassPc.materialType = 2.0f;
-        grassPc.isInstanced = 1.0f;
+        Pipeline::PushConstants reedPc{};
+        reedPc.materialType = 2.0f;
+        reedPc.isInstanced = 1.0f;
         vkCmdPushConstants(frame.commandBuffer, pipeline_->layout(),
                             VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
-                            sizeof(grassPc), &grassPc);
-        grassClumpMeshes_[variant]->bindAndDrawInstanced(frame.commandBuffer, batch.count, batch.first);
+                            sizeof(reedPc), &reedPc);
+        reedMeshes_[variant]->bindAndDrawInstanced(frame.commandBuffer, batch.count, batch.first);
     }
     vkCmdWriteTimestamp2(frame.commandBuffer, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                          gpuTimestampPool_, timestampBase + 4);

@@ -50,6 +50,7 @@ Pipeline::Pipeline(VulkanContext& ctx, VkFormat colorFormat, VkFormat depthForma
 Pipeline::~Pipeline() {
     if (treeShadowPipeline_) vkDestroyPipeline(ctx_.device(), treeShadowPipeline_, nullptr);
     if (foliageDepthPipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(ctx_.device(), foliageDepthPipeline_, nullptr);
+    if (grassDepthPipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(ctx_.device(), grassDepthPipeline_, nullptr);
     for (const auto& variants : surfacePipelines_)
         for (VkPipeline pipeline : variants)
             if (pipeline != VK_NULL_HANDLE) vkDestroyPipeline(ctx_.device(), pipeline, nullptr);
@@ -85,7 +86,7 @@ void Pipeline::updateFoliageDraws(size_t frameIndex, const std::vector<VkDrawInd
 }
 
 void Pipeline::createDescriptorSetLayout() {
-    VkDescriptorSetLayoutBinding bindings[6]{};
+    VkDescriptorSetLayoutBinding bindings[8]{};
     bindings[0].binding = 0;
     bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
     bindings[0].descriptorCount = 1;
@@ -107,7 +108,14 @@ void Pipeline::createDescriptorSetLayout() {
         bindings[i] = bindings[2];
         bindings[i].binding = i;
     }
-    layoutInfo.bindingCount = 6;
+    // Grass takes its colour from the ground's while planting blades.
+    bindings[4].stageFlags |= VK_SHADER_STAGE_VERTEX_BIT;
+    // 6 terrain heights and 7 pressed grass, for grass.vert.
+    for (uint32_t i = 6; i < 8; ++i) {
+        bindings[i] = bindings[1];
+        bindings[i].binding = i;
+    }
+    layoutInfo.bindingCount = 8;
     layoutInfo.pBindings = bindings;
 
     VK_CHECK(
@@ -123,7 +131,7 @@ void Pipeline::createMaterialSetLayout() {
         bindings[i].binding = i;
         bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
         bindings[i].descriptorCount = 1;
-        bindings[i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+        bindings[i].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
     }
 
     VkDescriptorSetLayoutCreateInfo layoutInfo{};
@@ -192,7 +200,7 @@ void Pipeline::createDescriptorPoolAndSet() {
     poolSizes[2].type = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
     poolSizes[2].descriptorCount = kTLASSets;
     poolSizes[3].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    poolSizes[3].descriptorCount = kFrameSets;
+    poolSizes[3].descriptorCount = kFrameSets * 3;
 
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -339,6 +347,22 @@ void Pipeline::updateGroundDescriptor(const Texture& colour, const Texture& surf
             write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
             write.descriptorCount = 1;
             write.pImageInfo = &image;
+            vkUpdateDescriptorSets(ctx_.device(), 1, &write, 0, nullptr);
+        }
+    }
+}
+
+void Pipeline::updateGrassDescriptor(const Buffer& heights, const Buffer& pressed) {
+    const Buffer* buffers[2] = {&heights, &pressed};
+    for (VkDescriptorSet set : descriptorSets_) {
+        for (uint32_t i = 0; i < 2; ++i) {
+            VkDescriptorBufferInfo buffer{buffers[i]->handle(), 0, buffers[i]->size()};
+            VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+            write.dstSet = set;
+            write.dstBinding = 6 + i;
+            write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            write.descriptorCount = 1;
+            write.pBufferInfo = &buffer;
             vkUpdateDescriptorSets(ctx_.device(), 1, &write, 0, nullptr);
         }
     }
@@ -602,7 +626,31 @@ void Pipeline::createPipeline(VkFormat colorFormat, VkFormat depthFormat, VkForm
     depthStencil.depthCompareOp = VK_COMPARE_OP_EQUAL;
     createSurface(Surface::TreeFoliage, false);
     createSurface(Surface::TreeFoliage, true);
+
+    // Grass works the same way, from blades generated in its own vertex
+    // shader and visible from both sides.
+    VkShaderModule grassModule = loadShaderModule("grass.vert.spv");
+    VkPipelineVertexInputStateCreateInfo noVertices{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    stages[0].module = grassModule;
+    pipelineInfo.pVertexInputState = &noVertices;
+    rasterizer.cullMode = VK_CULL_MODE_NONE;
+    createSurface(Surface::Grass, false);
+    createSurface(Surface::Grass, true);
+    depthStencil.depthWriteEnable = VK_TRUE;
     depthStencil.depthCompareOp = VK_COMPARE_OP_LESS;
+    stages[1].module = foliageDepthModule;
+    for (auto& attachment : colorBlendAttachments) attachment.colorWriteMask = 0;
+    VK_CHECK(vkCreateGraphicsPipelines(ctx_.device(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr,
+                                      &grassDepthPipeline_));
+    colorBlendAttachments[0] = colorBlendAttachment;
+    colorBlendAttachments[1] = historyBlendAttachment;
+    colorBlendAttachments[2] = foliageHistoryBlendAttachment;
+    colorBlendAttachments[3] = velocityBlendAttachment;
+    stages[0].module = vertModule;
+    stages[1].module = fragModule;
+    pipelineInfo.pVertexInputState = &vertexInput;
+    rasterizer.cullMode = VK_CULL_MODE_BACK_BIT;
+    vkDestroyShaderModule(ctx_.device(), grassModule, nullptr);
     vkDestroyShaderModule(ctx_.device(), foliageDepthModule, nullptr);
 
     // Soft weapon cards test against opaque geometry but never occlude later

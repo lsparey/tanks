@@ -20,10 +20,12 @@ front armour, six crate power-ups, three AI tiers, replayable matches, menus, HU
 plus free roam. An eroded terrain generator with lakes, material fields and
 playable spawns. PBR shading, linear HDR, TAA with upsampling, ray-traced or
 mapped shadows, and an experimental one-bounce GI module. The Debug build is clean
-and all 35 tests pass. Land and hazy hills continue past the play area
+and all 36 tests pass. Land and hazy hills continue past the play area
 (`TerrainSurround`; drawn only, with no collision or ray tracing). The ground blends
 turf, meadow, mud, soil, gravel and rock by height (`GroundMaterials`), from pictures
-in `assets/ground` made by an image model and prepared by `prepare_ground_textures`.
+in `assets/ground` made by an image model and prepared by `prepare_ground_textures`. Within
+48 m of the camera it grows real blades of grass, planted on the GPU (`GrassField`,
+`grass.vert`), which tank tracks press flat.
 
 **Frame time: driver slowdown fixed.** Seed 7331, 1280x720, medium rays, 85% render
 scale, Arc A370M, 26 December. GPU ms per frame:
@@ -98,7 +100,7 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 | T5 | **Real rock faces.** Crags with visible strata, ledges and fallen blocks as geometry. Rock is still a flat texture projected from above, so it stretches on the steepest faces. | M | Base | new |
 | T6 | **Convincing water.** Depth-based colour and clarity, wet banks, a soft shoreline, restrained foam and reeds. Check the honeycomb seen in distant reflections. | M | Base | new + carried |
 | T7 | **Replace the blob scenery.** Leafy bushes, bramble, bracken, and boulders with fractured faces and moss. | M | Base | new |
-| T8 | **Denser ground cover near the camera.** Varied tufts, meadow plants and leaf litter with a smooth distance fade instead of the 40-unit cutoff. Must not cost noticeable frame time. | M | Base | new + carried |
+| T8 | **Plants among the grass.** Meadow flowers, clover, seed heads and leaf litter between the blades, which so far are all plain grass. Must not cost noticeable frame time. | S | Base | new + carried |
 | T9 | **Bring streams back.** Shallow fordable streams with proper banks. They were disabled for looking too narrow and appearing from nowhere; solve that first. | M | Base | carried |
 | T10 | **British field patterns.** Hedgerows, dry stone walls, gates, tracks and field boundaries. Adds scale, cover and landmarks. | L | Base | new |
 | T11 | Replace the bright orange boundary stripe with something that belongs in the landscape. | S | Base | new |
@@ -169,6 +171,9 @@ cost no longer lands on the others. Never give a trace its own ray query object.
   `ground_material_test` checks the ground textures for this. Leaves share the
   hue but stay darker than the grass.
 - **Startup:** about 5.3 s for a new map. Caches must not hide a slower first load.
+- **Grass is drawn before the ground** and shares its material rules through
+  `ground_cover.glsl`; change those there, never in one shader alone. The density rule
+  is written twice, in `GrassTiles::density` and `grass.vert`, and must match.
 - **Ray queries in `basic.frag` are expensive even when never executed.** Adding
   one behind a branch doubled fragment cost in September. Measure every addition.
 - **Material slots are nearly full:** 37 of 40 descriptor sets were in use in
