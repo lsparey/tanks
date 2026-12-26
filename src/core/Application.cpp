@@ -45,6 +45,9 @@
 #include "../scene/TerrainSelection.h"
 
 namespace {
+// The direction sunlight travels. Fixed: Countryside bakes its shade from it.
+const glm::vec3 kSunlight(-0.45f, -0.55f, -0.8f);
+
 
 constexpr uint32_t kWindowWidth = 1280;
 constexpr uint32_t kWindowHeight = 720;
@@ -773,9 +776,12 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     surroundMesh_ = std::make_unique<Mesh>(Terrain::uploadMesh(*context_, *commands_, surround.ground));
     surroundWaterMesh_ = WaterGenerator::buildMesh(*context_, *commands_, surround.water);
     auto countrysideStart = std::chrono::steady_clock::now();
-    auto countryside = Countryside::build(surround, terrain_->worldSize() * 0.5f, builtTerrain.seed);
+    auto countryside = Countryside::build(surround, terrain_->worldSize() * 0.5f, builtTerrain.seed, kSunlight);
     countrysideMesh_ = std::make_unique<Mesh>(*context_, *commands_, countryside.mesh.vertices, countryside.mesh.indices);
     countrysideChunks_ = std::move(countryside.chunks);
+    countrysideShade_ = std::make_unique<Texture>(Texture::fromPixels(
+        *context_, *commands_, Countryside::kShadeSide, Countryside::kShadeSide, countryside.shade, /*repeat=*/false));
+    pipeline_->updateCountrysideDescriptor(*countrysideShade_);
     std::cout << "Countryside: " << countryside.trees << " trees, " << countryside.hedge << " m of hedge, "
               << countryside.mesh.indices.size() / 3 << " triangles, "
               << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - countrysideStart).count()
@@ -1293,6 +1299,7 @@ void Application::cleanup() noexcept {
     surroundWaterMesh_.reset();
     surroundMesh_.reset();
     countrysideMesh_.reset();
+    countrysideShade_.reset();
     terrain_.reset();
     pipeline_.reset();
     commands_.reset();
@@ -4316,7 +4323,7 @@ void Application::drawFrame() {
     }
     ubo.windTime = glm::vec4(static_cast<float>(windTime_), prevWindTime_,
                              shadowsEnabled_ ? 1.0f : 0.0f, reflectionRaysEnabled_ ? 1.0f : 0.0f);
-    ubo.lightDir = glm::vec4(glm::normalize(glm::vec3(-0.45f, -0.55f, -0.8f)), 0.0f);
+    ubo.lightDir = glm::vec4(glm::normalize(kSunlight), 0.0f);
     // cameraPos.w rides along as a per-frame varying seed for the shadow
     // jitter in basic.frag -- without it, the jitter is a pure function of
     // gl_FragCoord alone, so a static camera+tank gets the IDENTICAL 3

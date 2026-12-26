@@ -87,7 +87,7 @@ void Pipeline::updateFoliageDraws(size_t frameIndex, const std::vector<VkDrawInd
 }
 
 void Pipeline::createDescriptorSetLayout() {
-    VkDescriptorSetLayoutBinding bindings[8]{};
+    VkDescriptorSetLayoutBinding bindings[9]{};
     bindings[0].binding = 0;
     bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
     bindings[0].descriptorCount = 1;
@@ -116,7 +116,10 @@ void Pipeline::createDescriptorSetLayout() {
         bindings[i] = bindings[1];
         bindings[i].binding = i;
     }
-    layoutInfo.bindingCount = 8;
+    // 8 the shade of the woods and hedges beyond the map.
+    bindings[8] = bindings[2];
+    bindings[8].binding = 8;
+    layoutInfo.bindingCount = 9;
     layoutInfo.pBindings = bindings;
 
     VK_CHECK(
@@ -195,8 +198,8 @@ void Pipeline::createDescriptorPoolAndSet() {
     poolSizes[0].descriptorCount = kFrameSets;
     poolSizes[1].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     // Each history set carries two bindings (shadow/AO buffer,
-    // foliage-transmission) and each frame set four (createDescriptorSetLayout).
-    poolSizes[1].descriptorCount = kMaxMaterialSets * kMaterialBindings + kHistorySets * 2 + 4 * kFrameSets;
+    // foliage-transmission) and each frame set five (createDescriptorSetLayout).
+    poolSizes[1].descriptorCount = kMaxMaterialSets * kMaterialBindings + kHistorySets * 2 + 5 * kFrameSets;
     poolSizes[2].type = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
     poolSizes[2].descriptorCount = kTLASSets;
     poolSizes[3].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
@@ -349,6 +352,19 @@ void Pipeline::updateGroundDescriptor(const Texture& colour, const Texture& surf
             write.pImageInfo = &image;
             vkUpdateDescriptorSets(ctx_.device(), 1, &write, 0, nullptr);
         }
+    }
+}
+
+void Pipeline::updateCountrysideDescriptor(const Texture& shade) {
+    VkDescriptorImageInfo image{shade.sampler(), shade.view(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    for (VkDescriptorSet set : descriptorSets_) {
+        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        write.dstSet = set;
+        write.dstBinding = 8;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        write.descriptorCount = 1;
+        write.pImageInfo = &image;
+        vkUpdateDescriptorSets(ctx_.device(), 1, &write, 0, nullptr);
     }
 }
 

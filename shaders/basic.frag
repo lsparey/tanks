@@ -59,6 +59,10 @@ layout(set = 0, binding = 3) uniform sampler2DArray treeShadowMap;
 // carries the height gradient along world X/Z in RG and roughness in B.
 layout(set = 0, binding = 4) uniform sampler2DArray groundColourTex;
 layout(set = 0, binding = 5) uniform sampler2DArray groundSurfaceTex;
+// Countryside::Land::shade: sunlight in R and skylight in G reaching the ground
+// under the woods and hedges beyond the map.
+layout(set = 0, binding = 8) uniform sampler2D countrysideShadeTex;
+const float kCountrysideShadeWidth = 768.0;
 // The draw's own texture. Terrain reads the ground arrays above instead.
 layout(set = 1, binding = 0) uniform sampler2D materialTex;
 // Terrain-only lookup generated once at startup. RG stores the two domain-
@@ -1751,6 +1755,13 @@ void main() {
     // it needs no accumulation and must not contaminate the history's
     // disagreement classifier. Shares the F5 master shadows toggle.
     if (shadowsEnabled) shadowFactor *= cloudShadow(fragWorldPos);
+    vec2 countrysideLight = vec2(1.0);
+    if (kSurface == kSurfaceTerrain) {
+        vec2 uv = fragWorldPos.xz / kCountrysideShadeWidth + 0.5, dx = dFdx(uv), dy = dFdy(uv);
+        if (max(abs(fragWorldPos.x), abs(fragWorldPos.z)) > 0.5 * kTerrainWorldSize)
+            countrysideLight = textureGrad(countrysideShadeTex, uv, dx, dy).rg;
+        if (shadowsEnabled) shadowFactor *= countrysideLight.r;
+    }
     // A sentinel distance while shadows are off, not currentViewDist: re-
     // enabling shouldn't let the very next frame trust a "fully lit" history
     // written for a reason that had nothing to do with the actual surface.
@@ -1759,6 +1770,8 @@ void main() {
     // History carries the linear occlusion fraction and the indirect
     // irradiance, matching what historyRaySample is blended as above.
     outRayHistory = vec4(foliageOcclusion, indirect);
+    // Baked, so it stays out of the history too.
+    if (kSurface == kSurfaceTerrain) aoFactor *= countrysideLight.g;
 
     // Diffuse-only bump: applied after the shadow/AO rays (which stay on the
     // true geometric normal -- perturbing their origin bias or hemisphere

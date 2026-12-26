@@ -20,11 +20,17 @@ struct Chunk {
     float radius = 0.0f;
     uint32_t firstIndex = 0, indexCount = 0;
 };
+// Light reaching the ground beneath all of that, over kShadeWidth centred on the
+// map: red is the share of sunlight, green of skylight. RGBA8, 255 is open.
+// Baked, since neither the sun nor these plants ever move.
+constexpr int kShadeSide = 1536;
+constexpr float kShadeWidth = 2.0f * (kFurthest + 24.0f);  // as in basic.frag
 struct Land {
     Mesh::Geometry mesh;  // world space
     std::vector<Chunk> chunks;
     int trees = 0;
     float hedge = 0.0f;  // metres
+    std::vector<uint8_t> shade;
 };
 
 // Where the layout starts, for the ground's vertices to pass to fields.glsl.
@@ -33,5 +39,6 @@ float layoutOffset(uint32_t seed);
 glm::vec2 layout(glm::vec2 xz, float offset);
 glm::ivec2 fieldAt(glm::vec2 layoutPosition);
 
-Land build(const TerrainSurround::Result& surround, float halfMap, uint32_t seed);
+// sunlight is the direction the light travels.
+Land build(const TerrainSurround::Result& surround, float halfMap, uint32_t seed, glm::vec3 sunlight);
 }  // namespace Countryside

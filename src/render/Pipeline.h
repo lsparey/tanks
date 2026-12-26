@@ -279,6 +279,7 @@ public:
     // The terrain's layered materials (GroundMaterials), as arrays.
     void updateGroundDescriptor(const Texture& colour, const Texture& surface);
     // What grass.vert plants blades on; see GrassField.
+    void updateCountrysideDescriptor(const Texture& shade);
     void updateGrassDescriptor(const Buffer& heights, const Buffer& pressed);
     VkPipeline grassDepthHandle() const { return grassDepthPipeline_; }
     // Both leaf depth pipelines read Mesh::Stream::Positions.

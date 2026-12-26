@@ -21,7 +21,9 @@ int main() {
         return x > 89.0f && std::abs(z) < 20.0f ? std::optional(hills.heightAt(x, z) + 0.8f) : std::nullopt;
     };
     const auto surround = TerrainSurround::build(hills, 7331, nullptr, lake);
-    const Land land = build(surround, kHalf, 7331), again = build(surround, kHalf, 7331), other = build(surround, kHalf, 42);
+    const glm::vec3 sunlight(-0.45f, -0.55f, -0.8f);
+    const Land land = build(surround, kHalf, 7331, sunlight), again = build(surround, kHalf, 7331, sunlight),
+               other = build(surround, kHalf, 42, sunlight);
     std::cout << land.trees << " trees, " << land.hedge << " m of hedge, " << land.mesh.indices.size() / 3
               << " triangles, " << land.chunks.size() << " chunks\n";
     require(land.trees > 1000 && land.hedge > 4000, "the land has woods and hedges");
@@ -46,6 +48,34 @@ int main() {
                                   glm::vec2(w.position.x, w.position.z)) > 0.5f,
                     "nothing grows in the lake");
 
+    // Shade lies under the plants and down-sun of them, never on the map, and
+    // fades out before the edge of the picture, which is stretched outwards.
+    require(land.shade.size() == size_t(kShadeSide) * kShadeSide * 4 && land.shade == again.shade, "shade is baked once");
+    size_t shaded = 0;
+    double downSun = 0.0, upSun = 0.0;
+    auto sunAt = [&](glm::vec2 p) {
+        glm::ivec2 c((p / kShadeWidth + 0.5f) * float(kShadeSide));
+        c = glm::clamp(c, 0, kShadeSide - 1);
+        return land.shade[(size_t(c.y) * kShadeSide + c.x) * 4];
+    };
+    for (int z = 0; z < kShadeSide; ++z)
+        for (int x = 0; x < kShadeSide; ++x) {
+            const uint8_t* texel = &land.shade[(size_t(z) * kShadeSide + x) * 4];
+            if (texel[0] == 255 && texel[1] == 255) continue;
+            glm::vec2 p = (glm::vec2(x, z) + 0.5f) * (kShadeWidth / kShadeSide) - kShadeWidth * 0.5f;
+            require(std::max(std::abs(p.x), std::abs(p.y)) > kHalf, "no baked shade on the map");
+            require(x > 0 && z > 0 && x < kShadeSide - 1 && z < kShadeSide - 1, "the picture's edge is clear");
+            ++shaded;
+        }
+    require(shaded > 40000 && shaded < size_t(kShadeSide) * kShadeSide / 3, "some of the land is shaded");
+    const glm::vec2 away = glm::normalize(glm::vec2(sunlight.x, sunlight.z)) * 3.0f;
+    for (size_t i = 0; i < land.mesh.vertices.size(); i += 97) {
+        glm::vec2 p(land.mesh.vertices[i].position.x, land.mesh.vertices[i].position.z);
+        downSun += sunAt(p + away);
+        upSun += sunAt(p - away);
+    }
+    require(downSun < upSun * 0.9, "shadows fall away from the sun");
+
     uint32_t next = 0;
     for (const Chunk& chunk : land.chunks) {
         require(chunk.firstIndex == next && chunk.indexCount > 0, "chunks follow on from each other");
@@ -61,6 +91,11 @@ int main() {
     std::stringstream text;
     text << file.rdbuf();
     const std::string shader = text.str();
+    std::ifstream ground(SHADER_ROOT "/basic.frag");
+    std::stringstream groundText;
+    groundText << ground.rdbuf();
+    require(kShadeWidth == 768.0f && groundText.str().find("kCountrysideShadeWidth = 768.0") != std::string::npos,
+            "basic.frag stretches the shade differently");
     for (const char* shared : {"vec2(62.0, 44.0)", "offset * 0.37", "0.891 * p.x + 0.454 * p.y", "8.0 * sin(p.yx * 0.023 + vec2(0.7, 2.1))",
                                "374761393u", "668265263u", "2147483647u", "1274126177u"})
         require(shader.find(shared) != std::string::npos, "fields.glsl and Countryside.cpp differ");

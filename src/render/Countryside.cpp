@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <future>
 #include <optional>
 #include <random>
 #include <unordered_map>
@@ -84,8 +85,83 @@ int detailAt(glm::vec3 p, float halfMap) {
     return distance < 34.0f ? 0 : distance < 75.0f ? 1 : distance < 140.0f ? 2 : 3;
 }
 
+// A crown or a clump of hedge, for the shade it casts.
+struct Caster {
+    glm::vec3 center, radii, along;
+    float foot;  // height of the ground it stands on
+};
+
+// Marks where each caster stands between the ground and the sun.
+std::vector<uint8_t> bakeShade(const Ground& ground, const std::vector<Caster>& casters, glm::vec3 sunlight) {
+    using namespace Countryside;
+    constexpr float kTexel = kShadeWidth / kShadeSide, kStep = 4.0f;
+    constexpr int kHeights = int(kShadeWidth / kStep) + 2;
+    // Rows are shared out between threads; each writes only its own.
+    auto share = [](int rows, auto&& work) {
+        constexpr int kThreads = 8;
+        std::vector<std::future<void>> jobs;
+        for (int i = 0; i < kThreads; ++i)
+            jobs.push_back(std::async(std::launch::async, work, rows * i / kThreads, rows * (i + 1) / kThreads));
+        for (auto& job : jobs) job.get();
+    };
+    // Heights on a coarser grid.
+    constexpr float kNoGround = -1e9f;
+    std::vector<float> heights(size_t(kHeights) * kHeights);
+    share(kHeights, [&](int first, int end) {
+        for (int z = first; z < end; ++z)
+            for (int x = 0; x < kHeights; ++x) {
+                auto hit = ground.at(glm::vec2(x, z) * kStep - kShadeWidth * 0.5f);
+                heights[size_t(z) * kHeights + x] = hit ? hit->height : kNoGround;
+            }
+    });
+    auto corner = [&](int x, int z, float otherwise) {
+        const float h = heights[size_t(z) * kHeights + x];
+        return h == kNoGround ? otherwise : h;
+    };
+    std::vector<uint8_t> shade(size_t(kShadeSide) * kShadeSide * 4, 255);
+    const glm::vec3 toSun = -glm::normalize(sunlight);
+    const glm::vec2 slide = -glm::vec2(toSun.x, toSun.z) / toSun.y;  // shadow moved per unit of height
+    share(kShadeSide, [&](int firstRow, int endRow) {
+        for (const Caster& caster : casters) {
+            const glm::vec2 stand(caster.center.x, caster.center.z);
+            const float reach = std::max(caster.radii.x, caster.radii.z) * 1.6f;
+            // A little further than on level ground, for land that falls away.
+            const glm::vec2 tip = stand + slide * (caster.center.y + caster.radii.y - caster.foot + 2.0f);
+            auto cell = [&](float v) { return std::clamp(int((v + kShadeWidth * 0.5f) / kTexel), 1, kShadeSide - 2); };
+            const glm::ivec2 low(cell(std::min(stand.x, tip.x) - reach), cell(std::min(stand.y, tip.y) - reach));
+            const glm::ivec2 high(cell(std::max(stand.x, tip.x) + reach), cell(std::max(stand.y, tip.y) + reach));
+            if (high.y < firstRow || low.y >= endRow) continue;
+            const glm::vec3 across(-caster.along.z, 0.0f, caster.along.x);
+            auto scaled = [&](glm::vec3 v) {
+                return glm::vec3(glm::dot(v, caster.along), v.y, glm::dot(v, across)) / caster.radii;
+            };
+            const glm::vec3 ray = scaled(toSun);
+            for (int z = std::max(low.y, firstRow); z <= std::min(high.y, endRow - 1); ++z)
+                for (int x = low.x; x <= high.x; ++x) {
+                    const glm::vec2 p((x + 0.5f) * kTexel, (z + 0.5f) * kTexel), g = p / kStep;
+                    const int gx = int(g.x), gz = int(g.y);
+                    const float s = g.x - gx, t = g.y - gz;
+                    const float height = glm::mix(glm::mix(corner(gx, gz, caster.foot), corner(gx + 1, gz, caster.foot), s),
+                                                  glm::mix(corner(gx, gz + 1, caster.foot), corner(gx + 1, gz + 1, caster.foot), s), t);
+                    const glm::vec3 from = scaled(glm::vec3(p.x - kShadeWidth * 0.5f, height, p.y - kShadeWidth * 0.5f) - caster.center);
+                    uint8_t* texel = &shade[(size_t(z) * kShadeSide + x) * 4];
+                    // How near the way to the sun passes to the middle of the crown.
+                    const float along = -glm::dot(from, ray) / glm::dot(ray, ray);
+                    if (along > 0.0f) {
+                        const float light = 0.12f + 0.88f * glm::smoothstep(0.62f, 1.18f, glm::length(from + ray * along));
+                        texel[0] = std::min(texel[0], uint8_t(light * 255.0f));
+                    }
+                    const float sky = 0.45f + 0.55f * glm::smoothstep(0.55f, 1.6f, glm::length(glm::vec2(from.x, from.z)));
+                    texel[1] = std::min(texel[1], uint8_t(sky * 255.0f));
+                }
+        }
+    });
+    return shade;
+}
+
 struct Planter {
     float halfMap;
+    std::vector<Caster> casters;
     std::array<Mesh::Geometry, Countryside::kSectors * 2> parts;
     std::mt19937 rng;
 
@@ -196,7 +272,9 @@ struct Planter {
         const float clear = alone ? height * 0.20f : height * 0.06f;
         const glm::vec3 radii(wide, (height - clear) * 0.5f, wide);
         if (alone) trunk(mesh, foot, height * 0.45f, 0.10f);
-        mass(mesh, foot + glm::vec3(0.0f, clear + radii.y, 0.0f), radii, color, sprays, size, edge ? -0.75f : 0.15f,
+        const glm::vec3 center = foot + glm::vec3(0.0f, clear + radii.y, 0.0f);
+        casters.push_back({center, radii, {1.0f, 0.0f, 0.0f}, foot.y});
+        mass(mesh, center, radii, color, sprays, size, edge ? -0.75f : 0.15f,
              edge ? 1.0f : 0.92f, detail == 0);
     }
 };
@@ -215,11 +293,11 @@ glm::ivec2 Countryside::fieldAt(glm::vec2 p) {
     return {int(std::floor((p.x + shiftOf(row)) / kFieldSize.x)), row};
 }
 
-Countryside::Land Countryside::build(const TerrainSurround::Result& surround, float halfMap, uint32_t seed) {
+Countryside::Land Countryside::build(const TerrainSurround::Result& surround, float halfMap, uint32_t seed, glm::vec3 sunlight) {
     const Ground ground(surround.ground);
     const float offset = layoutOffset(seed);
     Land land;
-    Planter planter{halfMap, {}, std::mt19937(seed ^ 0xF1E1Du)};
+    Planter planter{halfMap, {}, {}, std::mt19937(seed ^ 0xF1E1Du)};
 
     // Lakes that run on past the edge of the map, and a margin round them.
     std::unordered_map<int64_t, bool> wet;
@@ -258,9 +336,11 @@ Countryside::Land Countryside::build(const TerrainSurround::Result& surround, fl
             // Round clumps, longer than they are apart, make one ragged hedge.
             float tall = height * planter.between(0.78f, 1.15f) * (planter.between(0.0f, 1.0f) < 0.12f ? 1.5f : 1.0f);
             const glm::vec3 radii(piece * 0.95f, tall * 0.62f, 0.62f);
-            planter.mass(planter.partAt(*foot), *foot + glm::vec3(0.0f, tall * 0.42f, 0.0f), radii, color,
-                         sprays[detail], sizes[detail], -0.1f, 0.95f, detail == 0,
-                         glm::normalize(glm::vec3(step.x, 0.0f, step.y)));
+            const glm::vec3 center = *foot + glm::vec3(0.0f, tall * 0.42f, 0.0f);
+            const glm::vec3 direction = glm::normalize(glm::vec3(step.x, 0.0f, step.y));
+            planter.casters.push_back({center, radii, direction, foot->y});
+            planter.mass(planter.partAt(*foot), center, radii, color, sprays[detail], sizes[detail], -0.1f, 0.95f,
+                         detail == 0, direction);
             land.hedge += piece;
             if (planter.between(0.0f, 1.0f) < piece / 26.0f) {
                 planter.tree(*foot, true, true);
@@ -326,5 +406,6 @@ Countryside::Land Countryside::build(const TerrainSurround::Result& surround, fl
         for (uint32_t i : part.indices) land.mesh.indices.push_back(base + i);
         land.chunks.push_back(chunk);
     }
+    land.shade = bakeShade(ground, planter.casters, sunlight);
     return land;
 }
