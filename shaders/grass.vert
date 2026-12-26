@@ -172,22 +172,24 @@ void main() {
                       textureLod(groundColourTex, vec3(uv * 1.03, 1.0), 5.0).rgb, meadow);
     colour *= turfTint(control, fields, fieldsOn, cover.slope);
     float near = 1.0 - smoothstep(4.0, 22.0, dist);
-    colour *= mix(1.0, mix(0.75, 1.30, shadeRoll), mix(0.2, 1.0, near));
+    colour *= mix(1.0, mix(0.82, 1.22, shadeRoll), mix(0.2, 1.0, near));
     colour *= mix(vec3(1.0), mix(vec3(0.94, 1.0, 0.9), vec3(1.12, 1.02, 0.9), leanRoll), near);
-    colour *= mix(1.0, mix(0.55, 1.30, t), mix(0.3, 1.0, near));
+    // Paler towards the tip; basic.frag darkens the root by what shades it.
+    colour *= mix(vec3(1.0), mix(vec3(0.85, 0.92, 0.85), vec3(1.18, 1.10, 0.95), t), near);
 
     gl_Position = frame.proj * frame.view * vec4(position, 1.0);
-    // Lit mostly as the ground is, with a little of each blade's own angle.
-    fragNormal = normalize(groundNormal + vec3(facing.x, 0.0, facing.y) * 0.28 * near);
+    fragNormal = groundNormal;
     fragColor = colour;
-    fragUV = vec2(0.5);
+    // How far up the blade, and how much single blades count here.
+    fragUV = vec2(t, near);
     fragWorldPos = position;
     fragPrevWorldPos = previous;
     // Rays start from the ground, so shadows and contact shading on the grass
     // are exactly those of the turf under it.
     fragRayWorldPos = root;
     fragRayNormal = groundNormal;
-    fragModelPos = vec3(0.0);
-    fragTangent = vec3(1.0, 0.0, 0.0);
+    // The blade's own axes: across it, and along its curve towards the tip.
+    fragModelPos = vec3(side.x, 0.0, side.y);
+    fragTangent = vec3(0.0, 1.0 - bent * 0.8, 0.0) + vec3(now.x, 0.0, now.y) * 2.0 * t;
     fragFoliageFade = vec4(0.0);
 }

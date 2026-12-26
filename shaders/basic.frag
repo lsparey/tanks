@@ -644,12 +644,12 @@ vec3 skyRadiance(vec3 dir) {
 // Approximate diffuse albedo of whatever a bounce ray hit, chosen by the
 // instance's material class (AccelerationStructure::Instance::Material).
 // Deliberately coarse: a bounce's colour matters, its texture does not.
-// Terrain is taken as grass -- the grass texture's midGreen stop
-// (GroundMaterials) -- since pasture dominates every map; soil and
+// Terrain is taken as grass -- the turf picture's mean (GroundMaterials)
+// deepened by kTurfDepth and its blades' own shade -- since pasture dominates every map; soil and
 // rock patches bounce a little too green as a result, which is invisible in
 // practice against the sun-lit direct term.
 vec3 indirectHitAlbedo(uint material) {
-    if (material == 1u) return vec3(0.105, 0.185, 0.035);  // terrain (grass)
+    if (material == 1u) return vec3(0.068, 0.117, 0.019);  // terrain (grass)
     if (material == 2u) return vec3(0.085, 0.150, 0.028);  // foliage
     if (material == 3u) return vec3(0.14, 0.10, 0.07);     // bark
     if (material == 4u) return vec3(0.32, 0.31, 0.29);     // rock
@@ -1067,6 +1067,8 @@ void main() {
         float mudAmount = clamp(1.0 - bareKind, 0.0, 1.0);
         bare.rgb *= mix(1.0, 0.72 + 0.56 * valueNoise2D(fragWorldPos.xz * 0.35 + vec2(61.7, 17.9)), mudAmount);
         grassColor *= turfTint(terrainControl, terrainFields, fieldsOn, terrainSlope);
+        // Under standing blades the ground sees little of the sky or sun.
+        grassColor *= mix(0.66, 0.88, smoothstep(6.0, 38.0, currentViewDist));
         texColor = mix(grassColor, bare.rgb * mix(0.90, 1.10, gravelPatch), rockiness);
 
         // Damp, low-lying ground: distinct from the low+steep gravel switch
@@ -1724,6 +1726,25 @@ void main() {
         albedo *= mix(vec3(0.88, 0.98, 0.82), vec3(1.08, 1.16, 0.72), transmission);
     }
 
+    // Blades of grass: thin, waxy and translucent. Each is lit on its own
+    // curved face, from either side; the ones around it shade its root.
+    // Single blades fade into an even turf with distance, as they get too thin
+    // to draw, so everything here fades to the ground's own lighting.
+    vec3 bladeNormal = normal;
+    float bladeOpen = 1.0;
+    if (kSurface == kSurfaceGrass) {
+        float up = fragUV.x, nearBlades = fragUV.y;
+        bladeNormal = normalize(cross(fragModelPos, fragTangent));
+        if (dot(bladeNormal, frame.cameraPos.xyz - fragWorldPos) < 0.0) bladeNormal = -bladeNormal;
+        float facingSun = dot(bladeNormal, toLight);
+        bladeOpen = mix(0.88, mix(0.34, 1.12, up * (1.6 - 0.6 * up)), nearBlades);
+        float ground = max(dot(normal, toLight), 0.0);
+        float reflected = mix(ground, 0.35 * ground + 0.75 * max(facingSun, 0.0), nearBlades);
+        float through = 0.75 * max(-facingSun, 0.0) * nearBlades;
+        vec3 sun = frame.sunColor.rgb * frame.sunColor.w * shadowFactor * bladeOpen;
+        lighting = ambientFill * mix(bladeOpen, 1.0, 0.35) + sun * (reflected + through * vec3(1.38, 1.38, 0.45));
+    }
+
     // Muzzle-flash/explosion point lights (see FrameUBO's dynamicLight*
     // arrays and DynamicLight.h) -- a simple unshadowed Lambertian
     // contribution per light, added on top of the sun-lit `lighting` above
@@ -1912,6 +1933,20 @@ void main() {
         // Fresnel term above -- no separate rim term needed.
         ambientSpecular = skyAmbientTint(shadingNormal) * frame.ambientColor.w * aoFactor *
                           f0 * mix(1.0, 0.5, roughness);
+        if (kSurface == kSurfaceGrass) {
+            // A waxy sheen from the sun, and the sky glancing off the tips.
+            // The face is softened towards the ground's so it reads as a
+            // sweep of light over the grass instead of glitter.
+            vec3 sheenNormal = normalize(mix(normal, bladeNormal, 0.45 * fragUV.y));
+            BrdfResult sheen = evaluateGGX(sheenNormal, viewDir, toLight, 0.6, 0.0, vec3(0.04));
+            float tip = bladeOpen * bladeOpen;
+            // Rolled off where it would whiten: at a low angle most of the light
+            // is caught by other blades first.
+            specular = sheen.specular / (1.0 + 14.0 * sheen.specular) * shadowFactor * tip * vec3(0.85, 1.0, 0.55);
+            float grazing = pow(1.0 - max(dot(sheenNormal, viewDir), 0.0), 5.0);
+            ambientSpecular = skyAmbientTint(sheenNormal) * frame.ambientColor.w * aoFactor * tip *
+                              (0.02 + 0.05 * grazing * fragUV.y) * vec3(0.8, 1.0, 0.6);
+        }
         if (tankMaterial) {
             // A broad sky/ground reflection gives armour a moving sheen
             // even away from the direct sun highlight. Approximate the

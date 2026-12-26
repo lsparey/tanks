@@ -166,11 +166,15 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 - **Tank handling and cameras are settled.** No recoil zoom, shake, motion blur,
   depth of field or automatic field-of-view changes.
 - **Setting:** lush green British summer. Grass is a rich yellow-green, matched to a
-  photo Luke supplied: on screen, green about 1.3-1.8x red and blue about 0.15x green
+  photo Luke supplied: on screen, green about 1.3-1.9x red and blue about 0.1-0.15x green
   in linear light when sunlit. No straw or olive fields, and no minty green;
   `ground_material_test` checks the ground textures for this. Leaves share the
   hue but stay darker than the grass.
 - **Startup:** about 5.3 s for a new map. Caches must not hide a slower first load.
+- **Grass gets its brightness from light, not paint.** Turf is deepened to what living
+  grass reflects (`kTurfDepth`), blade roots are shaded, and the sun shines through
+  blades and glints off them (`kSurfaceGrass` in `basic.frag`). Keep sky reflection on
+  blades weak: more turns distant grass grey when seen from low down.
 - **Grass is drawn before the ground** and shares its material rules through
   `ground_cover.glsl`; change those there, never in one shader alone. The density rule
   is written twice, in `GrassTiles::density` and `grass.vert`, and must match.

@@ -122,6 +122,10 @@ float meadowAmount(float grassPatch, vec2 patchNoise) {
     return smoothstep(0.22, 0.82, grassPatch + patchNoise.x * 0.55);
 }
 
+// Living grass reflects only about a tenth of the light on it, less than the
+// pictures it is drawn from.
+const vec3 kTurfDepth = vec3(0.80, 0.77, 0.64);
+
 // Field-scale turf colour: sunnier yellow-green on open and sloping ground,
 // deeper green in damp hollows, lush throughout. The control map's broad warp
 // noise and patch mask break the moisture field up so it never reads as
@@ -130,5 +134,5 @@ float meadowAmount(float grassPatch, vec2 patchNoise) {
 vec3 turfTint(vec4 control, vec4 fields, float fieldsOn, float slope) {
     float openness = control.r * 0.75 + control.b * 0.25 - fields.g * 0.5 * fieldsOn +
                      min(slope, 0.6) * 0.2;
-    return mix(vec3(0.76, 0.86, 0.80), vec3(1.07, 1.04, 0.95), smoothstep(0.18, 0.85, openness));
+    return kTurfDepth * mix(vec3(0.76, 0.86, 0.80), vec3(1.07, 1.04, 0.95), smoothstep(0.18, 0.85, openness));
 }
