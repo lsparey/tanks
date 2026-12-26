@@ -31,19 +31,14 @@ runtime/build libraries.
   dust, and muzzle soot attached to the model through movement and aiming.
 - Projectiles, destructible crates, impacts, debris, smoke, shell trails, and
   short-lived explosion lighting.
-- Vulkan dynamic rendering, MSAA, instanced scenery, mesh LODs, GPU timings,
+- Vulkan dynamic rendering, HDR with temporal anti-aliasing, instanced scenery, mesh LODs, GPU timings,
   and temporally stabilized ray-query effects.
 - In-engine PNG screenshot capture for interactive and automated use.
 
-See [PLAN.md](PLAN.md) for the completed-feature index and possible future
-improvements. Links to `docs/*.md` throughout this README point to local
-working notes (measurements, previews, raw data) that are gitignored and not
-committed; regenerate them with `tools/` and the test suite. PLAN.md's
-"Reference material" section keeps the conclusions and research references
-that would otherwise only live there — including the
-[tree-rendering guide](docs/TREE_RENDERING.md), which covers crown geometry,
-threaded loading, progressive LOD, wind, shadows, measured costs and
-validation.
+See [BACKLOG.md](BACKLOG.md) for the current state and what could come next.
+Links to `docs/archive/` point to local working notes that are gitignored and not
+in the repository; the tracked design history is in
+[archive/PLAN-2026-09.md](archive/PLAN-2026-09.md).
 
 ## Tree LOD measurements
 
@@ -125,41 +120,7 @@ and landscape from 22.37 to 18.22 ms: about 20–23% higher loop FPS. The defaul
 removed 75–79% of visible tree GPU cost, leaving only 1.2–1.5 ms of those passes
 to eliminate. Hidden-tree runs measured 19.01/16.65 ms respectively; shadow
 work remained around 7.1 ms. These are scene-specific measurements, not a
-guaranteed gain for every camera. See [local results and raw-log links](docs/TREE_LOD_LIMITS.md).
-
-## Rendering direction
-
-The broader goal is a more realistic-looking game using modern techniques
-suited to **Intel(R) Arc(tm) A370M Graphics (DG2)** and native Linux/Mesa Vulkan
-(the confirmed target GPU for shadow development). The
-[rendering roadmap](docs/RENDERING_ROADMAP.md) prioritises physically based
-materials, linear HDR, temporal image stability and measured ray/geometry
-budgets, followed by selective vegetation, lighting and reconstruction work.
-These are planned upgrades; the feature list above describes what runs today.
-
-Terrain erosion remains the immediate goal. Establish representative Release
-frame times and memory use before choosing quality defaults. Retain the accepted
-tree fidelity and roughly 5.3-second startup target; hardware support alone
-never establishes that an advanced effect fits the frame budget.
-
-## Next development goal
-
-The next planned overhaul is [hydraulic erosion terrain generation](docs/TERRAIN_EROSION_PLAN.md):
-connected landforms shaped by water and sediment, followed by drainage, rivers
-and lakes, ground materials and environment placement derived from the same
-data. The current terrain, water and non-tree scenery can be replaced. Existing
-tree geometry, density, progressive LOD, wind and soft shadows are preserved;
-tree placement will adapt to the new ground.
-
-The advanced generator is now the game default: seeded British landforms,
-hydraulic erosion, final drainage with substantial lakes (including
-equilibrium partial lakes), a refined 513-sample final surface, generated
-rock/moisture/sediment
-material fields shared by shading and placement, and footprint-aware
-spawn/route selection. The original quick heightmap remains available as
-`--terrain legacy`. Remaining work: wider startup/driving measurements, a
-memory cap, and continued material/texture art direction.
-See the [terrain plan](docs/TERRAIN_EROSION_PLAN.md) for the full status.
+guaranteed gain for every camera. See [local results and raw-log links](docs/archive/TREE_LOD_LIMITS.md).
 
 ## Requirements
 
@@ -178,8 +139,8 @@ is currently no raster-only fallback:
 - Sampler anisotropy and independent blending.
 
 The renderer automatically prefers a discrete GPU, then an integrated GPU,
-when more than one compatible device is available. It uses 4x MSAA where
-supported, falls back to 2x or 1x, and opens at 1280x720. The project has been
+when more than one compatible device is available. It opens at
+1280x720 and uses temporal anti-aliasing rather than MSAA. The project has been
 developed on Intel Raptor Lake integrated graphics and Intel Arc A370M with
 Mesa ANV. Other sufficiently capable Vulkan drivers should work but are not
 yet a regularly tested target. Tree batches use optional multi-draw indirect
@@ -269,7 +230,7 @@ Start the interactive prototype with:
 
 Runtime assets are resolved from the source tree, so the executable may also
 be launched from another working directory. Startup prints the selected GPU,
-ray-query support, and chosen MSAA sample count. Resize the window normally;
+and ray-query support. Resize the window normally;
 the swapchain and dependent render targets are recreated automatically.
 
 ### Controls
@@ -294,7 +255,10 @@ the swapchain and dependent render targets are recreated automatically.
 | `F8` | Toggle tree LOD; off forces full-detail bark and foliage |
 | `F9` | Toggle reflected-geometry rays; retain sky reflections |
 | `F12` | Save a PNG under `screenshots/` |
-| `Esc` | Quit |
+| `T` / `G` | Raise / lower shot power |
+| `V` | Arm a held power-up (match) |
+| `N` | Restart a finished match |
+| `Esc` | Pause menu: controls, graphics, help and quit |
 
 The mouse cursor is captured while the application is running. In free-camera
 mode, `Space` both raises the camera and fires because firing remains active.
@@ -308,9 +272,8 @@ unjittered gun-ray projection; it indicates direction, not a predicted hit or
 penetration chance. An out-of-view notice appears when that point leaves the
 screen. The camera label follows C and identifies fixed inspection views.
 
-Shells leave the barrel at 25 world units per second and follow a gentle
-ballistic arc: a level shot drops 0.15 units over 25 units of forward travel,
-and 0.6 units over 50. The reticle marks the barrel direction at 25 units;
+Shells leave the barrel at 4.5 to 45 world units per second depending on shot
+power, and follow a gentle ballistic arc. The reticle marks the barrel direction at 25 units;
 raise the gun to compensate for drop on longer shots.
 
 The top counter tracks destroyed crates, including crates crushed by driving.
@@ -319,9 +282,7 @@ the player's hull heading, and the gun direction. North is world +Z and east
 is +X. It is an objective map, without terrain, enemy spotting or line-of-sight
 simulation. Crate markers disappear when those crates are destroyed.
 
-The gun panel describes the existing single-shot controls. Health, ammunition
-inventory, reload timers and shell selection are not implemented and have no
-HUD indicators. H opens controls; F3 reveals FPS and F8/F9 rendering states.
+In a match, mirrored panels show each tank's health, fuel and shells. H opens controls; F3 reveals FPS and F8/F9 rendering states.
 The layout scales with the window, keeping the center clear for aiming.
 
 For a GPU-independent layout preview using the same geometry as the game:
@@ -368,7 +329,7 @@ The scenery breakdown separates tree bark, foliage depth, foliage lighting and
 other props. These are subsets of the reported scenery GPU time, not extra work
 to add to the total. For repeatable Release comparisons, use
 [`tools/benchmark_runtime.py`](tools/benchmark_runtime.py); see the
-[recorded terrain performance results](docs/TERRAIN_RUNTIME_PERFORMANCE.md).
+[recorded terrain performance results](docs/archive/TERRAIN_RUNTIME_PERFORMANCE.md).
 
 Counts are averages over the same CPU window. Draw calls are counted at the
 actual Vulkan draw sites, including the HUD; an instanced batch counts once.
@@ -403,23 +364,23 @@ For matched terrain comparisons, `--view terrain` uses a fixed world camera.
 `--terrain-resolution 257|513` selects the upgraded pipeline's playable grid;
 257 remains the default. The 513 option is experimental and can exceed the
 unchanged erosion step limit. It cannot be combined with `--terrain legacy`.
-See the [resolution comparison](docs/TERRAIN_RESOLUTION.md) for results.
+See the [resolution comparison](docs/archive/TERRAIN_RESOLUTION.md) for results.
 
 `--terrain-refinement 2x` (alias `on`) builds a 513-sample final surface after
 the usual 257-sample erosion pass, with smoother channel banks; it is the
 advanced generator's default. `--terrain-refinement off` restores the raw
 257-sample surface and `4x` produces experimental 1025 final samples with a
 measured rendering cost. All retain 257-sample erosion. Compare the same seed
-and `--view terrain`; see the [refinement results](docs/TERRAIN_REFINEMENT.md)
-and the [513/1025 test procedure](docs/TERRAIN_REFINEMENT_4X.md).
+and `--view terrain`; see the [refinement results](docs/archive/TERRAIN_REFINEMENT.md)
+and the [513/1025 test procedure](docs/archive/TERRAIN_REFINEMENT_4X.md).
 
-`./build/tanks --menu` opens a terrain menu before the loading screen with two
+Plain `./build/tanks` opens a menu before the loading screen with two
 generators: the original fast heightmap and the advanced eroded terrain
 (selected by default). Choose a landform and seed and click **Start Game**.
 Click the landform to cycle it; click the seed to replace it, or use
 **Random**. Tab/arrow keys move focus, Enter activates a control, and Escape
 quits. Invalid seeds disable Start Game.
-See the [menu preview](docs/terrain-menu.png).
+See the [menu preview](docs/archive/terrain-menu.png).
 
 The menu's **SOUND** toggle enables sound effects: a two-layer engine sound
 modelled on the Challenger 2's CV12 diesel (combustion drone plus a lagging
@@ -433,10 +394,9 @@ confirmation shot, and if no playback device exists the toggle stays off.
 The build also produces an `audio_probe` tool that plays each effect once,
 for auditioning the sounds without launching the game.
 
-**The menu only appears with `--menu`.** Plain `./build/tanks` starts the
-advanced generator directly; `./build/tanks --terrain legacy` starts the
-original quick heightmap instead (`drained-valley` is still accepted as the
-advanced generator's historical name).
+`--no-menu`, reference views, previews and screenshot runs skip the menu and load
+the advanced generator directly. `--terrain legacy` selects the original quick
+heightmap (`drained-valley` is still accepted as the advanced generator's old name).
 For normal play, prefer the optimized build:
 `./out/runtime-release/tanks --seed 7331`.
 The Debug build remains much slower because erosion runs at generation time.
@@ -453,13 +413,13 @@ gameplay queries use the same final ground and water.
 The new path uses the loaded tank's dimensions to select a dry spawn and route,
 then preserves that route during scenery placement. `--terrain-attempts 1..8`
 explicitly bounds seed selection (default 1); logs record both requested and
-selected seeds. See [terrain runtime notes](docs/TERRAIN_RUNTIME.md) for status,
+selected seeds. See [terrain runtime notes](docs/archive/TERRAIN_RUNTIME.md) for status,
 replay instructions and remaining acceptance work.
-See [British landforms](docs/BRITISH_LANDFORMS.md) for shape previews, measurements
+See [British landforms](docs/archive/BRITISH_LANDFORMS.md) for shape previews, measurements
 and Release build instructions. Biomes are deferred; the current palette,
 lighting and vegetation remain British summertime.
 
-The [visual target and reference board](docs/VISUAL_TARGET.md) describe the
+The [visual target and reference board](docs/archive/VISUAL_TARGET.md) describe the
 British countryside daylight palette and show the repeatable camera views.
 
 The refined tank is the default. For a matched comparison, run:
@@ -475,13 +435,11 @@ Handling is unchanged; individual wheel suspension is not implemented. See the
 [model editing notes](assets/models/README.md) for editable assets, regeneration,
 material groups, and current limitations.
 
-Run the twelve regression tests after building (requires `BUILD_TESTING=ON`,
-the default): terrain surfaces, macro terrain, hydraulic erosion, foliage
-LOD/wind, tree generation, tree meshes, voxel surfaces,
-CPU statistics, tank surfaces, model assets, running gear and weapon effects.
+Run the regression tests after building (requires `BUILD_TESTING=ON`,
+the default):
 
 ```bash
-ctest --test-dir build --output-on-failure
+ctest --test-dir build -j 8 --output-on-failure
 ```
 
 ## Tree shadow prototype
@@ -505,8 +463,9 @@ default and 1 is native.
 
 `--ray-quality low|medium|high` (or RAY QUALITY on the pause menu's Graphics
 page) picks the shadow/AO ray budget and tree-shadow refresh rate; medium is
-the default and high is the original budget. See PLAN.md's
-"Add scalable ray-tracing quality presets" for measured costs.
+the default and high is the original budget. See the
+[archived plan](archive/PLAN-2026-09.md#add-scalable-ray-tracing-quality-presets)
+for costs measured in September 2026.
 
 Press **F6** to switch between the two tree-shadow modes: contact-hardening
 PCSS shadow maps (the default) and fully ray-traced shadows, which trace the
@@ -537,8 +496,8 @@ The ray path and its history attachments remain available via F6.
 The filter reuses shared texels through texture gathers. Matched Arc A370M
 captures measured 11–14% less foliage-lighting GPU time and 5–6% less total
 GPU time, with at most two 8-bit colour levels of image difference outside the
-HUD. See [the filter measurements](docs/FOLIAGE_FILTER_PERFORMANCE.md).
-See [the redesign and validation notes](docs/SHADOW_REDESIGN.md).
+HUD. See [the filter measurements](docs/archive/FOLIAGE_FILTER_PERFORMANCE.md).
+See [the redesign and validation notes](docs/archive/SHADOW_REDESIGN.md).
 
 ## Automated screenshot capture
 

@@ -15,6 +15,6 @@ VP_VULKANINFO_*.json
 __pycache__/
 
 # Local working notes: measurements, previews, and raw data from
-# terrain/rendering experiments. Not committed — see PLAN.md's
-# "Reference material" section for the load-bearing conclusions.
+# terrain/rendering experiments. Not committed; see
+# archive/PLAN-2026-09.md, "Reference material", for the key conclusions.
 /docs/

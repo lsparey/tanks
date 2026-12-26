@@ -92,7 +92,7 @@ terrain, perspective and camouflage as distractions when comparing proportions.
 It is an inspection preview, not an in-game render or a replacement for testing
 the exported OBJ. A subdued depth-step outline helps distinguish fittings in
 these previews; it is not an in-game rendering effect. See the
-[inspection views](../../docs/VISUAL_TARGET.md#tank-geometry-checkpoint).
+[inspection views](../../docs/archive/VISUAL_TARGET.md#tank-geometry-checkpoint).
 The two isometric views show the roof/deck surface details; `--clay` uses
 neutral grey inspection materials and works with every view.
 
@@ -127,7 +127,7 @@ weathering from the new references are intentionally not copied.
 
 ## Realism roadmap and future asset work
 
-The [rendering roadmap](../../docs/RENDERING_ROADMAP.md) prioritises shared PBR
+The [rendering roadmap](../../docs/archive/RENDERING_ROADMAP.md) prioritises shared PBR
 materials and temporal stability before blanket mesh subdivision. The current
 material finishes are approximations; a future migration should map painted
 armour to dielectric coating, expose metal only where appropriate, and keep

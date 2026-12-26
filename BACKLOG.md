@@ -1,0 +1,198 @@
+# Backlog
+
+Reviewed 25 December 2026 at `9c9486d`. This is the only live planning document.
+It replaces `PLAN.md` and the working notes in `docs/`; the originals are in
+[archive/PLAN-2026-09.md](archive/PLAN-2026-09.md) (tracked) and `docs/archive/`
+(local only, gitignored).
+
+Items are candidates, not commitments. Remove an item when it ships; git history
+is the record of what was done.
+
+- **Size:** S = a session, M = a few sessions, L = a project of its own.
+- **Tier:** *Base* must fit the Arc A370M at 1280x720. *High* is for the optional
+  quality mode aimed at faster GPUs and may be slow on the A370M.
+- **Source:** *new* = proposed in this review; *carried* = open in the old notes.
+
+## Where the project stands
+
+**Works today.** A complete 1v1 turn-based duel (fuel, shot power, splash damage,
+front armour, six crate power-ups, three AI tiers, replayable matches, menus, HUD),
+plus free roam. An eroded terrain generator with lakes, material fields and
+playable spawns. PBR shading, linear HDR, TAA with upsampling, ray-traced or
+mapped shadows, and an experimental one-bounce GI module. The Debug build is clean
+and all 33 tests pass. Land and hazy hills continue past the play area
+(`TerrainSurround`; drawn only, with no collision or ray tracing).
+
+**Frame time: driver slowdown fixed.** Seed 7331, 1280x720, medium rays, 85% render
+scale, Arc A370M, 26 December. GPU ms per frame:
+
+| View | Before, Mesa 26.2.4 | Before, Mesa 26.0.3 | Now, either driver |
+| --- | --- | --- | --- |
+| Trees | 135 | 23 | 20 |
+| Landscape | 70 | 13 | 11 (26.2.4 only) |
+| Water | 237 | 13 | 10 |
+| Match spawn | 122 | 15 | 12 |
+| Trees, ray-traced shadows | not measured | not measured | 40 (26.2.4 only) |
+| Trees, `--gi` | 773 | not measured | 79 (26.2.4 only) |
+
+- **Cause:** `basic.frag` declared a ray query object in each trace function. From some
+  version after 26.0.8 and by 26.2.4, Mesa's Intel compiler spills hundreds of
+  registers once a shader holds three.
+- **Fix:** all traces share one ray query object. That alone recovers nearly all of the
+  time. One pipeline per surface (`Pipeline::Surface`) takes off another 6-12%.
+- Captures before and after match within run-to-run noise, including firing, blast,
+  splash, track marks, ray-traced shadows and GI.
+- **Measure with the screen unlocked.** GNOME limits windows to one frame a second
+  behind the lock screen, which shows up as one-second presentation stalls and
+  roughly doubled GPU times.
+- To compare drivers, unpack an older `mesa-vulkan-drivers` package without
+  installing it and set `VK_DRIVER_FILES` to an ICD file naming its
+  `libvulkan_intel.so` by absolute path.
+
+**Biggest visual gaps**, from captures at seeds 7331 and 42: crags read as brown patches on grass; the land outside the play area is bare; lakes look like flat mud; shrubs and boulders are smooth
+blobs. September captures look the same, so these are art gaps, not regressions.
+
+**Corrections to the old notes**
+
+- The old index listed the fence wait, ray presets and upscaling as open. All
+  three shipped. TLAS refit was tried and rejected.
+- Streams and channel carving are switched off in the game recipe; only lakes of
+  at least 100 m² remain. The notes describe streams as delivered.
+
+## Suggested order
+
+1. **P3, P1** - stop a slowdown recurring unseen, and report the driver regression.
+2. **T3** - ground materials: the largest visual gain now the world edge is gone.
+3. **R1-R3** - TAA quality, surface textures and environment light.
+4. **T4-T7** - landform character, rock, water and scenery.
+5. Everything else, by appetite.
+
+Material code now goes behind a `kSurface` branch in `basic.frag`, so one material's
+cost no longer lands on the others. Never give a trace its own ray query object.
+
+## Performance
+
+| ID | Item | Size | Tier | Source |
+| --- | --- | --- | --- | --- |
+| P1 | **Report the Mesa regression.** Worked around here. Reduce it to a small shader with three ray query objects, find the first bad version, and report it upstream. | S | Base | new |
+| P3 | **Performance check.** Script a few scenes that record GPU stages, driver version and shader spill counts, refuse to run when another process is using the GPU or the screen is locked, and compare with a stored baseline. Extend `tools/benchmark_runtime.py`; include match mode and sustained driving. | S | Base | new + carried |
+| P4 | **Separate ray pass at reduced resolution.** Trace shadow, AO and reflection rays outside material shading, then upsample using depth and normals. | L | Base | carried |
+| P5 | Shrink tree reflection proxies in the ray scene (0.1-1.7M triangles depending on view). | M | Base | carried |
+| P6 | Cut tree geometry cost: close-up bark, shadow-map passes, continuous LOD. Tree appearance is protected. | M | Base | carried |
+| P7 | Batch track marks (up to 256 draws) and short-lived effects, keeping smoke sorted. | S | Base | carried |
+| P8 | Reuse per-frame CPU storage for instances, foliage draws and ray instances. Low value now: visibility and recording take under 2 ms. | S | Base | carried |
+| P9 | Terrain chunk culling and LOD. Needed before T4 adds much geometry. | M | Base | carried |
+| P10 | GPU-driven culling and indirect draws, if P9 or T8 makes CPU selection a limit. | L | Base | carried |
+| P11 | Automatic dynamic resolution on top of the existing fixed render scale. | S | Base | carried |
+| P12 | Set and enforce a memory cap. Last observed GPU allocation was about 462 MiB, before terrain refinement. | S | Base | carried |
+| P13 | Uncapped present mode for benchmarking, so vsync does not hide gains. | S | Base | carried |
+| P14 | Generation speed: cache maps by seed and settings, or move erosion to compute. Loading takes 3.2-3.3 s on seed 7331 against a 5.3 s target, so only if T4 needs it. | M | Base | carried |
+
+## Terrain realism
+
+| ID | Item | Size | Tier | Source |
+| --- | --- | --- | --- | --- |
+| T3 | **Layered ground materials.** Replace the 512 px grass/gravel pairs with turf, dry grass, soil, mud, gravel and rock, each with height, normal and roughness, blended by height and driven by the existing rock, moisture and sediment fields. | L | Base | new + carried |
+| T4 | **Stronger landforms.** Hummocks, terracettes, ditches, sunken lanes, valley breaks and scree slopes at tank scale, so the ground offers cover and hull-down positions. | M | Base | new |
+| T5 | **Real rock faces.** Crags with visible strata, ledges and fallen blocks as geometry, in place of brown patches on smooth slopes. | M | Base | new |
+| T6 | **Convincing water.** Depth-based colour and clarity, wet banks, a soft shoreline, restrained foam and reeds. Check the honeycomb seen in distant reflections. | M | Base | new + carried |
+| T7 | **Replace the blob scenery.** Leafy bushes, bramble, bracken, and boulders with fractured faces and moss. | M | Base | new |
+| T8 | **Denser ground cover near the camera.** Varied tufts, meadow plants and leaf litter with a smooth distance fade instead of the 40-unit cutoff. Must not cost noticeable frame time. | M | Base | new + carried |
+| T9 | **Bring streams back.** Shallow fordable streams with proper banks. They were disabled for looking too narrow and appearing from nowhere; solve that first. | M | Base | carried |
+| T10 | **British field patterns.** Hedgerows, dry stone walls, gates, tracks and field boundaries. Adds scale, cover and landmarks. | L | Base | new |
+| T11 | Replace the bright orange boundary stripe with something that belongs in the landscape. | S | Base | new |
+| T12 | Finer erosion detail: a small-scale pass on the refined surface. Raising the whole erosion grid was tried and did not help. | M | Base | new |
+| T13 | Lasting ground damage: ruts, craters and flattened grass. Craters also affect collision, water and routes. | L | Base | carried |
+| T14 | Extended driving checks on generated maps, across seeds and landforms. | S | Base | carried |
+| T15 | Climate and biomes from temperature and rainfall. Deferred at Luke's request while British summer is refined. | L | Base | carried |
+| T16 | Dress the surrounding land: distant woods, hedgerows and field patterns. It is bare grass today, and trees and tufts stop near the old edge. | M | Base | new |
+| T17 | Let water reflect the surrounding hills. They are left out of the ray-traced scene, so lakes facing outwards reflect sky. | S | Base | new |
+
+## Rendering realism
+
+| ID | Item | Size | Tier | Source |
+| --- | --- | --- | --- | --- |
+| R1 | **Better TAA upsampling.** Jitter-aware reconstruction, sharper history sampling and variance clipping. Consider FSR if its native Linux path and licence suit. | M | Base | carried |
+| R2 | **Per-pixel surface textures.** Normal, roughness and metal maps for tank, rock, bark and crates instead of one value per material. | M | Base | carried |
+| R3 | **Directional environment light.** Filtered sky reflections by roughness, replacing the flat fill, so metal and wet ground read properly. | M | Base | carried |
+| R4 | **Grounded effects.** Dust, smoke and explosions that soften where they meet the ground, take light and match the surface below. | M | Base | carried |
+| R5 | Restrained bloom and colour grading. Fixed exposure stays the reference. | S | Base | carried |
+| R6 | Tank dirt and mud that build up from the ground driven over. | M | Base | carried |
+| R7 | Wheel and track motion vectors, so moving running gear does not smear. | S | Base | carried |
+| R8 | Wheels that follow the ground, visually only, with track sag and wheelspin as extras. No handling change. | M | Base | carried |
+| R9 | Destruction: scorched wreck, fire and smoke. The wreck is currently only tilted. | M | Base | new |
+| R10 | Impact marks on trees, rocks and crates. | S | Base | carried |
+| R11 | Independent leaf flutter; dust and cloud drift aligned with the wind. | S | Base | carried |
+| R12 | Ray-traced tree shadows that sway with the trees, and a check for grain in motion. | M | High | carried |
+| R13 | **Full GI mode.** Extend the `--gi` module with denoising and textured hits. Do not strip it. | L | High | carried |
+| R14 | Cached light probes, if indirect light still looks wrong on base hardware after R3. | L | Base | carried |
+| R15 | Camera fixes where new landforms cause clipping. | S | Base | carried |
+| R16 | Time of day, weather and volumetric fog. | L | High | carried |
+
+## Gameplay and audio
+
+| ID | Item | Size | Source |
+| --- | --- | --- | --- |
+| G1 | Scale the explosion for damage and splash power-ups; both currently look like a normal hit. | S | carried |
+| G2 | Opponent engine sound. Only the player's tank has one. | S | carried |
+| G3 | Decide whether the opponent appears on the tactical map, always or once spotted. | S | carried |
+| G4 | Seed sweep for AI difficulty. Hard was only checked on two seeds. | S | carried |
+| G5 | Track noise from recorded samples. Synthesised clatter was rejected twice. | S | carried |
+| G6 | Ground-dependent grip and braking, once terrain changes settle. | M | carried |
+| G7 | Pushable crates and other moving props. | L | carried |
+| G8 | Trees that fall or break when hit. | L | carried |
+| G9 | Physics tuning panel, if a specific handling problem needs it. | S | carried |
+| G10 | Full suspension, jumping and rollover. | L | carried |
+| G11 | Real-time multiplayer. | L | carried |
+| G12 | Ruins, landmarks and more prop families, placed for navigation and cover. | M | carried |
+
+## Engineering
+
+| ID | Item | Size | Source |
+| --- | --- | --- | --- |
+| E1 | Split `Application.cpp` (5,848 lines) into scene setup, match control, effects and frame drawing. | L | new |
+| E2 | Run the build and the headless tests in CI. There is none today. | S | new |
+| E3 | Matched before/after captures for a fixed set of seeds and views, to catch visual regressions. | S | new |
+| E4 | Repeatable scripted gameplay for performance runs. | S | carried |
+
+## Constraints to respect
+
+- **Trees are protected:** shape, density, LOD, wind and soft shadows. Placement
+  may change.
+- **The sky is accepted.** Leave it alone unless a change saves frame time.
+- **Tank handling and cameras are settled.** No recoil zoom, shake, motion blur,
+  depth of field or automatic field-of-view changes.
+- **Setting:** lush green British summer. Grass is a rich yellow-green, matched to a
+  photo Luke supplied: on screen, green about 1.3-1.8x red and blue about 0.15x green
+  in linear light when sunlit. No straw or olive fields, and no minty green. Leaves share the
+  hue but stay darker than the grass.
+- **Startup:** about 5.3 s for a new map. Caches must not hide a slower first load.
+- **Ray queries in `basic.frag` are expensive even when never executed.** Adding
+  one behind a branch doubled fragment cost in September. Measure every addition.
+- **Material slots are nearly full:** 37 of 40 descriptor sets were in use in
+  September. T3 and R2 will need the pool enlarged.
+- **The HUD stays at native resolution** and readable through renderer changes.
+- Range comes from shot power, not gun elevation. High elevation with high power
+  leaves the map by design.
+
+## Tried and rejected
+
+Do not re-propose without new evidence.
+
+| Idea | Result |
+| --- | --- |
+| TLAS refit | Same cost as a rebuild at about 720 instances on the A370M |
+| Full 513 erosion grid | Costs much more and leaves the channel artefacts |
+| 1025-sample final surface | Works, but its rendering cost is too high for the default |
+| Plain PCF tree shadow maps | PCSS looked better at the same cost |
+| Sparse leaf proxies for ray-traced shadows | Lost the dappling; real leaf meshes replaced them |
+| Synthesised track clatter | Sounded like wind chimes, twice |
+| Recoil camera movement | Read as a zoom |
+| Specular-only wreck darkening | Invisible in play; needs geometry or colour |
+
+## Accepting visual or performance changes
+
+Record the problem, use the simplest technique that addresses it, and compare
+Release timings and matched captures before and after, on an idle GPU. Terrain
+changes must also pass the 16 fixed seeds, keep water and ground consistent, and
+leave both spawns connected.
