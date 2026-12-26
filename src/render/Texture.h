@@ -21,6 +21,12 @@ public:
                                uint32_t height, const std::vector<uint8_t>& rgba8, bool repeat,
                                std::optional<bool> repeatV = std::nullopt);
 
+    // A tiled 2D array with one layer per entry; all layers share one size.
+    // srgb: colour bytes are sRGB-encoded and sampled (and mipped) as linear.
+    static Texture arrayFromPixels(VulkanContext& ctx, CommandContext& commands, uint32_t width,
+                                   uint32_t height, const std::vector<const std::vector<uint8_t>*>& layers,
+                                   bool srgb);
+
     ~Texture();
     Texture(const Texture&) = delete;
     Texture& operator=(const Texture&) = delete;
@@ -32,6 +38,9 @@ public:
 
 private:
     Texture() = default;
+    static Texture create(VulkanContext& ctx, CommandContext& commands, uint32_t width, uint32_t height,
+                          const std::vector<const std::vector<uint8_t>*>& layers, bool array, bool srgb,
+                          bool repeatU, bool repeatV);
     void destroy();
 
     VulkanContext* ctx_ = nullptr;

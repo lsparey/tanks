@@ -141,6 +141,12 @@ add_executable(audio_probe tools/AudioProbe.cpp src/audio/AudioEngine.cpp)
 target_include_directories(audio_probe PRIVATE src ${MINIAUDIO_INCLUDE_DIR})
 target_link_libraries(audio_probe PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
 
+# Rebuilds assets/ground from source pictures; not needed to build or run the game.
+add_executable(prepare_ground_textures EXCLUDE_FROM_ALL
+    tools/PrepareGroundTextures.cpp src/scene/GroundMaterials.cpp)
+target_include_directories(prepare_ground_textures PRIVATE src ${Stb_INCLUDE_DIR})
+target_link_libraries(prepare_ground_textures PRIVATE glm::glm Threads::Threads)
+
 add_executable(tanks
     src/main.cpp
     src/audio/AudioEngine.cpp
@@ -167,7 +173,7 @@ add_executable(tanks
     src/render/ScreenshotWriter.cpp
     src/scene/Camera.cpp
     src/scene/InputManager.cpp
-    src/scene/GrassTextureGenerator.cpp
+    src/scene/GroundMaterials.cpp
     src/scene/RockTextureGenerator.cpp
     src/scene/TrackTextureGenerator.cpp
     src/scene/WaterGenerator.cpp
@@ -213,6 +219,11 @@ include(cmake/CompileShaders.cmake)
 compile_shaders(tanks basic.vert basic.frag tree_shadow.vert foliage_depth.frag hud.vert hud.frag tonemap.vert tonemap.frag taa_blend.frag)
 
 if(BUILD_TESTING)
+    add_executable(ground_material_test tests/GroundMaterialTest.cpp src/scene/GroundMaterials.cpp)
+    target_compile_definitions(ground_material_test PRIVATE ASSET_ROOT="${CMAKE_SOURCE_DIR}")
+    target_include_directories(ground_material_test PRIVATE src ${Stb_INCLUDE_DIR})
+    target_link_libraries(ground_material_test PRIVATE glm::glm Threads::Threads)
+    add_test(NAME ground_material COMMAND ground_material_test)
     add_executable(tree_shadow_cascades_test tests/TreeShadowCascadesTest.cpp)
     target_include_directories(tree_shadow_cascades_test PRIVATE src)
     target_link_libraries(tree_shadow_cascades_test PRIVATE glm::glm)

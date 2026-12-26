@@ -51,8 +51,11 @@ float smoothNoise(float x, float y, int wrapPeriod) {
 }
 
 // basePeriod is the desired tiling period at octave 0, in this call's own
-// (possibly pre-scaled) input space -- see GrassTextureGenerator.cpp's copy
-// of this function for the full reasoning.
+// (possibly pre-scaled) input space -- e.g. for fbm(x*0.05, y*0.05, 4,
+// size*0.05), each octave's lattice wraps at size*0.05*2^k, exactly where the
+// caller's x has advanced by `size`. That makes the texture loop with no
+// visible seam, whatever constant offset a caller adds to decorrelate two
+// calls (periodicity holds for any fixed offset).
 float fbm(float x, float y, int octaves, float basePeriod) {
     float sum = 0.0f;
     float amplitude = 0.5f;
@@ -128,14 +131,12 @@ std::vector<uint8_t> RockTextureGenerator::generate(uint32_t size, uint32_t vari
                                         : glm::mix(midGrey, lightGrey, (t - 0.5f) * 2.0f);
             color *= 0.6f;
 
-            // Sharp single-texel flecks -- see GrassTextureGenerator's copy
-            // of this for why: smoothNoise/fbm are smootherstep-interpolated
+            // Sharp single-texel flecks: smoothNoise/fbm are smootherstep-interpolated
             // between lattice points no matter how high their frequency
             // goes, so every layer above is soft by construction. The raw
             // (non-interpolated) hash lattice value used directly is the
             // one genuinely sharp signal, which is what actually reads as
-            // grit up close instead of a blur. A bit stronger/more frequent
-            // than grass's version -- gravel should look grittier than turf.
+            // grit up close instead of a blur.
             float fleck = hash(static_cast<int>(x) * 3 + static_cast<int>(variant) * 7919,
                                 static_cast<int>(y) * 5 + static_cast<int>(variant) * 104729);
             if (fleck > 0.86f) {

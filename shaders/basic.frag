@@ -53,25 +53,22 @@ layout(set = 0, binding = 2) uniform sampler2D environmentClouds;
 layout(set = 0, binding = 3) uniform sampler2DArray treeShadowMap;
 #include "tree_shadow_filter.glsl"
 
-// Four material textures: a "high" (grass) pair and a "low" (gravel) pair,
-// each pair patch-blended by a noise mask, with the high/low pair itself
-// then blended by world-space height -- see the heightBlend push constant
-// and Terrain's painting logic in main(). Only actually sampled/blended
-// when pc.heightBlend is nonzero (terrain); every other draw binds the same
-// plain texture into all four and these are simply never read.
-layout(set = 1, binding = 0) uniform sampler2D materialTexHighA;
-layout(set = 1, binding = 1) uniform sampler2D materialTexHighB;
-layout(set = 1, binding = 2) uniform sampler2D materialTexLowA;
-layout(set = 1, binding = 3) uniform sampler2D materialTexLowB;
+// Terrain materials (GroundMaterials), one array layer each: turf,
+// meadow, mud, soil, gravel, rock. Colour carries height in alpha; surface
+// carries the height gradient along world X/Z in RG and roughness in B.
+layout(set = 0, binding = 4) uniform sampler2DArray groundColourTex;
+layout(set = 0, binding = 5) uniform sampler2DArray groundSurfaceTex;
+// The draw's own texture. Terrain reads the ground arrays above instead.
+layout(set = 1, binding = 0) uniform sampler2D materialTex;
 // Terrain-only lookup generated once at startup. RG stores the two domain-
 // warp noise values; BA stores the grass/gravel patch masks. Other material
 // sets bind their regular texture here because their shader paths never read
 // this binding.
-layout(set = 1, binding = 4) uniform sampler2D terrainControlTex;
+layout(set = 1, binding = 1) uniform sampler2D terrainControlTex;
 // Generated ground classification for the upgraded terrain: R exposed rock,
 // G persistent moisture, B recent sediment/deposition. A is the enable flag:
 // 0 keeps legacy analytic height rules; 1 enables generated material fields.
-layout(set = 1, binding = 5) uniform sampler2D terrainFieldTex;
+layout(set = 1, binding = 2) uniform sampler2D terrainFieldTex;
 layout(set = 2, binding = 0) uniform accelerationStructureEXT sceneTLAS;
 layout(set = 3, binding = 0) uniform sampler2D historyShadow;
 // Independently-smoothed ray history: R canopy occlusion fraction (see
@@ -252,6 +249,22 @@ float interleavedGradientNoise(vec2 pixel) {
 }
 
 // Continuous value noise for terrain/material variation.
+vec4 groundColour(float layer, vec2 uv, vec2 dx, vec2 dy, float scale) {
+    return textureGrad(groundColourTex, vec3(uv * scale, layer), dx * scale, dy * scale);
+}
+
+// Height gradient (xy) and roughness (z).
+vec3 groundSurface(float layer, vec2 uv, vec2 dx, vec2 dy, float scale) {
+    vec3 s = textureGrad(groundSurfaceTex, vec3(uv * scale, layer), dx * scale, dy * scale).rgb;
+    return vec3(s.xy * 2.0 - 1.0, s.z);
+}
+
+// Coverage of material b over a: the higher surface wins inside a transition.
+// Always 0 at amount 0 and 1 at amount 1, whatever the heights.
+float heightMix(float a, float b, float amount, float softness) {
+    return smoothstep(-softness, softness, (b - a) * 0.5 + (amount * 2.0 - 1.0) * (0.5 + softness));
+}
+
 float hash21(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
     p += dot(p, p + 45.32);
@@ -646,7 +659,7 @@ vec3 skyRadiance(vec3 dir) {
 // instance's material class (AccelerationStructure::Instance::Material).
 // Deliberately coarse: a bounce's colour matters, its texture does not.
 // Terrain is taken as grass -- the grass texture's midGreen stop
-// (GrassTextureGenerator) -- since pasture dominates every map; soil and
+// (GroundMaterials) -- since pasture dominates every map; soil and
 // rock patches bounce a little too green as a result, which is invisible in
 // practice against the sun-lit direct term.
 vec3 indirectHitAlbedo(uint material) {
@@ -1000,47 +1013,25 @@ void main() {
         sampleUV += (terrainControl.rg - 0.5) * 0.6;
     }
 
-    vec4 texSample = texture(materialTexHighA, sampleUV);
+    // Implicit derivatives need uniform control flow; heightBlend is a push
+    // constant, so this branch is.
+    vec4 texSample = vec4(1.0);
+    if (heightBlend <= 0.5) texSample = texture(materialTex, sampleUV);
     vec3 texColor = texSample.rgb;
-    // Cheap per-pixel surface detail for terrain's diffuse lighting, derived
-    // straight from the albedo texture's own luminance gradient rather than
-    // a separate normal-map texture/descriptor slot -- terrain's UV already
-    // aligns 1:1 (uniform scale, no rotation) with world X/Z (see
-    // Terrain::buildMesh), so, like water's wave ripple below, the resulting
-    // perturbation can be added directly in world space without a tangent-
-    // space transform. Always sampled from materialTexHighA (the base grass
-    // texture) regardless of which material actually blends in at this
-    // pixel -- this is meant to read as fine micro-detail under lighting,
-    // not to exactly track the grass/gravel blend.
+    // Terrain's UV is world X/Z at a uniform scale, so the stored height
+    // gradients perturb the normal directly in world space.
     vec2 terrainBump = vec2(0.0);
-    float terrainRockiness = 0.0;
+    float terrainRoughness = 0.85;
     if (heightBlend > 0.5) {
-        // Terrain: within each zone (grass, gravel), patch-blend between two
-        // texture variants using a large-scale noise mask, so the ground
-        // reads as naturally varied -- patches of lusher/drier grass,
-        // lighter/darker gravel -- instead of one texture repeated
-        // everywhere. Two octaves per zone for a less obviously-round patch
-        // shape; independent noise (different frequency/offset) per zone so
-        // grass patches and gravel patches don't line up with each other or
-        // with the height-based zone boundary below.
+        // Two decisions per pixel: how bare the ground is (rockiness), and
+        // which two neighbouring layers show within the grass and within the
+        // bare ground. Independent patch masks keep the grass and gravel
+        // variation from lining up with each other or with the boundary.
         float grassPatch = terrainControl.b;
         float gravelPatch = terrainControl.a;
-        vec3 grassColor =
-            mix(texColor, texture(materialTexHighB, sampleUV).rgb, smoothstep(0.4, 0.6, grassPatch));
-        // The bump below reads height from the texture, not from the tint.
-        vec3 grassHeightColor = grassColor;
-        vec3 gravelColor = mix(texture(materialTexLowA, sampleUV).rgb, texture(materialTexLowB, sampleUV).rgb,
-                                smoothstep(0.4, 0.6, gravelPatch));
-        // Height gradients must compare raw texture samples. Sediment and mud
-        // colour tints below must not introduce a false normal tilt.
-        vec3 gravelHeightColor = gravelColor;
-        // Fresh deposits read as warmer, sandier silt than the parent gravel.
-        gravelColor = mix(gravelColor, gravelColor * vec3(1.08, 1.0, 0.82),
-                          terrainFields.b * fieldsOn);
         // The innermost bank strip (moisture saturates within ~0.6 m of the
-        // waterline) is trodden wet earth, not gravel: tint it dark mud.
+        // waterline) is trodden wet earth.
         float bankMud = smoothstep(0.82, 0.97, terrainFields.g) * fieldsOn;
-        gravelColor = mix(gravelColor, gravelColor * vec3(0.92, 0.74, 0.52), bankMud);
 
         // Fade to the low-point (gravel) blend in valleys. Center threshold
         // tuned against the heightmap's actual range (roughly -2.2..-4 on
@@ -1079,7 +1070,9 @@ void main() {
         blendCoverage = mix(blendCoverage, fieldCoverage, fieldsOn);
         float materialPattern =
             0.1 + valueNoise2D(fragWorldPos.xz * 0.9 + vec2(37.1, 214.6)) * 0.8;
-        float patternEdgeWidth = max(fwidth(materialPattern) * 1.5, 0.025);
+        // Wide enough nearby for the materials' own height to shape the edge.
+        float patternEdgeWidth = max(fwidth(materialPattern) * 1.5,
+                                     mix(0.14, 0.03, smoothstep(15.0, 60.0, currentViewDist)));
         float rockiness = smoothstep(materialPattern - patternEdgeWidth,
                                      materialPattern + patternEdgeWidth, blendCoverage);
         // Saturated lake beds and the inner bank are continuously bare mud.
@@ -1101,7 +1094,55 @@ void main() {
         float steepness = 1.0 - terrainNormal.y;
         float slopeRockiness = smoothstep(0.32, 0.62, steepness);
         rockiness = max(rockiness, slopeRockiness);
-        terrainRockiness = rockiness;
+
+        // Bare layers run mud, soil, gravel, rock, so any mix of them is a
+        // blend of two neighbours: crags break into scree, then soil, and bars
+        // of gravel sink into the mud at the waterline.
+        float loose = mix(smoothstep(0.3, 0.7, gravelPatch), smoothstep(0.05, 0.45, sedimentBar), fieldsOn);
+        float exposed = max(terrainFields.r * fieldsOn, slopeRockiness) + (gravelPatch - 0.5) * 0.4;
+        float bareKind = mix(1.0 + loose, 3.0, smoothstep(0.2, 0.65, exposed));
+        bareKind *= 1.0 - bankMud * (1.0 - 0.45 * loose);
+        float bareLayer = min(floor(bareKind), 2.0);
+        float bareMix = bareKind - bareLayer;
+        // Turf and meadow interleave in patches a couple of metres across, and
+        // the same noise bends the grass UVs so tufts never line up in rows.
+        vec2 grassNoise = vec2(valueNoise2D(fragWorldPos.xz * 0.43 + vec2(7.3, 91.2)),
+                               valueNoise2D(fragWorldPos.xz * 0.37 + vec2(55.9, 23.4))) - 0.5;
+        float grassMix = smoothstep(0.35, 0.65, grassPatch + grassNoise.x * 0.45);
+
+        // Different tile sizes keep two layers from repeating in step. Take the
+        // derivatives before branching on what this pixel needs.
+        vec2 uvDx = dFdx(sampleUV), uvDy = dFdy(sampleUV);
+        vec2 grassUV = sampleUV + grassNoise * 0.22;
+        vec2 grassDx = dFdx(grassUV), grassDy = dFdy(grassUV);
+        vec2 grassScale = vec2(1.5, 1.03);  // about 2 m and 3 m a tile
+        vec2 bareScale = vec2(bareLayer < 0.5 ? 0.61 : 1.0, bareLayer > 1.5 ? 0.57 : 1.0);
+        // Height decides which material shows inside a transition. Distant
+        // mips have lost their height, so blend plainly there.
+        float softness = mix(0.10, 0.60, smoothstep(12.0, 60.0, currentViewDist));
+        vec4 grass = vec4(0.0), bare = vec4(0.0);
+        if (rockiness < 0.999) {
+            if (grassMix < 0.999) grass = groundColour(0.0, grassUV, grassDx, grassDy, grassScale.x);
+            if (grassMix > 0.001) {
+                vec4 meadow = groundColour(1.0, grassUV, grassDx, grassDy, grassScale.y);
+                grassMix = heightMix(grass.a, meadow.a, grassMix, softness);
+                grass = mix(grass, meadow, grassMix);
+            }
+        }
+        if (rockiness > 0.001) {
+            if (bareMix < 0.999) bare = groundColour(2.0 + bareLayer, sampleUV, uvDx, uvDy, bareScale.x);
+            if (bareMix > 0.001) {
+                vec4 upper = groundColour(3.0 + bareLayer, sampleUV, uvDx, uvDy, bareScale.y);
+                bareMix = heightMix(bare.a, upper.a, bareMix, softness);
+                bare = mix(bare, upper, bareMix);
+            }
+            rockiness = heightMix(grass.a, bare.a, rockiness, softness);
+        }
+        vec3 grassColor = grass.rgb;
+        // Wet and drying patches of mud a few metres across, in world space so
+        // they never repeat.
+        float mudAmount = clamp(1.0 - bareKind, 0.0, 1.0);
+        bare.rgb *= mix(1.0, 0.72 + 0.56 * valueNoise2D(fragWorldPos.xz * 0.35 + vec2(61.7, 17.9)), mudAmount);
         // Field-scale turf colour: sunnier yellow-green on open and sloping
         // ground, deeper green in damp hollows, lush throughout. The control
         // map's broad warp noise and patch mask break the moisture field up so
@@ -1111,7 +1152,7 @@ void main() {
                              terrainFields.g * 0.5 * fieldsOn + min(terrainSlope, 0.6) * 0.2;
         grassColor *= mix(vec3(0.76, 0.86, 0.80), vec3(1.14, 1.05, 0.95),
                           smoothstep(0.18, 0.85, turfOpenness));
-        texColor = mix(grassColor, gravelColor, rockiness);
+        texColor = mix(grassColor, bare.rgb * mix(0.90, 1.10, gravelPatch), rockiness);
 
         // Damp, low-lying ground: distinct from the low+steep gravel switch
         // above -- flat valley floors keep their grass/gravel texture but
@@ -1133,60 +1174,25 @@ void main() {
             texColor = mix(texColor, texColor * vec3(0.75, 0.88, 0.72), damp);
         }
 
-        const float kTerrainBumpTexelStep = 1.0 / 512.0;  // matches kTerrainTextureRes in Application.cpp
-        vec3 luminanceWeights = vec3(0.299, 0.587, 0.114);
-        // Follow the material visible at this point. Previously every pixel,
-        // including exposed gravel, used the first grass texture as height.
-        // Micro-bump is not resolvable in the distance. Nearby, sample only
-        // the dominant grass/rock pair away from the material boundary. In
-        // the narrow transition, calculate each material's gradient against
-        // its own centre colour before blending the gradients. Comparing a
-        // pure-material offset sample with the already mixed centre colour
-        // creates a large false height delta -- the visible ring that used
-        // to follow the grass/gravel boundary.
-        if (currentViewDist < 60.0) {
-            const float kBumpBlendStart = 0.35;
-            const float kBumpBlendEnd = 0.65;
-            vec2 grassBump = vec2(0.0);
-            vec2 gravelBump = vec2(0.0);
-
-            if (rockiness < kBumpBlendEnd) {
-                float patchBlend = smoothstep(0.4, 0.6, grassPatch);
-                vec3 bumpU = mix(texture(materialTexHighA,
-                                         sampleUV + vec2(kTerrainBumpTexelStep, 0.0)).rgb,
-                                 texture(materialTexHighB,
-                                         sampleUV + vec2(kTerrainBumpTexelStep, 0.0)).rgb,
-                                 patchBlend);
-                vec3 bumpV = mix(texture(materialTexHighA,
-                                         sampleUV + vec2(0.0, kTerrainBumpTexelStep)).rgb,
-                                 texture(materialTexHighB,
-                                         sampleUV + vec2(0.0, kTerrainBumpTexelStep)).rgb,
-                                 patchBlend);
-                float heightCenter = dot(grassHeightColor, luminanceWeights);
-                grassBump = vec2(dot(bumpU, luminanceWeights) - heightCenter,
-                                 dot(bumpV, luminanceWeights) - heightCenter) * 2.2;
-            }
-            if (rockiness > kBumpBlendStart) {
-                float patchBlend = smoothstep(0.4, 0.6, gravelPatch);
-                vec3 bumpU = mix(texture(materialTexLowA,
-                                         sampleUV + vec2(kTerrainBumpTexelStep, 0.0)).rgb,
-                                 texture(materialTexLowB,
-                                         sampleUV + vec2(kTerrainBumpTexelStep, 0.0)).rgb,
-                                 patchBlend);
-                vec3 bumpV = mix(texture(materialTexLowA,
-                                         sampleUV + vec2(0.0, kTerrainBumpTexelStep)).rgb,
-                                 texture(materialTexLowB,
-                                         sampleUV + vec2(0.0, kTerrainBumpTexelStep)).rgb,
-                                 patchBlend);
-                float heightCenter = dot(gravelHeightColor, luminanceWeights);
-                gravelBump = vec2(dot(bumpU, luminanceWeights) - heightCenter,
-                                  dot(bumpV, luminanceWeights) - heightCenter) * 5.0;
-            }
-
-            float bumpBlend = smoothstep(kBumpBlendStart, kBumpBlendEnd, rockiness);
-            terrainBump = mix(grassBump, gravelBump, bumpBlend);
-            // Saturated sediment softens the gravel's sharp micro-relief.
-            terrainBump *= mix(1.0, 0.2, bankMud);
+        // Fine relief is not resolvable in the distance, where each material
+        // keeps only its average roughness.
+        const float kDetailEnd = 60.0;
+        float bareRoughness = mix(0.52, 0.80, smoothstep(0.0, 1.0, bareKind));
+        terrainRoughness = mix(0.86, bareRoughness, rockiness);
+        if (currentViewDist < kDetailEnd) {
+            vec3 surface = vec3(0.0);
+            float grassWeight = 1.0 - rockiness;
+            if (grassWeight * (1.0 - grassMix) > 0.02)
+                surface += groundSurface(0.0, grassUV, grassDx, grassDy, grassScale.x) * grassWeight * (1.0 - grassMix);
+            if (grassWeight * grassMix > 0.02)
+                surface += groundSurface(1.0, grassUV, grassDx, grassDy, grassScale.y) * grassWeight * grassMix;
+            if (rockiness * (1.0 - bareMix) > 0.02)
+                surface += groundSurface(2.0 + bareLayer, sampleUV, uvDx, uvDy, bareScale.x) * rockiness * (1.0 - bareMix);
+            if (rockiness * bareMix > 0.02)
+                surface += groundSurface(3.0 + bareLayer, sampleUV, uvDx, uvDy, bareScale.y) * rockiness * bareMix;
+            float detail = 1.0 - smoothstep(kDetailEnd * 0.6, kDetailEnd, currentViewDist);
+            terrainBump = surface.xy * detail;
+            terrainRoughness = mix(terrainRoughness, clamp(surface.z, 0.3, 1.0), detail);
         }
     }
     // Shared PBR base parameters -- perceptual roughness, metalness, and
@@ -1205,15 +1211,12 @@ void main() {
     // any metal tinted by it look wrongly near-black) and not plain white.
     vec3 metalTint = vec3(1.0);
     if (isTerrain) {        // terrain: soil/grass/gravel
-        roughness = 0.85; f0Dielectric = 0.035;
-        // Field-driven response: exposed rock/gravel carries a broader
-        // mineral sheen than turf, and damp bank soil takes a wet-ground
-        // gloss with a slightly stronger Fresnel term -- the sun sheen you
-        // read on real mud at the waterline. Legacy terrain has zero fields
-        // (terrainFields.a = 0) and keeps only the rockiness term.
+        roughness = terrainRoughness; f0Dielectric = 0.035;
+        // Damp ground gets a slightly stronger Fresnel term and a gloss on top
+        // of its material's own roughness -- the sun sheen you read on real
+        // mud at the waterline. Legacy terrain has zero fields and stays dry.
         float wetGround = smoothstep(0.5, 1.0, terrainFields.g) * fieldsOn;
-        roughness = mix(roughness, 0.7, terrainRockiness * 0.6);
-        roughness = mix(roughness, 0.42, wetGround);
+        roughness = mix(roughness, min(roughness, 0.46), wetGround);
         f0Dielectric = mix(f0Dielectric, 0.05, wetGround);
     } else if (isLeaf) {                                   // foliage: waxy leaf sheen
         roughness = 0.55; f0Dielectric = 0.02;
@@ -1763,11 +1766,11 @@ void main() {
         if (abs(det) > 1e-6) {
             vec3 tangent = normalize((dpdx * duvdy.y - dpdy * duvdx.y) / det);
             vec3 bitangent = normalize((-dpdx * duvdy.x + dpdy * duvdx.x) / det);
-            vec2 texel = 1.0 / vec2(textureSize(materialTexHighA, 0));
+            vec2 texel = 1.0 / vec2(textureSize(materialTex, 0));
             vec3 lw = vec3(0.299, 0.587, 0.114);
             float h = dot(texColor, lw);
-            float hu = dot(texture(materialTexHighA, sampleUV + vec2(texel.x, 0.0)).rgb, lw);
-            float hv = dot(texture(materialTexHighA, sampleUV + vec2(0.0, texel.y)).rgb, lw);
+            float hu = dot(texture(materialTex, sampleUV + vec2(texel.x, 0.0)).rgb, lw);
+            float hv = dot(texture(materialTex, sampleUV + vec2(0.0, texel.y)).rgb, lw);
             float strength = rockMaterial ? 7.0 : 2.5;
             litNormal = normalize(litNormal - tangent * (hu - h) * strength -
                                   bitangent * (hv - h) * strength);

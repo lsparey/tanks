@@ -19,15 +19,11 @@
 // constant (including the model matrix/material flags); repeated static
 // geometry instead indexes a transform SSBO in set 0. Per-frame data
 // (view/proj/light) shares set 0 and is updated once per frame. Binding 2
-// in set 0 holds the shared environment cloud-density sampler. Set 1 is
-// four combined-image-sampler bindings for
-// whatever textures a given draw call wants: for terrain, a "high" pair
-// (two grass variants, patch-blended by a noise mask) and a "low" pair (two
-// gravel variants, likewise), with the high/low pair itself then blended by
-// world-space height via the heightBlend push constant -- see basic.frag.
-// Everything else just binds the same plain white 1x1 texture into all four
-// slots so their vertex colors are unaffected -- allocated via
-// allocateMaterialDescriptorSet.
+// in set 0 holds the shared environment cloud-density sampler, 3 the tree
+// shadow cascades, and 4-5 the ground material arrays that terrain blends
+// between. Set 1 is the draw's own texture plus the two whole-map lookups
+// only terrain reads; untextured draws bind a plain white 1x1 texture so
+// their vertex colors are unaffected (see allocateMaterialDescriptorSet).
 // Set 2 is a single acceleration-structure binding (the scene TLAS), read
 // by basic.frag via VK_KHR_ray_query for shadow rays. Its handle changes
 // every frame (SceneAccelerationStructure rebuilds in place per
@@ -279,15 +275,14 @@ public:
     VkBuffer foliageDrawBuffer(size_t frameIndex) const { return frameBuffers_[frameIndex].foliageDraws->handle(); }
     VkPipeline treeShadowHandle() const { return treeShadowPipeline_; }
     void updateTreeShadowDescriptor(VkImageView view, VkSampler sampler);
+    // The terrain's layered materials (GroundMaterials), as arrays.
+    void updateGroundDescriptor(const Texture& colour, const Texture& surface);
     VkPipeline foliageDepthHandle() const { return foliageDepthPipeline_; }
-    // highA/highB and lowA/lowB are only sampled/blended when a draw's
-    // PushConstants::heightBlend is nonzero (terrain). terrainControl is an
-    // optional fifth terrain-only lookup and terrainFields an optional sixth
-    // generated rock/moisture/sediment map; other sets fall back to highA.
-    VkDescriptorSet allocateMaterialDescriptorSet(const Texture& highA, const Texture& highB,
-                                                   const Texture& lowA, const Texture& lowB,
-                                                   const Texture* terrainControl = nullptr,
-                                                   const Texture* terrainFields = nullptr);
+    // terrainControl (UV warp and patch masks) and terrainFields (generated
+    // rock/moisture/sediment) are only read by terrain draws.
+    VkDescriptorSet allocateMaterialDescriptorSet(const Texture& material,
+                                                  const Texture* terrainControl = nullptr,
+                                                  const Texture* terrainFields = nullptr);
     void updateTLASDescriptor(size_t frameIndex, VkAccelerationStructureKHR tlas);
     void updateEnvironmentDescriptor(const Texture& clouds);
     void updateHistoryDescriptor(size_t frameIndex, VkImageView historyView, VkSampler historySampler,

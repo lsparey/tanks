@@ -8,7 +8,7 @@
 namespace {
 
 // Same hash/smoothNoise/fbm shape as the other tileable texture generators
-// (see GrassTextureGenerator, BarkTextureGenerator) -- each keeps its own
+// (see RockTextureGenerator, BarkTextureGenerator) -- each keeps its own
 // copy rather than sharing one, matching this codebase's convention of
 // small, self-contained generator files.
 int wrapLattice(int coord, int period) {

@@ -9,7 +9,7 @@
 namespace {
 
 // Same hash/smoothNoise/fbm shape used by the texture generators (see
-// GrassTextureGenerator.cpp) -- not tileable/periodic here since the
+// RockTextureGenerator.cpp) -- not tileable/periodic here since the
 // heightmap is a single finite grid, not a repeating texture, so there's no
 // wrapLattice step.
 float hashF(int x, int y) {

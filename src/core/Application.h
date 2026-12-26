@@ -302,10 +302,9 @@ private:
     Camera camera_;
 
     std::unique_ptr<HudRenderer> hud_;
-    std::unique_ptr<Texture> grassTextureA_;
-    std::unique_ptr<Texture> grassTextureB_;
-    std::unique_ptr<Texture> rockTextureA_;
-    std::unique_ptr<Texture> rockTextureB_;
+    // Layered ground materials (GroundMaterials), one array layer each.
+    std::unique_ptr<Texture> groundColourTexture_;
+    std::unique_ptr<Texture> groundSurfaceTexture_;
     // Whole-map RGBA lookup for terrain UV warp and material patch masks;
     // generated once so the fragment shader does not rebuild those six
     // procedural noise values for every covered pixel.

@@ -47,7 +47,7 @@ float smoothNoise(float x, float y, int wrapX, int wrapY) {
 }
 
 // basePeriodX/Y are the desired tiling periods at octave 0 -- see
-// GrassTextureGenerator.cpp for the full reasoning on why this makes the
+// RockTextureGenerator.cpp for the full reasoning on why this makes the
 // texture as a whole loop seamlessly under GL_REPEAT.
 float fbm(float x, float y, int octaves, float basePeriodX, float basePeriodY) {
     float sum = 0.0f;

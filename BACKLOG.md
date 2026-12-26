@@ -20,8 +20,10 @@ front armour, six crate power-ups, three AI tiers, replayable matches, menus, HU
 plus free roam. An eroded terrain generator with lakes, material fields and
 playable spawns. PBR shading, linear HDR, TAA with upsampling, ray-traced or
 mapped shadows, and an experimental one-bounce GI module. The Debug build is clean
-and all 34 tests pass. Land and hazy hills continue past the play area
-(`TerrainSurround`; drawn only, with no collision or ray tracing).
+and all 35 tests pass. Land and hazy hills continue past the play area
+(`TerrainSurround`; drawn only, with no collision or ray tracing). The ground blends
+turf, meadow, mud, soil, gravel and rock by height (`GroundMaterials`), from pictures
+in `assets/ground` made by an image model and prepared by `prepare_ground_textures`.
 
 **Frame time: driver slowdown fixed.** Seed 7331, 1280x720, medium rays, 85% render
 scale, Arc A370M, 26 December. GPU ms per frame:
@@ -51,7 +53,7 @@ scale, Arc A370M, 26 December. GPU ms per frame:
   installing it and set `VK_DRIVER_FILES` to an ICD file naming its
   `libvulkan_intel.so` by absolute path.
 
-**Biggest visual gaps**, from captures at seeds 7331 and 42: crags read as brown patches on grass; the land outside the play area is bare; lakes look like flat mud; shrubs and boulders are smooth
+**Biggest visual gaps**, from captures at seeds 7331 and 42: crags have real stone texture but no shape of their own; the land outside the play area is bare; lakes look like flat mud; shrubs and boulders are smooth
 blobs. September captures look the same, so these are art gaps, not regressions.
 
 **Corrections to the old notes**
@@ -64,10 +66,9 @@ blobs. September captures look the same, so these are art gaps, not regressions.
 ## Suggested order
 
 1. **P1** - report the driver regression.
-2. **T3** - ground materials: the largest visual gain now the world edge is gone.
-3. **R1-R3** - TAA quality, surface textures and environment light.
-4. **T4-T7** - landform character, rock, water and scenery.
-5. Everything else, by appetite.
+2. **R1-R3** - TAA quality, surface textures and environment light.
+3. **T4-T7** - landform character, rock, water and scenery.
+4. Everything else, by appetite.
 
 Material code now goes behind a `kSurface` branch in `basic.frag`, so one material's
 cost no longer lands on the others. Never give a trace its own ray query object.
@@ -93,9 +94,8 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 
 | ID | Item | Size | Tier | Source |
 | --- | --- | --- | --- | --- |
-| T3 | **Layered ground materials.** Replace the 512 px grass/gravel pairs with turf, dry grass, soil, mud, gravel and rock, each with height, normal and roughness, blended by height and driven by the existing rock, moisture and sediment fields. | L | Base | new + carried |
 | T4 | **Stronger landforms.** Hummocks, terracettes, ditches, sunken lanes, valley breaks and scree slopes at tank scale, so the ground offers cover and hull-down positions. | M | Base | new |
-| T5 | **Real rock faces.** Crags with visible strata, ledges and fallen blocks as geometry, in place of brown patches on smooth slopes. | M | Base | new |
+| T5 | **Real rock faces.** Crags with visible strata, ledges and fallen blocks as geometry. Rock is still a flat texture projected from above, so it stretches on the steepest faces. | M | Base | new |
 | T6 | **Convincing water.** Depth-based colour and clarity, wet banks, a soft shoreline, restrained foam and reeds. Check the honeycomb seen in distant reflections. | M | Base | new + carried |
 | T7 | **Replace the blob scenery.** Leafy bushes, bramble, bracken, and boulders with fractured faces and moss. | M | Base | new |
 | T8 | **Denser ground cover near the camera.** Varied tufts, meadow plants and leaf litter with a smooth distance fade instead of the 40-unit cutoff. Must not cost noticeable frame time. | M | Base | new + carried |
@@ -165,13 +165,15 @@ cost no longer lands on the others. Never give a trace its own ray query object.
   depth of field or automatic field-of-view changes.
 - **Setting:** lush green British summer. Grass is a rich yellow-green, matched to a
   photo Luke supplied: on screen, green about 1.3-1.8x red and blue about 0.15x green
-  in linear light when sunlit. No straw or olive fields, and no minty green. Leaves share the
+  in linear light when sunlit. No straw or olive fields, and no minty green;
+  `ground_material_test` checks the ground textures for this. Leaves share the
   hue but stay darker than the grass.
 - **Startup:** about 5.3 s for a new map. Caches must not hide a slower first load.
 - **Ray queries in `basic.frag` are expensive even when never executed.** Adding
   one behind a branch doubled fragment cost in September. Measure every addition.
 - **Material slots are nearly full:** 37 of 40 descriptor sets were in use in
-  September. T3 and R2 will need the pool enlarged.
+  September. R2 will need the pool enlarged, or shared texture arrays bound once per
+  frame, as the ground materials do.
 - **The HUD stays at native resolution** and readable through renderer changes.
 - Range comes from shot power, not gun elevation. High elevation with high power
   leaves the map by design.

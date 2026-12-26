@@ -32,7 +32,7 @@
 #include "../scene/CloudTextureGenerator.h"
 #include "../scene/CollisionSystem.h"
 #include "../scene/CrateTextureGenerator.h"
-#include "../scene/GrassTextureGenerator.h"
+#include "../scene/GroundMaterials.h"
 #include "../scene/LeafTextureGenerator.h"
 #include "../scene/TreeGenerator.h"
 #include "../scene/MetalTextureGenerator.h"
@@ -458,6 +458,10 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     // run needs from it (spawns, footprint radius) is cached into member
     // fields there, so it never needs to be a class member itself.
     std::optional<TerrainPlayability::Result> legacyPlayability;
+    // Loaded alongside the terrain and tree builds; uploaded once those finish.
+    constexpr uint32_t kGroundTextureRes = GroundMaterials::kSize;
+    auto groundMaterials = std::async(std::launch::async, GroundMaterials::loadAll,
+                                      std::string(ASSET_ROOT) + "/assets/ground");
     auto terrainBuild = [&] {
         if (!valleyTerrain) {
             if (!matchEnabled) return TerrainGenerator::build(terrainSettings);
@@ -524,40 +528,11 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     }();
     presentLoadingProgress(0.10f);
 
-    // Both generators now offer 4 palette variants each (see
-    // GrassTextureGenerator/RockTextureGenerator); basic.frag's patch-blend
-    // painting only supports exactly one A/B pair per material, so rather
-    // than picking a fixed pair, randomly choose 2 distinct variants each
-    // run -- more variety across playthroughs without touching that
-    // blending logic.
-    std::mt19937 textureVariantRng(worldSeed_ ^ 0x107u);
-    auto pickTwoDistinct = [&](int count) {
-        std::uniform_int_distribution<int> dist(0, count - 1);
-        int a = dist(textureVariantRng);
-        int b = dist(textureVariantRng);
-        if (b == a) b = (b + 1) % count;
-        return std::pair<int, int>(a, b);
-    };
-    auto [grassVariantA, grassVariantB] = pickTwoDistinct(4);
-    auto [rockVariantA, rockVariantB] = pickTwoDistinct(4);
-
-    constexpr uint32_t kTerrainTextureRes = 512;
-    std::vector<uint8_t> grassPixelsA = GrassTextureGenerator::generate(kTerrainTextureRes, grassVariantA);
-    grassTextureA_ = std::make_unique<Texture>(Texture::fromPixels(
-        *context_, *commands_, kTerrainTextureRes, kTerrainTextureRes, grassPixelsA, /*repeat=*/true));
-    std::vector<uint8_t> grassPixelsB = GrassTextureGenerator::generate(kTerrainTextureRes, grassVariantB);
-    grassTextureB_ = std::make_unique<Texture>(Texture::fromPixels(
-        *context_, *commands_, kTerrainTextureRes, kTerrainTextureRes, grassPixelsB, /*repeat=*/true));
-    std::vector<uint8_t> rockPixelsA = RockTextureGenerator::generate(kTerrainTextureRes, rockVariantA);
-    rockTextureA_ = std::make_unique<Texture>(Texture::fromPixels(
-        *context_, *commands_, kTerrainTextureRes, kTerrainTextureRes, rockPixelsA, /*repeat=*/true));
-    std::vector<uint8_t> rockPixelsB = RockTextureGenerator::generate(kTerrainTextureRes, rockVariantB);
-    rockTextureB_ = std::make_unique<Texture>(Texture::fromPixels(
-        *context_, *commands_, kTerrainTextureRes, kTerrainTextureRes, rockPixelsB, /*repeat=*/true));
+    constexpr uint32_t kTerrainControlRes = 512;
     std::vector<uint8_t> terrainControlPixels =
-        generateTerrainControlPixels(kTerrainTextureRes, /*worldSize=*/180.0f);
+        generateTerrainControlPixels(kTerrainControlRes, /*worldSize=*/180.0f);
     terrainControlTexture_ = std::make_unique<Texture>(Texture::fromPixels(
-        *context_, *commands_, kTerrainTextureRes, kTerrainTextureRes, terrainControlPixels,
+        *context_, *commands_, kTerrainControlRes, kTerrainControlRes, terrainControlPixels,
         /*repeat=*/false));
     // Generated rock/moisture/sediment classification for the upgraded
     // terrain. Legacy terrain binds one neutral zero texel: alpha 0 keeps
@@ -567,7 +542,7 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     uint32_t terrainFieldRes = 1;
     if (terrainBuild.materials) {
         const auto& fields = *terrainBuild.materials;
-        terrainFieldRes = kTerrainTextureRes;
+        terrainFieldRes = kTerrainControlRes;
         terrainFieldPixels.assign(size_t(terrainFieldRes) * terrainFieldRes * 4, 0);
         auto encodeField = [](float value) {
             return static_cast<uint8_t>(std::lround(glm::clamp(value, 0.0f, 1.0f) * 255.0f));
@@ -652,39 +627,26 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     // as a thin bright line along the top of the wall.
     boundaryWallTexture_ = std::make_unique<Texture>(Texture::fromPixels(
         *context_, *commands_, 128, 128, boundaryWallPixels, /*repeat=*/true, /*repeatV=*/false));
-    // Terrain patch-blends grass A/B and gravel A/B, then blends that by
-    // height (see heightBlend in PushConstants/basic.frag), using the fifth
-    // control texture for its pre-baked UV warp and patch masks. Everything
-    // else binds a single texture into the albedo slots and lets Pipeline
-    // supply that same texture as the unused control-map fallback.
-    terrainMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(*grassTextureA_, *grassTextureB_,
-                                                                    *rockTextureA_, *rockTextureB_,
-                                                                    terrainControlTexture_.get(),
+    // Terrain draws read their materials from the ground arrays instead of a
+    // texture of their own.
+    terrainMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(*whiteTexture_, terrainControlTexture_.get(),
                                                                     terrainFieldTexture_.get());
-    trackMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(*trackTexture_, *trackTexture_,
-                                                                  *trackTexture_, *trackTexture_);
-    cloudMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(*cloudTexture_, *cloudTexture_,
-                                                                  *cloudTexture_, *cloudTexture_);
+    trackMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(*trackTexture_);
+    cloudMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(*cloudTexture_);
     // Bark/leaf/standalone-rock material sets are allocated per mesh
     // variant instead, alongside their textures -- see the tree/rock mesh
     // construction loops below (barkMaterialSets_/leafMaterialSets_/
     // rockMaterialSets_).
     for (size_t i = 0; i < crateTextures_.size(); ++i) {
         const Texture& crate = *crateTextures_[i];
-        crateMaterialSets_[i] = pipeline_->allocateMaterialDescriptorSet(crate, crate, crate, crate);
+        crateMaterialSets_[i] = pipeline_->allocateMaterialDescriptorSet(crate);
     }
-    whiteMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(*whiteTexture_, *whiteTexture_,
-                                                                  *whiteTexture_, *whiteTexture_);
-    camoMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(*camoTexture_, *camoTexture_,
-                                                                 *camoTexture_, *camoTexture_);
-    opponentCamoMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(
-        *opponentCamoTexture_, *opponentCamoTexture_, *opponentCamoTexture_, *opponentCamoTexture_);
-    metalMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(*metalTexture_, *metalTexture_,
-                                                                  *metalTexture_, *metalTexture_);
-    boundaryLineMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(
-        *boundaryLineTexture_, *boundaryLineTexture_, *boundaryLineTexture_, *boundaryLineTexture_);
-    boundaryWallMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(
-        *boundaryWallTexture_, *boundaryWallTexture_, *boundaryWallTexture_, *boundaryWallTexture_);
+    whiteMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(*whiteTexture_);
+    camoMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(*camoTexture_);
+    opponentCamoMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(*opponentCamoTexture_);
+    metalMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(*metalTexture_);
+    boundaryLineMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(*boundaryLineTexture_);
+    boundaryWallMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(*boundaryWallTexture_);
     presentLoadingProgress(0.15f);
 
     auto terrainStats = terrainBuild.statistics;
@@ -885,9 +847,7 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
             RockTextureGenerator::generate(128, static_cast<uint32_t>(i % kRockShadeCount));
         rockStandaloneTextures_.push_back(std::make_unique<Texture>(
             Texture::fromPixels(*context_, *commands_, 128, 128, rockPixels, /*repeat=*/true)));
-        rockMaterialSets_.push_back(pipeline_->allocateMaterialDescriptorSet(
-            *rockStandaloneTextures_.back(), *rockStandaloneTextures_.back(),
-            *rockStandaloneTextures_.back(), *rockStandaloneTextures_.back()));
+        rockMaterialSets_.push_back(pipeline_->allocateMaterialDescriptorSet(*rockStandaloneTextures_.back()));
     }
     // Pine, ash and oak each have two full summer crown variants. Generate
     // each skeleton once so bark, foliage and every LOD share its layout.
@@ -989,15 +949,13 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
         std::vector<uint8_t> barkPixels = BarkTextureGenerator::generate(128, i * 4u + barkPalette);
         barkTextures_.push_back(std::make_unique<Texture>(
             Texture::fromPixels(*context_, *commands_, 128, 128, barkPixels, /*repeat=*/true)));
-        barkMaterialSets_.push_back(pipeline_->allocateMaterialDescriptorSet(
-            *barkTextures_.back(), *barkTextures_.back(), *barkTextures_.back(), *barkTextures_.back()));
+        barkMaterialSets_.push_back(pipeline_->allocateMaterialDescriptorSet(*barkTextures_.back()));
 
         uint32_t leafPalette = species == TreeGenerator::Species::Pine ? 2u : 0u;
         std::vector<uint8_t> leafPixels = LeafTextureGenerator::generate(128, i * 4u + leafPalette);
         leafTextures_.push_back(std::make_unique<Texture>(
             Texture::fromPixels(*context_, *commands_, 128, 128, leafPixels, /*repeat=*/true)));
-        leafMaterialSets_.push_back(pipeline_->allocateMaterialDescriptorSet(
-            *leafTextures_.back(), *leafTextures_.back(), *leafTextures_.back(), *leafTextures_.back()));
+        leafMaterialSets_.push_back(pipeline_->allocateMaterialDescriptorSet(*leafTextures_.back()));
         presentLoadingProgress(0.65f + static_cast<float>(i + 1) * (0.20f / kTreeVariantCount));
     }
     // Small bushes -- reuse the same leaf textures/material sets as tree
@@ -1024,7 +982,7 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     // rough grass has a lot more dark clumps mixed in than pale ones.
     // spawnGrassClumps assigns variants uniformly at random per tuft, so
     // this palette is what actually produces the map-wide variation.
-    // The bright end tracks GrassTextureGenerator's turf palettes: a
+    // The bright end tracks GroundMaterials' turf palettes: a
     // tuft may sit anywhere on the ground blend, so its albedo must not
     // exceed the brightest ground tone by much or it reads as a pale
     // mint-green star stuck onto the turf rather than growing out of it.
@@ -1056,6 +1014,21 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     // and palette with water reflections, independently of the mesh UVs.
     cloudDomeMesh_ =
         std::make_unique<Mesh>(Mesh::dome(*context_, *commands_, glm::vec3(1.0f), 0.25f));
+    // Turf, meadow, mud, soil, gravel and rock, blended per pixel by basic.frag.
+    auto groundMaps = groundMaterials.get();
+    GroundMaterials::tint(groundMaps[GroundMaterials::Turf],
+                                  GroundMaterials::turfTint(worldSeed_));
+    std::vector<const std::vector<uint8_t>*> groundColour, groundSurface;
+    for (const auto& maps : groundMaps) {
+        groundColour.push_back(&maps.colour);
+        groundSurface.push_back(&maps.surface);
+    }
+    groundColourTexture_ = std::make_unique<Texture>(Texture::arrayFromPixels(
+        *context_, *commands_, kGroundTextureRes, kGroundTextureRes, groundColour, /*srgb=*/true));
+    groundSurfaceTexture_ = std::make_unique<Texture>(Texture::arrayFromPixels(
+        *context_, *commands_, kGroundTextureRes, kGroundTextureRes, groundSurface, /*srgb=*/false));
+    pipeline_->updateGroundDescriptor(*groundColourTexture_, *groundSurfaceTexture_);
+
     presentLoadingProgress(0.85f);
     auto placementStart = std::chrono::steady_clock::now();
     spawnBoxes();
@@ -1304,10 +1277,8 @@ void Application::cleanup() noexcept {
     trackTexture_.reset();
     terrainControlTexture_.reset();
     terrainFieldTexture_.reset();
-    rockTextureB_.reset();
-    rockTextureA_.reset();
-    grassTextureB_.reset();
-    grassTextureA_.reset();
+    groundSurfaceTexture_.reset();
+    groundColourTexture_.reset();
     hud_.reset();
     cloudDomeMesh_.reset();
     boundaryWallMesh_.reset();

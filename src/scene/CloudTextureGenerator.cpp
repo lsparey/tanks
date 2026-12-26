@@ -53,7 +53,7 @@ float smoothNoise(float x, float y, int wrapPeriod) {
 }
 
 // basePeriod is the desired tiling period at octave 0, in this call's own
-// (possibly pre-scaled) input space -- see GrassTextureGenerator.cpp's copy
+// (possibly pre-scaled) input space -- see RockTextureGenerator.cpp's copy
 // of this function for the full reasoning.
 float fbm(float x, float y, int octaves, float basePeriod) {
     float sum = 0.0f;

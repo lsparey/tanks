@@ -8,6 +8,7 @@
 #include "VulkanCheck.h"
 
 namespace {
+constexpr uint32_t kMaterialBindings = 3;  // per material set, see createMaterialSetLayout
 
 std::vector<char> readFile(const std::string& path) {
     std::ifstream file(path, std::ios::ate | std::ios::binary);
@@ -84,7 +85,7 @@ void Pipeline::updateFoliageDraws(size_t frameIndex, const std::vector<VkDrawInd
 }
 
 void Pipeline::createDescriptorSetLayout() {
-    VkDescriptorSetLayoutBinding bindings[4]{};
+    VkDescriptorSetLayoutBinding bindings[6]{};
     bindings[0].binding = 0;
     bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
     bindings[0].descriptorCount = 1;
@@ -100,9 +101,13 @@ void Pipeline::createDescriptorSetLayout() {
 
     VkDescriptorSetLayoutCreateInfo layoutInfo{};
     layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    bindings[3] = bindings[2];
-    bindings[3].binding = 3;
-    layoutInfo.bindingCount = 4;
+    // Sampled images: 2 clouds, 3 tree shadow cascades, 4 and 5 the ground
+    // material arrays (colour and surface).
+    for (uint32_t i = 3; i < 6; ++i) {
+        bindings[i] = bindings[2];
+        bindings[i].binding = i;
+    }
+    layoutInfo.bindingCount = 6;
     layoutInfo.pBindings = bindings;
 
     VK_CHECK(
@@ -110,13 +115,11 @@ void Pipeline::createDescriptorSetLayout() {
 }
 
 void Pipeline::createMaterialSetLayout() {
-    // Bindings 1-4 are only actually sampled by basic.frag when a draw's
-    // heightBlend push constant is nonzero (terrain); every other draw
-    // still needs a valid descriptor bound at each (Vulkan requires it even
-    // if the shader branch skips reading it), so callers bind highA into the
-    // terrain-control slot when they do not provide a dedicated lookup.
-    VkDescriptorSetLayoutBinding bindings[6]{};
-    for (uint32_t i = 0; i < 6; ++i) {
+    // Binding 0 is the draw's own texture. Bindings 1 and 2 are the terrain
+    // control and field maps, sampled only when heightBlend is nonzero; other
+    // draws still need a valid descriptor there, so they repeat binding 0.
+    VkDescriptorSetLayoutBinding bindings[kMaterialBindings]{};
+    for (uint32_t i = 0; i < kMaterialBindings; ++i) {
         bindings[i].binding = i;
         bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
         bindings[i].descriptorCount = 1;
@@ -125,7 +128,7 @@ void Pipeline::createMaterialSetLayout() {
 
     VkDescriptorSetLayoutCreateInfo layoutInfo{};
     layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    layoutInfo.bindingCount = 6;
+    layoutInfo.bindingCount = kMaterialBindings;
     layoutInfo.pBindings = bindings;
 
     VK_CHECK(vkCreateDescriptorSetLayout(ctx_.device(), &layoutInfo, nullptr, &materialSetLayout_));
@@ -183,10 +186,9 @@ void Pipeline::createDescriptorPoolAndSet() {
     poolSizes[0].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
     poolSizes[0].descriptorCount = kFrameSets;
     poolSizes[1].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    // Each material set has four albedo bindings plus the terrain-control
-    // and terrain-field lookups (see createMaterialSetLayout). Each history
-    // set carries two bindings (shadow/AO buffer, foliage-transmission).
-    poolSizes[1].descriptorCount = kMaxMaterialSets * 6 + kHistorySets * 2 + 2 * kFrameSets;
+    // Each history set carries two bindings (shadow/AO buffer,
+    // foliage-transmission) and each frame set four (createDescriptorSetLayout).
+    poolSizes[1].descriptorCount = kMaxMaterialSets * kMaterialBindings + kHistorySets * 2 + 4 * kFrameSets;
     poolSizes[2].type = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
     poolSizes[2].descriptorCount = kTLASSets;
     poolSizes[3].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
@@ -325,8 +327,24 @@ void Pipeline::updateEnvironmentDescriptor(const Texture& clouds) {
     }
 }
 
-VkDescriptorSet Pipeline::allocateMaterialDescriptorSet(const Texture& highA, const Texture& highB,
-                                                          const Texture& lowA, const Texture& lowB,
+void Pipeline::updateGroundDescriptor(const Texture& colour, const Texture& surface) {
+    const Texture* textures[2] = {&colour, &surface};
+    for (VkDescriptorSet set : descriptorSets_) {
+        for (uint32_t i = 0; i < 2; ++i) {
+            VkDescriptorImageInfo image{textures[i]->sampler(), textures[i]->view(),
+                                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+            VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+            write.dstSet = set;
+            write.dstBinding = 4 + i;
+            write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            write.descriptorCount = 1;
+            write.pImageInfo = &image;
+            vkUpdateDescriptorSets(ctx_.device(), 1, &write, 0, nullptr);
+        }
+    }
+}
+
+VkDescriptorSet Pipeline::allocateMaterialDescriptorSet(const Texture& material,
                                                           const Texture* terrainControl,
                                                           const Texture* terrainFields) {
     VkDescriptorSetAllocateInfo allocInfo{};
@@ -338,12 +356,11 @@ VkDescriptorSet Pipeline::allocateMaterialDescriptorSet(const Texture& highA, co
     VkDescriptorSet set;
     VK_CHECK(vkAllocateDescriptorSets(ctx_.device(), &allocInfo, &set));
 
-    const Texture* textures[6] = {&highA, &highB, &lowA, &lowB,
-                                  terrainControl ? terrainControl : &highA,
-                                  terrainFields ? terrainFields : &highA};
-    VkDescriptorImageInfo imageInfos[6]{};
-    VkWriteDescriptorSet writes[6]{};
-    for (uint32_t i = 0; i < 6; ++i) {
+    const Texture* textures[kMaterialBindings] = {&material, terrainControl ? terrainControl : &material,
+                                                  terrainFields ? terrainFields : &material};
+    VkDescriptorImageInfo imageInfos[kMaterialBindings]{};
+    VkWriteDescriptorSet writes[kMaterialBindings]{};
+    for (uint32_t i = 0; i < kMaterialBindings; ++i) {
         imageInfos[i].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         imageInfos[i].imageView = textures[i]->view();
         imageInfos[i].sampler = textures[i]->sampler();
@@ -357,7 +374,7 @@ VkDescriptorSet Pipeline::allocateMaterialDescriptorSet(const Texture& highA, co
         writes[i].pImageInfo = &imageInfos[i];
     }
 
-    vkUpdateDescriptorSets(ctx_.device(), 6, writes, 0, nullptr);
+    vkUpdateDescriptorSets(ctx_.device(), kMaterialBindings, writes, 0, nullptr);
     return set;
 }
 

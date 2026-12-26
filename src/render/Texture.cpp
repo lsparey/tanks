@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 #include <utility>
 
 #include "Buffer.h"
@@ -12,11 +13,32 @@
 Texture Texture::fromPixels(VulkanContext& ctx, CommandContext& commands, uint32_t width,
                              uint32_t height, const std::vector<uint8_t>& rgba8, bool repeat,
                              std::optional<bool> repeatV) {
-    VkDeviceSize imageSize = static_cast<VkDeviceSize>(width) * height * 4;
+    return create(ctx, commands, width, height, {&rgba8}, /*array=*/false, /*srgb=*/false, repeat, repeatV.value_or(repeat));
+}
+
+Texture Texture::arrayFromPixels(VulkanContext& ctx, CommandContext& commands, uint32_t width, uint32_t height,
+                                 const std::vector<const std::vector<uint8_t>*>& layers, bool srgb) {
+    return create(ctx, commands, width, height, layers, /*array=*/true, srgb, /*repeatU=*/true, /*repeatV=*/true);
+}
+
+Texture Texture::create(VulkanContext& ctx, CommandContext& commands, uint32_t width, uint32_t height,
+                        const std::vector<const std::vector<uint8_t>*>& layers, bool array, bool srgb,
+                        bool repeatU, bool repeatV) {
+    const VkFormat format = srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
+    const VkDeviceSize layerSize = static_cast<VkDeviceSize>(width) * height * 4;
+    const uint32_t layerCount = static_cast<uint32_t>(layers.size());
+    const VkDeviceSize imageSize = layerSize * layerCount;
+    std::vector<uint8_t> stacked;
+    if (layerCount > 1) stacked.reserve(imageSize);
+    for (const auto* layer : layers) {
+        if (layer->size() != layerSize) throw std::invalid_argument("texture layer has the wrong size");
+        if (layerCount > 1) stacked.insert(stacked.end(), layer->begin(), layer->end());
+    }
+    const std::vector<uint8_t>& pixels = layerCount > 1 ? stacked : *layers.at(0);
 
     Buffer staging(ctx, imageSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-    staging.copyData(rgba8.data(), imageSize);
+    staging.copyData(pixels.data(), imageSize);
 
     Texture tex;
     tex.ctx_ = &ctx;
@@ -36,8 +58,8 @@ Texture Texture::fromPixels(VulkanContext& ctx, CommandContext& commands, uint32
     imageInfo.imageType = VK_IMAGE_TYPE_2D;
     imageInfo.extent = {width, height, 1};
     imageInfo.mipLevels = mipLevels;
-    imageInfo.arrayLayers = 1;
-    imageInfo.format = VK_FORMAT_R8G8B8A8_UNORM;
+    imageInfo.arrayLayers = layerCount;
+    imageInfo.format = format;
     imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
     imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     imageInfo.usage =
@@ -69,7 +91,7 @@ Texture Texture::fromPixels(VulkanContext& ctx, CommandContext& commands, uint32
         barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         barrier.image = tex.image_;
-        barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, level, levelCount, 0, 1};
+        barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, level, levelCount, 0, layerCount};
         barrier.srcAccessMask = srcAccess;
         barrier.dstAccessMask = dstAccess;
         vkCmdPipelineBarrier(cmd, srcStage, dstStage, 0, 0, nullptr, 0, nullptr, 1, &barrier);
@@ -83,7 +105,7 @@ Texture Texture::fromPixels(VulkanContext& ctx, CommandContext& commands, uint32
                VK_PIPELINE_STAGE_TRANSFER_BIT, mipLevels);
 
     VkBufferImageCopy region{};
-    region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, layerCount};
     region.imageExtent = {width, height, 1};
     vkCmdCopyBufferToImage(cmd, staging.handle(), tex.image_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                             1, &region);
@@ -103,9 +125,9 @@ Texture Texture::fromPixels(VulkanContext& ctx, CommandContext& commands, uint32
         int32_t nextWidth = mipWidth > 1 ? mipWidth / 2 : 1;
         int32_t nextHeight = mipHeight > 1 ? mipHeight / 2 : 1;
         VkImageBlit blit{};
-        blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level - 1, 0, 1};
+        blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level - 1, 0, layerCount};
         blit.srcOffsets[1] = {mipWidth, mipHeight, 1};
-        blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1};
+        blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, layerCount};
         blit.dstOffsets[1] = {nextWidth, nextHeight, 1};
         vkCmdBlitImage(cmd, tex.image_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, tex.image_,
                         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_LINEAR);
@@ -130,14 +152,14 @@ Texture Texture::fromPixels(VulkanContext& ctx, CommandContext& commands, uint32
     VkImageViewCreateInfo viewInfo{};
     viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
     viewInfo.image = tex.image_;
-    viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
-    viewInfo.format = VK_FORMAT_R8G8B8A8_UNORM;
-    viewInfo.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, mipLevels, 0, 1};
+    viewInfo.viewType = array ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
+    viewInfo.format = format;
+    viewInfo.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, mipLevels, 0, layerCount};
     VK_CHECK(vkCreateImageView(ctx.device(), &viewInfo, nullptr, &tex.view_));
 
     VkSamplerAddressMode addressModeU =
-        repeat ? VK_SAMPLER_ADDRESS_MODE_REPEAT : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    VkSamplerAddressMode addressModeV = repeatV.value_or(repeat) ? VK_SAMPLER_ADDRESS_MODE_REPEAT
+        repeatU ? VK_SAMPLER_ADDRESS_MODE_REPEAT : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    VkSamplerAddressMode addressModeV = repeatV ? VK_SAMPLER_ADDRESS_MODE_REPEAT
                                                                   : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
 
     VkSamplerCreateInfo samplerInfo{};

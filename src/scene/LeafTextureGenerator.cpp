@@ -64,7 +64,7 @@ std::vector<uint8_t> LeafTextureGenerator::generate(uint32_t size, uint32_t vari
 
     // Four palettes so Application's small pool of tree variants doesn't all
     // share one identical canopy color. Warm yellow-greens with little blue,
-    // so the canopy belongs with GrassTextureGenerator's turf; leaves stay
+    // so the canopy belongs with GroundMaterials' turf; leaves stay
     // darker than the grass, as they are in the reference photo. The leaf
     // shading shifts them further towards green, so red sits high here.
     glm::vec3 darkGreen(0.058f, 0.103f, 0.023f);

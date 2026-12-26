@@ -4,9 +4,8 @@
 #include <vector>
 
 // Procedurally generates a foliage RGBA8 texture -- dense, high-frequency
-// mottled green speckle (denser than GrassTextureGenerator's blade pattern,
-// since this is meant to read as a mass of small leaves/needles up close on
-// a tree canopy) using the same hand-rolled tileable value noise as the
+// mottled green speckle (this is meant to read as a mass of small
+// leaves/needles up close on a tree canopy) using the same hand-rolled tileable value noise as the
 // other generators.
 //
 // `variant` selects both a different foliage color palette and a shifted
