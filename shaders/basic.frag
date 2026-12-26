@@ -650,7 +650,7 @@ vec3 skyRadiance(vec3 dir) {
 // rock patches bounce a little too green as a result, which is invisible in
 // practice against the sun-lit direct term.
 vec3 indirectHitAlbedo(uint material) {
-    if (material == 1u) return vec3(0.085, 0.19, 0.06);    // terrain (grass)
+    if (material == 1u) return vec3(0.105, 0.185, 0.035);  // terrain (grass)
     if (material == 2u) return vec3(0.06, 0.16, 0.045);    // foliage
     if (material == 3u) return vec3(0.14, 0.10, 0.07);     // bark
     if (material == 4u) return vec3(0.32, 0.31, 0.29);     // rock
@@ -1015,6 +1015,8 @@ void main() {
         float gravelPatch = terrainControl.a;
         vec3 grassColor =
             mix(texColor, texture(materialTexHighB, sampleUV).rgb, smoothstep(0.4, 0.6, grassPatch));
+        // The bump below reads height from the texture, not from the tint.
+        vec3 grassHeightColor = grassColor;
         vec3 gravelColor = mix(texture(materialTexLowA, sampleUV).rgb, texture(materialTexLowB, sampleUV).rgb,
                                 smoothstep(0.4, 0.6, gravelPatch));
         // Height gradients must compare raw texture samples. Sediment and mud
@@ -1088,6 +1090,15 @@ void main() {
         float slopeRockiness = smoothstep(0.32, 0.62, steepness);
         rockiness = max(rockiness, slopeRockiness);
         terrainRockiness = rockiness;
+        // Field-scale turf colour: sunnier yellow-green on open and sloping
+        // ground, deeper green in damp hollows, lush throughout. The control
+        // map's broad warp noise and patch mask break the moisture field up so
+        // it never reads as contours. Moisture is near zero away from water,
+        // so it only pulls towards the deeper end.
+        float turfOpenness = terrainControl.r * 0.45 + grassPatch * 0.55 -
+                             terrainFields.g * 0.5 * fieldsOn + min(terrainSlope, 0.6) * 0.2;
+        grassColor *= mix(vec3(0.76, 0.86, 0.80), vec3(1.14, 1.05, 0.95),
+                          smoothstep(0.18, 0.85, turfOpenness));
         texColor = mix(grassColor, gravelColor, rockiness);
 
         // Damp, low-lying ground: distinct from the low+steep gravel switch
@@ -1139,7 +1150,7 @@ void main() {
                                  texture(materialTexHighB,
                                          sampleUV + vec2(0.0, kTerrainBumpTexelStep)).rgb,
                                  patchBlend);
-                float heightCenter = dot(grassColor, luminanceWeights);
+                float heightCenter = dot(grassHeightColor, luminanceWeights);
                 grassBump = vec2(dot(bumpU, luminanceWeights) - heightCenter,
                                  dot(bumpV, luminanceWeights) - heightCenter) * 2.2;
             }

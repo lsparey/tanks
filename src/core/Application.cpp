@@ -1011,17 +1011,17 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     // rough grass has a lot more dark clumps mixed in than pale ones.
     // spawnGrassClumps assigns variants uniformly at random per tuft, so
     // this palette is what actually produces the map-wide variation.
-    // The bright end tracks GrassTextureGenerator's olive turf palettes: a
+    // The bright end tracks GrassTextureGenerator's turf palettes: a
     // tuft may sit anywhere on the ground blend, so its albedo must not
     // exceed the brightest ground tone by much or it reads as a pale
     // mint-green star stuck onto the turf rather than growing out of it.
     const std::array<glm::vec3, kTreeVariantCount> grassPalette = {
-        glm::vec3(0.07f, 0.13f, 0.045f),  // near-black moss
-        glm::vec3(0.10f, 0.19f, 0.07f),   // dark olive
-        glm::vec3(0.13f, 0.23f, 0.08f),   // dark green
-        glm::vec3(0.15f, 0.29f, 0.10f),   // medium green
-        glm::vec3(0.18f, 0.33f, 0.12f),   // lighter green
-        glm::vec3(0.26f, 0.30f, 0.11f),   // dry yellow-green
+        glm::vec3(0.067f, 0.118f, 0.029f),  // deep shaded green
+        glm::vec3(0.086f, 0.150f, 0.035f),  // dark green
+        glm::vec3(0.108f, 0.185f, 0.042f),  // mid green
+        glm::vec3(0.132f, 0.220f, 0.051f),  // fresh green
+        glm::vec3(0.160f, 0.252f, 0.061f),  // light green
+        glm::vec3(0.194f, 0.268f, 0.077f),  // sunny yellow-green
     };
     for (int i = 0; i < kTreeVariantCount; ++i) {
         grassClumpMeshes_.push_back(std::make_unique<Mesh>(
@@ -1033,7 +1033,7 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     // Mesh::reedClump carry their own brown.
     grassTuftVariants_ = static_cast<int>(grassClumpMeshes_.size());
     const glm::vec3 reedPalette[] = {
-        {0.09f, 0.17f, 0.07f}, {0.12f, 0.21f, 0.08f}, {0.16f, 0.23f, 0.09f},
+        {0.095f, 0.165f, 0.035f}, {0.125f, 0.205f, 0.042f}, {0.165f, 0.230f, 0.055f},
     };
     for (size_t i = 0; i < sizeof(reedPalette) / sizeof(reedPalette[0]); ++i) {
         grassClumpMeshes_.push_back(std::make_unique<Mesh>(

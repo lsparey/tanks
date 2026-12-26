@@ -79,32 +79,31 @@ std::vector<uint8_t> GrassTextureGenerator::generate(uint32_t size, uint32_t var
     std::vector<uint8_t> pixels(static_cast<size_t>(size) * size * 4);
 
     // Linear-albedo turf palettes (the texture is R8G8B8A8_UNORM, so these
-    // bytes are sampled as-is, not sRGB-decoded). Tuned by eye against the
-    // British-summertime target between two rejected endpoints: the original
-    // palettes (green up to ~4.6x red) tonemapped into a saturated cartoon
-    // green, while a strictly reflectance-measured olive (~1.5-2x red) lost
-    // the verdant look entirely. Green sits around 2.2-2.8x red here --
-    // clearly lush, but with enough red/yellow in it to stay grounded. Four
+    // bytes are sampled as-is, not sRGB-decoded). The target is lush British
+    // summer grass, matched to a photo Luke supplied: a rich yellow-green with
+    // very little blue (about 0.15x green in sun). Lushness comes from that low
+    // blue, not from starving red: green at 2.5x red displays as a minty
+    // cartoon green, while straw and olive tones lose the lush look. Four
     // related palettes retain natural patch variation when Application
     // chooses two to blend across the terrain each run.
-    glm::vec3 darkGreen(0.035f, 0.085f, 0.028f);
-    glm::vec3 midGreen(0.075f, 0.185f, 0.052f);
-    glm::vec3 lightGreen(0.125f, 0.275f, 0.085f);
+    glm::vec3 darkGreen(0.044f, 0.078f, 0.017f);
+    glm::vec3 midGreen(0.105f, 0.180f, 0.034f);
+    glm::vec3 lightGreen(0.176f, 0.285f, 0.058f);
     switch (variant % 4) {
-        case 1:  // mixed meadow -- warmer, drier, faintly straw-tinged
-            darkGreen = glm::vec3(0.045f, 0.090f, 0.026f);
-            midGreen = glm::vec3(0.095f, 0.175f, 0.045f);
-            lightGreen = glm::vec3(0.155f, 0.245f, 0.070f);
+        case 1:  // mixed meadow -- the sunniest, most yellow variant
+            darkGreen = glm::vec3(0.051f, 0.080f, 0.017f);
+            midGreen = glm::vec3(0.119f, 0.182f, 0.034f);
+            lightGreen = glm::vec3(0.196f, 0.285f, 0.058f);
             break;
-        case 2:  // shaded, cooler growth beneath trees and hedges
-            darkGreen = glm::vec3(0.028f, 0.070f, 0.034f);
-            midGreen = glm::vec3(0.055f, 0.145f, 0.062f);
-            lightGreen = glm::vec3(0.095f, 0.225f, 0.100f);
+        case 2:  // shaded, deeper growth beneath trees and hedges
+            darkGreen = glm::vec3(0.035f, 0.068f, 0.017f);
+            midGreen = glm::vec3(0.084f, 0.156f, 0.034f);
+            lightGreen = glm::vec3(0.141f, 0.250f, 0.058f);
             break;
         case 3:  // fresh pasture -- the greenest, lushest variant
-            darkGreen = glm::vec3(0.035f, 0.100f, 0.026f);
-            midGreen = glm::vec3(0.072f, 0.200f, 0.046f);
-            lightGreen = glm::vec3(0.120f, 0.295f, 0.075f);
+            darkGreen = glm::vec3(0.042f, 0.084f, 0.017f);
+            midGreen = glm::vec3(0.099f, 0.194f, 0.034f);
+            lightGreen = glm::vec3(0.165f, 0.305f, 0.058f);
             break;
         default:
             break;
