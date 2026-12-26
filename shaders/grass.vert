@@ -82,6 +82,29 @@ vec2 sway(vec2 xz, float time, float phase) {
     return vec2(0.8, 0.6) * (0.10 + 0.22 * gust + 0.07 * flutter);
 }
 
+// Meadow flowers, each made of two blades: one bends its five corners into a
+// flat head, the next is its stem. They use the first blades of a tile, which
+// are the last to thin out.
+const int kFlowerBlades = 72;
+const int kDaisy = 1, kButtercup = 2, kWhiteClover = 3, kRedClover = 4;
+
+// Which flower grows here, if any. Each kind keeps to drifts of its own.
+int flowerAt(vec2 xz, float roll) {
+    // Within a drift they bunch together, a metre or so at a time.
+    float bunchA = smoothstep(0.30, 0.72, valueNoise2D(xz * 0.85 + vec2(19.3, 71.9)));
+    float bunchB = smoothstep(0.30, 0.72, valueNoise2D(xz * 1.05 + vec2(64.7, 28.1)));
+    float buttercups = 0.95 * bunchA * smoothstep(0.44, 0.76, valueNoise2D(xz * 0.13 + vec2(12.7, 63.1)));
+    float daisies = 0.95 * bunchB * smoothstep(0.46, 0.76, valueNoise2D(xz * 0.17 + vec2(81.3, 5.9)));
+    float white = 0.70 * (1.0 - bunchA) * smoothstep(0.52, 0.80, valueNoise2D(xz * 0.21 + vec2(33.9, 47.7)));
+    float red = 0.60 * (1.0 - bunchB) * smoothstep(0.56, 0.82, valueNoise2D(xz * 0.19 + vec2(3.1, 98.3)));
+    // A few stragglers stand anywhere.
+    if ((roll -= buttercups + 0.012) < 0.0) return kButtercup;
+    if ((roll -= daisies + 0.012) < 0.0) return kDaisy;
+    if ((roll -= white + 0.006) < 0.0) return kWhiteClover;
+    if ((roll -= red) < 0.0) return kRedClover;
+    return 0;
+}
+
 void hide() {
     gl_Position = vec4(0.0, 0.0, -1.0, 1.0);
     fragNormal = fragRayNormal = vec3(0.0, 1.0, 0.0);
@@ -99,6 +122,20 @@ void main() {
     uint state = uint(tileId.x) * 73856093u ^ uint(tileId.y) * 19349663u ^ uint(blade) * 83492791u;
     nextRandom(state);
     vec2 xz = pc.tile.xy + vec2(random01(state), random01(state)) * pc.tile.z;
+    int flower = 0;
+    bool head = false;
+    if (blade < kFlowerBlades) {
+        // Both blades of a flower draw the same numbers.
+        uint pairState = uint(tileId.x) * 19349663u ^ uint(tileId.y) * 83492791u ^ uint(blade / 2) * 73856093u;
+        nextRandom(pairState);
+        vec2 at = pc.tile.xy + vec2(random01(pairState), random01(pairState)) * pc.tile.z;
+        flower = flowerAt(at, random01(pairState));
+        if (flower > 0) {
+            xz = at;
+            state = pairState;
+            head = (blade & 1) == 0;
+        }
+    }
     if (max(abs(xz.x), abs(xz.y)) > 0.5 * kTerrainWorldSize) { hide(); return; }
 
     // Blades thin out with distance in index order and shrink into the ground
@@ -138,6 +175,15 @@ void main() {
     float clump = smoothstep(0.62, 0.85, valueNoise2D(xz * 0.9 + vec2(31.0, 7.0)));
     float bladeHeight = mix(0.055, 0.12, meadow) * (1.0 + 0.9 * clump) * (0.6 + 0.8 * sizeRoll) *
                         (0.75 + 0.5 * valueNoise2D(xz * 1.7)) * mix(0.35, 1.0, grass) * grow;
+    // Seed heads stand above the longer grass.
+    bool seeding = flower == 0 && meadow > 0.35 && phase < 0.05 * meadow;
+    if (seeding) bladeHeight *= 1.55;
+    if (flower > 0) {
+        // Flowers reach the light just above the grass around them.
+        float stand = mix(0.062, 0.115, meadow) * (1.0 + 0.7 * clump);
+        bladeHeight = stand * (flower == kButtercup ? 1.35 : flower == kRedClover ? 1.2 : 1.0) *
+                      (0.85 + 0.4 * sizeRoll) * mix(0.35, 1.0, grass) * grow;
+    }
     float bent = flattened * 0.85;
     vec2 facing = vec2(cos(yaw), sin(yaw));
 
@@ -151,6 +197,11 @@ void main() {
 
     float t = corner < 2 ? 0.0 : corner < 4 ? 0.5 : 1.0;
     float taper = corner < 2 ? 1.0 : corner < 4 ? 0.75 : 0.0;
+    if (seeding) {
+        t = corner < 2 ? 0.0 : corner < 4 ? 0.74 : 1.0;
+        taper = corner < 2 ? 0.4 : corner < 4 ? 1.15 : 0.0;
+    }
+    if (flower > 0) taper *= 0.45;
     float edge = (corner & 1) == 0 ? -0.5 : 0.5;
     if (corner == 4) edge = 0.0;
 
@@ -177,19 +228,47 @@ void main() {
     // Paler towards the tip; basic.frag darkens the root by what shades it.
     colour *= mix(vec3(1.0), mix(vec3(0.85, 0.92, 0.85), vec3(1.18, 1.10, 0.95), t), near);
 
+    if (seeding) colour *= mix(vec3(1.0), vec3(1.18, 1.10, 1.45), smoothstep(0.3, 0.8, t) * near);
+
+    // The blade's own axes: across it, and along its curve towards the tip.
+    fragModelPos = vec3(side.x, 0.0, side.y);
+    fragTangent = vec3(0.0, 1.0 - bent * 0.8, 0.0) + vec3(now.x, 0.0, now.y) * 2.0 * t;
+    // How far up the blade, and how much single blades count here.
+    fragUV = vec2(t, near);
+    fragFoliageFade = vec4(0.0);
+    if (head) {
+        // The top of the stem, which is where every corner of the head hangs from.
+        vec3 tip = root + vec3(0.0, bladeHeight * (1.0 - bent * 0.8), 0.0);
+        vec3 centre = tip + vec3(now.x, 0.0, now.y) * bladeHeight;
+        // Facing the sky and a little towards the viewer, or it would be a line.
+        vec3 toEye = normalize(frame.cameraPos.xyz - centre);
+        vec3 up = normalize(vec3(facing.x * 0.30, 0.75, facing.y * 0.30) + toEye * 0.55);
+        vec3 right = normalize(cross(vec3(facing.y, 0.0, -facing.x), up)), forward = cross(up, right);
+        float full = flower == kDaisy ? 0.0135 : flower == kButtercup ? 0.0130 : 0.0120;
+        full *= (0.8 + 0.4 * shadeRoll) * grow;
+        // Below about a pixel across it stops shrinking and fades instead.
+        float radius = max(full, pc.view.x * eyeDistance * 0.75);
+        const float kAngles[5] = float[5](-2.199, -0.942, 2.827, 0.314, 1.571);
+        vec3 spoke = (right * cos(kAngles[corner]) + forward * sin(kAngles[corner])) * radius;
+        position = centre + spoke;
+        previous = tip + vec3(before.x, 0.0, before.y) * bladeHeight + spoke;
+        colour = mix(colour, flower == kDaisy ? vec3(0.50, 0.50, 0.47)
+                           : flower == kButtercup ? vec3(0.66, 0.44, 0.012)
+                           : flower == kWhiteClover ? vec3(0.44, 0.45, 0.33) : vec3(0.33, 0.10, 0.22),
+                     clamp(full * full / (radius * radius) * 1.3, 0.0, 1.0) * (1.0 - smoothstep(20.0, 34.0, dist)));
+        fragModelPos = right;
+        fragTangent = forward;
+        fragUV = vec2(1.0 + float(flower), near);
+        fragFoliageFade = vec4(centre, radius);
+    }
+
     gl_Position = frame.proj * frame.view * vec4(position, 1.0);
     fragNormal = groundNormal;
     fragColor = colour;
-    // How far up the blade, and how much single blades count here.
-    fragUV = vec2(t, near);
     fragWorldPos = position;
     fragPrevWorldPos = previous;
     // Rays start from the ground, so shadows and contact shading on the grass
     // are exactly those of the turf under it.
     fragRayWorldPos = root;
     fragRayNormal = groundNormal;
-    // The blade's own axes: across it, and along its curve towards the tip.
-    fragModelPos = vec3(side.x, 0.0, side.y);
-    fragTangent = vec3(0.0, 1.0 - bent * 0.8, 0.0) + vec3(now.x, 0.0, now.y) * 2.0 * t;
-    fragFoliageFade = vec4(0.0);
 }

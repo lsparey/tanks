@@ -100,7 +100,7 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 | T5 | **Finish the rock faces.** Broken ledges, side-projected stone and fallen blocks are done. Left: cliffs tall enough to be landmarks, which needs the ground itself to change, and rock faces on the hills outside the play area. | M | Base | new |
 | T6 | **Finish the water.** Colour, clarity, ripples, reflections and wet banks are done. Left: sunlight patterns on the bed, a bed that looks bent through the surface, floating plants, and wet banks on the original maps, which have no moisture data. | S | Base | new + carried |
 | T7 | **More kinds of plant**, such as bracken, to join the bushes, reeds (`PlantGeometry`) and boulders (`RockGeometry`), which are done. | M | Base | new |
-| T8 | **Plants among the grass.** Meadow flowers, clover, seed heads and leaf litter between the blades, which so far are all plain grass. Must not cost noticeable frame time. | S | Base | new + carried |
+| T8 | **Finish the plants among the grass.** Buttercups, daisies, clover and seed heads are done. Left: leaf litter under the trees, and taller plants such as docks and thistles. Must not cost noticeable frame time. | S | Base | new + carried |
 | T9 | **Bring streams back.** Shallow fordable streams with proper banks. They were disabled for looking too narrow and appearing from nowhere; solve that first. | M | Base | carried |
 | T10 | **British field patterns.** Hedgerows, dry stone walls, gates, tracks and field boundaries. Adds scale, cover and landmarks. | L | Base | new |
 | T11 | Dropped: the orange boundary stripe stays as it is, by choice (December 2026). | - | - | - |
@@ -179,6 +179,8 @@ cost no longer lands on the others. Never give a trace its own ray query object.
   the GPU reuses vertices, and the leaf depth and shadow passes read positions only.
   `foliage_depth.vert` and `basic.vert` must compute the same `gl_Position`, or leaves
   get holes.
+- **Flowers are grass blades** (`grass.vert`): the first 72 of each tile can pair up as a
+  head and its stem, so they add no geometry. `--view meadow` looks down at them.
 - **The land outside the map** (`Countryside`) is one mesh of hedges and woods, drawn only.
   `fields.glsl` paints the fields on the ground from the same layout, so change both
   together. `--view horizon` looks out from the boundary, the worst case for its cost.

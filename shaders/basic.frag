@@ -1879,7 +1879,9 @@ void main() {
         lighting += frame.sunColor.rgb * frame.sunColor.w * vec3(0.11, 0.13, 0.05) * bladeOpen * aoFactor;
     }
     if (kSurface == kSurfaceGrass) {
-        float up = fragUV.x, nearBlades = fragUV.y;
+        // Above 1 it is a flower head, not a blade; see grass.vert.
+        const bool petals = fragUV.x > 1.5;
+        float up = min(fragUV.x, 1.0), nearBlades = fragUV.y;
         bladeNormal = normalize(cross(fragModelPos, fragTangent));
         if (dot(bladeNormal, frame.cameraPos.xyz - fragWorldPos) < 0.0) bladeNormal = -bladeNormal;
         float facingSun = dot(bladeNormal, toLight);
@@ -1889,6 +1891,16 @@ void main() {
         float through = 0.75 * max(-facingSun, 0.0) * nearBlades;
         vec3 sun = frame.sunColor.rgb * frame.sunColor.w * shadowFactor * bladeOpen;
         lighting = ambientFill * mix(bladeOpen, 1.0, 0.35) + sun * (reflected + through * vec3(1.38, 1.38, 0.45));
+        if (petals) {
+            // Thin and pale, so light comes through whichever way it faces.
+            lighting = ambientFill + sun * mix(ground, 0.45 + 0.55 * max(facingSun, 0.0), nearBlades);
+            // Darker towards the middle, with a daisy's yellow eye.
+            float rim = distance(fragWorldPos, fragFoliageFade.xyz) / fragFoliageFade.w;
+            float detail = nearBlades * clamp(1.6 - 2.0 * fwidth(rim), 0.0, 1.0);
+            bool daisy = fragUV.x < 2.5;
+            albedo *= mix(1.0, daisy ? 1.0 : 0.72 + 0.40 * smoothstep(0.1, 0.8, rim), detail);
+            if (daisy) albedo = mix(albedo, vec3(0.60, 0.36, 0.015), detail * (1.0 - smoothstep(0.26, 0.40, rim)));
+        }
     }
 
     // Muzzle-flash/explosion point lights (see FrameUBO's dynamicLight*

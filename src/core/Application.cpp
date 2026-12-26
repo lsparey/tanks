@@ -2086,6 +2086,11 @@ void Application::applyReferenceCamera() {
         float x = boundaryHalfExtent_ - 2.0f;
         target = {x + 10.0f, terrain_->heightAt(x, 0.0f) + 2.2f, 5.0f};
         offset = {-10.0f, 0.8f, -5.0f};
+    } else if (referenceView_ == "meadow") {
+        // Down into the grass where a commander would look, for its plants.
+        glm::vec2 at = spawnXZ_ + glm::vec2(-6, 9);
+        target = {at.x, terrain_->heightAt(at.x, at.y), at.y};
+        offset = {-1.4f, 2.0f, -2.8f};
     } else if (referenceView_ == "crags") {
         // The most built-up rock face, from below and to one side.
         if (glm::length(cragDownhill_) > 0.5f) {

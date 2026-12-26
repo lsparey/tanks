@@ -160,12 +160,12 @@ int main(int argc, char** argv) {
                     throw std::runtime_error("--model requires original or refined");
                 originalTankModel = std::strcmp(argv[i], "original") == 0;
             } else if (std::strcmp(argv[i], "--view") == 0) {
-                if (++i >= argc) throw std::runtime_error("--view requires tank, tank-side, tank-front, tank-rear, tank-top, opponent, landscape, terrain, trees, props, rocks, crags, horizon, or water");
+                if (++i >= argc) throw std::runtime_error("--view requires tank, tank-side, tank-front, tank-rear, tank-top, opponent, landscape, terrain, trees, props, rocks, crags, horizon, meadow, or water");
                 view = argv[i];
                 if (view != "tank" && view != "tank-side" && view != "tank-front" &&
                     view != "tank-rear" && view != "tank-top" && view != "opponent" &&
                     view != "landscape" && view != "terrain" && view != "trees" &&
-                    view != "props" && view != "rocks" && view != "crags" && view != "horizon" && view != "water")
+                    view != "props" && view != "rocks" && view != "crags" && view != "horizon" && view != "meadow" && view != "water")
                     throw std::runtime_error("unknown reference view");
             }
         }
