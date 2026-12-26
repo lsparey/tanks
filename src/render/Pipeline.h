@@ -246,6 +246,24 @@ public:
     static_assert(offsetof(PushConstants, tankSurface) == 112);
     static_assert(sizeof(PushConstants) == 128);
 
+    // Every scene draw binds the pipeline for its surface. basic.frag is one
+    // source for all of them, fixed to a surface by specialization constant 0
+    // (values must match its kSurface constants) so each compiles only its own
+    // material code. Zero is the shader's unspecialised form and has no
+    // pipeline here.
+    enum class Surface {
+        TreeFoliage = 1,
+        Terrain,
+        Sky,
+        Water,
+        Tank,
+        Bark,
+        Rock,
+        Plant,
+        Prop,
+        Effects,
+    };
+
     Pipeline(VulkanContext& ctx, VkFormat colorFormat, VkFormat depthFormat, VkFormat historyFormat,
              VkFormat foliageHistoryFormat, VkFormat velocityFormat);
     ~Pipeline();
@@ -262,10 +280,6 @@ public:
     VkPipeline treeShadowHandle() const { return treeShadowPipeline_; }
     void updateTreeShadowDescriptor(VkImageView view, VkSampler sampler);
     VkPipeline foliageDepthHandle() const { return foliageDepthPipeline_; }
-    // gi selects the variant with basic.frag's kGlobalIllumination
-    // specialization constant set -- see Pipeline.cpp for why the indirect
-    // gather has to be compiled out of the default variant entirely.
-    VkPipeline foliageHandle(bool gi = false) const { return gi ? giFoliagePipeline_ : foliagePipeline_; }
     // highA/highB and lowA/lowB are only sampled/blended when a draw's
     // PushConstants::heightBlend is nonzero (terrain). terrainControl is an
     // optional fifth terrain-only lookup and terrainFields an optional sixth
@@ -279,8 +293,14 @@ public:
     void updateHistoryDescriptor(size_t frameIndex, VkImageView historyView, VkSampler historySampler,
                                   VkImageView foliageHistoryView, VkSampler foliageHistorySampler);
 
-    VkPipeline handle(bool gi = false) const { return gi ? giPipeline_ : pipeline_; }
-    VkPipeline effectsHandle() const { return effectsPipeline_; }
+    // gi selects the variant built from the GLOBAL_ILLUMINATION module -- see
+    // Pipeline.cpp for why the indirect gather has to be compiled out of the
+    // default variant entirely. Sky and Effects trace no rays, so both values
+    // return the same pipeline.
+    VkPipeline handle(Surface surface, bool gi) const {
+        return surfacePipelines_[gi && surface != Surface::Sky && surface != Surface::Effects]
+                                [static_cast<size_t>(surface)];
+    }
     VkPipelineLayout layout() const { return pipelineLayout_; }
     VkDescriptorSet descriptorSet(size_t frameIndex) const { return descriptorSets_[frameIndex]; }
     VkDescriptorSet tlasDescriptorSet(size_t frameIndex) const { return tlasDescriptorSets_[frameIndex]; }
@@ -307,8 +327,6 @@ private:
     VkDescriptorSetLayout historySetLayout_ = VK_NULL_HANDLE;
     VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
     VkPipeline treeShadowPipeline_ = VK_NULL_HANDLE;
-    VkPipeline pipeline_ = VK_NULL_HANDLE;
-    VkPipeline effectsPipeline_ = VK_NULL_HANDLE;
 
     // Host-written every frame, so one set per frame-in-flight slot: the CPU
     // can record frame N+1 while the GPU still reads frame N's copies.
@@ -316,11 +334,9 @@ private:
         std::unique_ptr<Buffer> uniform, instances, foliageDraws;
     };
     std::array<FrameBuffers, CommandContext::kFramesInFlight> frameBuffers_;
-    VkPipeline foliagePipeline_ = VK_NULL_HANDLE;
     VkPipeline foliageDepthPipeline_ = VK_NULL_HANDLE;
-    // One-bounce indirect lighting variants of pipeline_/foliagePipeline_.
-    VkPipeline giPipeline_ = VK_NULL_HANDLE;
-    VkPipeline giFoliagePipeline_ = VK_NULL_HANDLE;
+    // [default, one-bounce indirect lighting][Surface].
+    std::array<std::array<VkPipeline, static_cast<size_t>(Surface::Effects) + 1>, 2> surfacePipelines_{};
     VkDescriptorPool descriptorPool_ = VK_NULL_HANDLE;
     std::array<VkDescriptorSet, CommandContext::kFramesInFlight> descriptorSets_{};
     std::array<VkDescriptorSet, CommandContext::kFramesInFlight> tlasDescriptorSets_{};

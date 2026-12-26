@@ -4948,7 +4948,10 @@ void Application::drawFrame() {
     vkCmdSetScissor(frame.commandBuffer, 0, 1, &sceneScissor);
     VkRect2D scissor{{0, 0}, extent};
 
-    vkCmdBindPipeline(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_->handle(giPipelineActive()));
+    auto bindSurface = [&](Pipeline::Surface surface) {
+        vkCmdBindPipeline(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                          pipeline_->handle(surface, giPipelineActive()));
+    };
     VkDescriptorSet descriptorSet = pipeline_->descriptorSet(currentFrame_);
     vkCmdBindDescriptorSets(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
                              pipeline_->layout(), 0, 1, &descriptorSet, 0, nullptr);
@@ -4969,6 +4972,7 @@ void Application::drawFrame() {
     // make every shadow/AO/reflection ray falsely register it as an
     // occluder in every direction beyond its radius.
     constexpr float kSkyDomeRadius = 150.0f;
+    bindSurface(Pipeline::Surface::Sky);
     vkCmdBindDescriptorSets(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
                              pipeline_->layout(), 1, 1, &cloudMaterialSet_, 0, nullptr);
     Pipeline::PushConstants skyPc{};
@@ -4981,6 +4985,7 @@ void Application::drawFrame() {
                         &skyPc);
     cloudDomeMesh_->bindAndDraw(frame.commandBuffer);
 
+    bindSurface(Pipeline::Surface::Terrain);
     vkCmdBindDescriptorSets(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
                              pipeline_->layout(), 1, 1, &terrainMaterialSet_, 0, nullptr);
     Pipeline::PushConstants terrainPc{};
@@ -5001,6 +5006,7 @@ void Application::drawFrame() {
     // glowing flat regardless of time of day; its own texture alpha (see
     // BoundaryTextureGenerator::generateGroundLine) supplies the soft,
     // noise-roughened edge, so opacity stays at the default 1.0.
+    bindSurface(Pipeline::Surface::Prop);
     vkCmdBindDescriptorSets(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
                              pipeline_->layout(), 1, 1, &boundaryLineMaterialSet_, 0, nullptr);
     Pipeline::PushConstants boundaryLinePc{};
@@ -5041,6 +5047,7 @@ void Application::drawFrame() {
     // in WaterGenerator) does the shallow-to-deep tinting, texture is just
     // the shared plain white.
     if (waterMesh_) {
+        bindSurface(Pipeline::Surface::Water);
         Pipeline::PushConstants waterPc{};
         waterPc.model = glm::mat4(1.0f);
         waterPc.specularStrength = 0.5f;
@@ -5128,6 +5135,7 @@ void Application::drawFrame() {
             part.mesh->bindAndDrawInstanced(frame.commandBuffer, tankGearBatches[i].count, tankGearBatches[i].first);
         }
     };
+    bindSurface(Pipeline::Surface::Tank);
     drawTankParts(*tank_, camoMaterialSet_, gearBatches, /*tankIndex=*/0, playerDestroyed, playerTilt);
     if (hasOpponent_)
         drawTankParts(*opponentTank_, opponentCamoMaterialSet_, opponentGearBatches, /*tankIndex=*/1,
@@ -5135,6 +5143,7 @@ void Application::drawFrame() {
 
     // Each crate binds the material carrying its own power-up icon under
     // --match; free play's crates hold nothing and stay plain.
+    bindSurface(Pipeline::Surface::Prop);
     for (const auto& box : boxes_) {
         if (!box.alive) continue;
         size_t crateMaterial = matchEnabled_ ? static_cast<size_t>(box.powerUp) : kPlainCrateMaterial;
@@ -5154,6 +5163,7 @@ void Application::drawFrame() {
     // Mesh::treeBark/treeLeaves), and each LOD/variant group remains one
     // instanced draw. Bark and foliage consume the same transform batch so
     // their independently generated matching meshes stay aligned.
+    bindSurface(Pipeline::Surface::Bark);
     for (size_t group = 0; group < treeBatches.size(); ++group) {
         const InstanceBatch& batch = treeBatches[group];
         if (batch.count == 0) continue;
@@ -5182,7 +5192,8 @@ void Application::drawFrame() {
     // An opaque depth pass resolves foliage visibility before ray queries.
     // The lighting pass uses equal-depth testing and can reject hidden leaves early.
     uint32_t foliageTimestamp = 9;
-    for (VkPipeline foliagePass : {pipeline_->foliageDepthHandle(), pipeline_->foliageHandle(giPipelineActive())}) {
+    for (VkPipeline foliagePass : {pipeline_->foliageDepthHandle(),
+                                   pipeline_->handle(Pipeline::Surface::TreeFoliage, giPipelineActive())}) {
         vkCmdBindPipeline(frame.commandBuffer,VK_PIPELINE_BIND_POINT_GRAPHICS,foliagePass);
         for (size_t variant=0;variant<treeVariantCount;++variant) {
             const auto& batch=foliageBatches[variant];
@@ -5212,7 +5223,7 @@ void Application::drawFrame() {
         vkCmdWriteTimestamp2(frame.commandBuffer, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                              gpuTimestampPool_, timestampBase + foliageTimestamp++);
     }
-    vkCmdBindPipeline(frame.commandBuffer,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline_->handle(giPipelineActive()));
+    bindSurface(Pipeline::Surface::Rock);
 
     // Rocks: one culled, instanced draw per geometry/material/LOD group.
     for (size_t group = 0; group < rockBatches.size(); ++group) {
@@ -5251,6 +5262,7 @@ void Application::drawFrame() {
     }
 
     // Shrubs -- reuse leafMaterialSets_ (see their mesh creation comment).
+    bindSurface(Pipeline::Surface::Plant);
     for (size_t variant = 0; variant < shrubBatches.size(); ++variant) {
         const InstanceBatch& batch = shrubBatches[variant];
         if (batch.count == 0) continue;
@@ -5296,6 +5308,7 @@ void Application::drawFrame() {
     // a lit surface -- with its own texture alpha (see
     // BoundaryTextureGenerator::generateWall) supplying both the "mostly
     // transparent" base level and the fade-to-invisible-with-height curve.
+    bindSurface(Pipeline::Surface::Prop);
     vkCmdBindDescriptorSets(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
                              pipeline_->layout(), 1, 1, &boundaryWallMaterialSet_, 0, nullptr);
     Pipeline::PushConstants boundaryWallPc{};
@@ -5362,7 +5375,7 @@ void Application::drawFrame() {
     }
     // Weapon cards are drawn back-to-front after opaque effects. They keep
     // scene depth testing, without writing depth or temporal lighting history.
-    vkCmdBindPipeline(frame.commandBuffer,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline_->effectsHandle());
+    bindSurface(Pipeline::Surface::Effects);
     std::vector<const WeaponEffects::Smoke*> orderedSmoke;
     orderedSmoke.reserve(blastSmoke_.size());
     for (const auto& puff : blastSmoke_) orderedSmoke.push_back(&puff);
@@ -5399,7 +5412,6 @@ void Application::drawFrame() {
                             VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(pc),&pc);
         trackMarkMesh_->bindAndDraw(frame.commandBuffer);
     }
-    vkCmdBindPipeline(frame.commandBuffer,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline_->handle(giPipelineActive()));
     vkCmdWriteTimestamp2(frame.commandBuffer, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                          gpuTimestampPool_, timestampBase + 5);
 

@@ -3,10 +3,24 @@
 #extension GL_EXT_ray_query : require
 #extension GL_EXT_ray_tracing_position_fetch : require
 
-// Enabled only by the tree foliage lighting pipeline. Its material contract
-// lets the driver remove terrain, tank, water and effect paths at pipeline
-// creation; the leaf lighting, ray budgets and history remain shared below.
-layout(constant_id = 0) const bool kTreeFoliage = false;
+// Which surface this pipeline draws; values match Pipeline::Surface. Each
+// pipeline fixes it, so the driver removes every other material's code when
+// the pipeline is created, while lighting, ray budgets and history stay shared
+// below. Measured 6-12% faster per frame than one shader for every material on
+// the Arc A370M. kSurfaceAny reads the material from the push constants
+// instead; no pipeline in the game uses it.
+layout(constant_id = 0) const int kSurface = 0;
+const int kSurfaceAny = 0;
+const int kSurfaceTreeFoliage = 1;
+const int kSurfaceTerrain = 2;
+const int kSurfaceSky = 3;
+const int kSurfaceWater = 4;
+const int kSurfaceTank = 5;     // armour, tracks and barrel: material types 5-7
+const int kSurfaceBark = 6;
+const int kSurfaceRock = 7;
+const int kSurfacePlant = 8;    // shrubs and grass clumps: leaf shading, own rays
+const int kSurfaceProp = 9;     // material type 0, lit or unlit
+const int kSurfaceEffects = 10; // flash and smoke cards: material types 8-9
 // One-bounce indirect lighting compiled in (see traceIndirect). A
 // preprocessor define -- CompileShaders.cmake builds this file twice, the
 // second time as basic_gi.frag.spv with GLOBAL_ILLUMINATION set -- rather
@@ -105,12 +119,18 @@ layout(location = 2) out vec4 outRayHistory;
 // prevClip reprojection block, which this reuses.
 layout(location = 3) out vec2 outVelocity;
 
+// The one ray query object, shared by every trace below. They run one after
+// another, never nested, so each re-initialises it. Do not give a trace its own
+// object: once a shader holds three, Mesa 26.2 on Intel spills hundreds of
+// registers (water grows from 3,800 to 14,500 instructions), which made whole
+// frames 5-18 times slower than on Mesa 26.0.
+rayQueryEXT rayQuery;
+
 // Hard visibility test via a single ray query: 1.0 if nothing occludes the
 // path from `origin` toward `direction`, 0.0 if something does.
 // TerminateOnFirstHit since this is a boolean visibility test, not a
 // closest-hit lookup -- any hit at all means occluded.
 float traceShadow(vec3 origin, vec3 direction, float tMax, uint mask) {
-    rayQueryEXT rayQuery;
     rayQueryInitializeEXT(rayQuery, sceneTLAS, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT,
                            mask, origin, 0.001, direction, tMax);
     while (rayQueryProceedEXT(rayQuery)) {}
@@ -198,7 +218,6 @@ vec3 skyAmbientTint(vec3 n) {
 // Returns false on a miss, leaving the caller's existing fake sky/ground
 // gradient as the fallback.
 bool traceReflection(vec3 origin, vec3 direction, float tMax, out vec3 hitColor) {
-    rayQueryEXT rayQuery;
     // Solid scene objects plus the selected tree reflection representation.
     rayQueryInitializeEXT(rayQuery, sceneTLAS, gl_RayFlagsOpaqueEXT, 0x09, origin, 0.001, direction,
                            tMax);
@@ -686,7 +705,6 @@ vec3 traceIndirect(vec3 origin, vec3 normal, float seedBase, int sampleCount) {
         float u2 = fract(seedBase * 1.7320508076 + float(i) * 0.2360679775);
         vec3 dir = cosineSampleHemisphere(normal, u1, u2);
 
-        rayQueryEXT rayQuery;
         rayQueryInitializeEXT(rayQuery, sceneTLAS, gl_RayFlagsOpaqueEXT, 0x07u, origin, 0.001, dir,
                               kIndirectRange);
         while (rayQueryProceedEXT(rayQuery)) {}
@@ -840,18 +858,28 @@ vec2 computeScreenVelocity() {
 // past that start, not total distance, so it ramps in gradually rather
 // than jumping straight to its far-clip value at the start line.
 void main() {
-    // Matches Application's leafPc defaults; opacity remains per draw.
-    float materialType = kTreeFoliage ? 2.0 : pc.materialType;
-    float heightBlend = kTreeFoliage ? 0.0 : pc.heightBlend;
-    float unlit = kTreeFoliage ? 0.0 : pc.unlit;
-    float isDynamicObject = kTreeFoliage ? 0.0 : pc.isDynamicObject;
-    float bumpStrength = kTreeFoliage ? 0.0 : pc.bumpStrength;
-    float waveStrength = kTreeFoliage ? 0.0 : pc.waveStrength;
-    float reflectivity = kTreeFoliage ? 0.0 : pc.reflectivity;
+    // Each term is a constant in a specialised pipeline, so its branches fold.
+    const bool any = kSurface == kSurfaceAny;
+    float materialType = pc.materialType;
+    bool isEffect = any ? materialType > 7.5 && materialType < 9.5 : kSurface == kSurfaceEffects;
+    bool isSky = any ? materialType > 3.5 && materialType < 4.5 : kSurface == kSurfaceSky;
+    bool isTerrain = any ? materialType > 0.5 && materialType < 1.5 : kSurface == kSurfaceTerrain;
+    bool isLeaf = any ? materialType > 1.5 && materialType < 2.5
+                      : kSurface == kSurfaceTreeFoliage || kSurface == kSurfacePlant;
+    bool rockMaterial = any ? materialType > 2.5 && materialType < 3.5 : kSurface == kSurfaceRock;
+    bool tankMaterial = any ? materialType > 4.5 && materialType < 7.5 : kSurface == kSurfaceTank;
+    bool barkMaterial = any ? materialType > 9.5 && materialType < 10.5 : kSurface == kSurfaceBark;
+    bool isWater = any ? pc.waveStrength > 0.001 : kSurface == kSurfaceWater;
+    float heightBlend = any ? pc.heightBlend : isTerrain ? 1.0 : 0.0;
+    float unlit = any || kSurface == kSurfaceProp ? pc.unlit : 0.0;
+    float bumpStrength = any || kSurface == kSurfaceProp ? pc.bumpStrength : 0.0;
+    float isDynamicObject = any || kSurface == kSurfaceTank ? pc.isDynamicObject : 0.0;
+    float waveStrength = any || kSurface == kSurfaceWater ? pc.waveStrength : 0.0;
+    float reflectivity = any || kSurface == kSurfaceWater ? pc.reflectivity : 0.0;
 
     // Soft procedural weapon cards; all edges reach zero inside the quad.
     // The effects pipeline disables depth and history writes, but tests depth.
-    if (materialType > 7.5 && materialType < 9.5) {
+    if (isEffect) {
         vec2 p = fragUV * 2.0 - 1.0;
         float alpha;
         vec3 color;
@@ -917,7 +945,7 @@ void main() {
         outVelocity = vec2(0.0);
         return;
     }
-    if (materialType > 3.5 && materialType < 4.5) {
+    if (isSky) {
         vec3 direction = normalize(fragWorldPos - frame.cameraPos.xyz);
         outColor = vec4(skyColor(direction), 1.0);
         outShadowHistory = vec4(1.0, 1.0, length(fragWorldPos - frame.cameraPos.xyz), 0.0);
@@ -940,7 +968,7 @@ void main() {
     // island per face) that warping would visibly distort.
     vec2 sampleUV = fragUV;
     // Keep the terrain texture projection continuous in world space.
-    if (materialType > 0.5 && materialType < 1.5) {
+    if (isTerrain) {
         sampleUV = fragWorldPos.xz / 3.0;  // matches Terrain.cpp
     }
     vec4 terrainControl = vec4(0.0);
@@ -1138,17 +1166,13 @@ void main() {
             terrainBump *= mix(1.0, 0.2, bankMud);
         }
     }
-    bool tankMaterial = materialType > 4.5 && materialType < 7.5;
-    bool rockMaterial = materialType > 2.5 && materialType < 3.5;
-    bool barkMaterial = materialType > 9.5 && materialType < 10.5;
-    bool isLeaf = materialType > 1.5 && materialType < 2.5;
     // Shared PBR base parameters -- perceptual roughness, metalness, and
     // dielectric normal-incidence reflectance (F0). No per-pixel roughness/
     // metal texture exists yet (every TextureGenerator is base-colour-only),
     // so these are per-materialType constants, the same idiom already used
     // for the per-type specularStrength overrides further below. Tank parts
-    // overwrite these below once wear/dust/soot are known; water overwrites
-    // them once isWater is known.
+    // overwrite these below once wear/dust/soot are known, and water in its
+    // own block.
     float roughness = 0.55;      // generic/crates default
     float metalness = 0.0;
     float f0Dielectric = 0.04;
@@ -1157,7 +1181,7 @@ void main() {
     // the tank is deliberately darkened for wear/dust/soot, and would make
     // any metal tinted by it look wrongly near-black) and not plain white.
     vec3 metalTint = vec3(1.0);
-    if (materialType > 0.5 && materialType < 1.5) {        // terrain: soil/grass/gravel
+    if (isTerrain) {        // terrain: soil/grass/gravel
         roughness = 0.85; f0Dielectric = 0.035;
         // Field-driven response: exposed rock/gravel carries a broader
         // mineral sheen than turf, and damp bank soil takes a wet-ground
@@ -1178,7 +1202,7 @@ void main() {
     // Only tank colour channels carry baked edge distances. Natural stone
     // retains its authored tint, independently of geometric feature masks.
     vec3 albedo = tankMaterial ? texColor * 0.95 : fragColor * texColor;
-    if (((materialType > 1.5 && materialType < 2.5) || barkMaterial) && currentViewDist < 45.0) {
+    if ((isLeaf || barkMaterial) && currentViewDist < 45.0) {
         // Bark/leaf/shrub meshes are all authored with their ground contact
         // point at local y=0 (see Mesh::shrub/buildTreeBranch's comments),
         // so the raw model-space height doubles as "how close to the
@@ -1254,7 +1278,7 @@ void main() {
 
     // Ground scorch is part of the terrain material, not a hovering plane.
     // This follows every terrain triangle and adds no geometry or RT instances.
-    if (materialType > .5 && materialType < 1.5 && pc.isInstanced < .5) {
+    if (isTerrain && pc.isInstanced < .5) {
         float burn = 0.0;
         for (int i=0; i<int(frame.weaponEffects.x); ++i) {
             vec4 mark = frame.scorchPositionRadius[i];
@@ -1360,11 +1384,11 @@ void main() {
     // visually noisy enough geometry that the remaining ray-only effects
     // (solid-occluder shadows from terrain/tank onto leaves, contact AO
     // inside a crown) don't read at gameplay distance. Measured ~3.5ms of an
-    // 18ms foliage-lighting pass on the Arc A370M target. kTreeFoliage is a
+    // 18ms foliage-lighting pass on the Arc A370M target. kSurface is a
     // specialization constant, so the main pipeline compiles this away and
     // every other material's rays are untouched; the legacy ray mode (F6)
     // also keeps the full ray path for comparison.
-    bool foliageRaysSkipped = kTreeFoliage && frame.treeShadowParams.x > .5;
+    bool foliageRaysSkipped = kSurface == kSurfaceTreeFoliage && frame.treeShadowParams.x > .5;
     // Skip the ray queries entirely rather than just discarding their
     // result -- the point of the toggle is to measure/avoid their cost, not
     // just their visual effect.
@@ -1709,7 +1733,7 @@ void main() {
     // Opaque foliage blobs, bark and rocks still need fine surface relief. Build a
     // derivative tangent frame from their real UV mapping, then treat albedo
     // luminance as a compact height channel. Rock is intentionally stronger.
-    if ((materialType > 1.5 && materialType < 3.5) || barkMaterial) {
+    if (isLeaf || rockMaterial || barkMaterial) {
         vec3 dpdx = dFdx(fragWorldPos), dpdy = dFdy(fragWorldPos);
         vec2 duvdx = dFdx(sampleUV), duvdy = dFdy(sampleUV);
         float det = duvdx.x * duvdy.y - duvdx.y * duvdy.x;
@@ -1737,7 +1761,7 @@ void main() {
     vec3 ambientFill = giEnabled ? indirect
                                  : skyAmbientTint(litNormal) * frame.ambientColor.w * aoFactor;
     vec3 lighting = ambientFill + frame.sunColor.rgb * frame.sunColor.w * diffuse;
-    if (materialType > 1.5 && materialType < 2.5) {
+    if (isLeaf) {
         // Thin-leaf transmission: sunlight behind the surface produces a
         // warm green lift, while wrap lighting keeps solid canopy blobs from
         // developing unnaturally black hemispheres.
@@ -1798,9 +1822,9 @@ void main() {
     }
     // Stone has a broad, faint mineral response; foliage only a tiny waxy
     // sheen. Both remain much rougher than painted metal.
-    if (materialType > 2.5 && materialType < 3.5) specularStrength = 0.055;
+    if (rockMaterial) specularStrength = 0.055;
     else if (barkMaterial) specularStrength = 0.01;
-    else if (materialType > 1.5 && materialType < 2.5) specularStrength = 0.025;
+    else if (isLeaf) specularStrength = 0.025;
 
     vec3 viewDir = normalize(frame.cameraPos.xyz - fragWorldPos);
 
@@ -1817,7 +1841,6 @@ void main() {
     // Wave-crest foam coverage, accumulated from the interactive wave
     // sources below and applied to the final surface colour/alpha.
     float waterFoam = 0.0;
-    bool isWater = waveStrength > 0.001;
     if (isWater) {
         float t = frame.cameraPos.w;
         // Water UVs carry the generated per-vertex flow direction (water

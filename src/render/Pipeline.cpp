@@ -49,11 +49,9 @@ Pipeline::Pipeline(VulkanContext& ctx, VkFormat colorFormat, VkFormat depthForma
 Pipeline::~Pipeline() {
     if (treeShadowPipeline_) vkDestroyPipeline(ctx_.device(), treeShadowPipeline_, nullptr);
     if (foliageDepthPipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(ctx_.device(), foliageDepthPipeline_, nullptr);
-    if (foliagePipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(ctx_.device(), foliagePipeline_, nullptr);
-    if (giFoliagePipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(ctx_.device(), giFoliagePipeline_, nullptr);
-    if (giPipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(ctx_.device(), giPipeline_, nullptr);
-    if (effectsPipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(ctx_.device(), effectsPipeline_, nullptr);
-    if (pipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(ctx_.device(), pipeline_, nullptr);
+    for (const auto& variants : surfacePipelines_)
+        for (VkPipeline pipeline : variants)
+            if (pipeline != VK_NULL_HANDLE) vkDestroyPipeline(ctx_.device(), pipeline, nullptr);
     if (pipelineLayout_ != VK_NULL_HANDLE)
         vkDestroyPipelineLayout(ctx_.device(), pipelineLayout_, nullptr);
     if (descriptorPool_ != VK_NULL_HANDLE)
@@ -542,18 +540,30 @@ void Pipeline::createPipeline(VkFormat colorFormat, VkFormat depthFormat, VkForm
     pipelineInfo.pDynamicState = &dynamicState;
     pipelineInfo.layout = pipelineLayout_;
 
-    VK_CHECK(vkCreateGraphicsPipelines(ctx_.device(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr,
-                                        &pipeline_));
-
-    // Indirect-lighting variant: identical state, the GI fragment module.
-    // Measured on the Arc A370M, merely having the gather code present in
-    // the default shader (behind a branch that never ran, or behind a
-    // specialization constant fixed to false) doubled the cost of every
-    // fragment, so it lives in its own preprocessed module instead.
-    stages[1].module = giFragModule;
-    VK_CHECK(vkCreateGraphicsPipelines(ctx_.device(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr,
-                                        &giPipeline_));
-    stages[1].module = fragModule;
+    // One pipeline per surface (see Surface), 6-12% faster per frame on the Arc
+    // A370M than one shader covering every material.
+    //
+    // The indirect-lighting variants use the GI fragment module: merely having
+    // the gather code present in the default shader (behind a branch that
+    // never ran, or behind a specialization constant fixed to false) doubled
+    // the cost of every fragment, so it is preprocessed out instead.
+    auto createSurface = [&](Surface surface, bool gi) {
+        const int32_t surfaceId = static_cast<int32_t>(surface);
+        const VkSpecializationMapEntry entry{0, 0, sizeof(surfaceId)};
+        const VkSpecializationInfo specialization{1, &entry, sizeof(surfaceId), &surfaceId};
+        stages[1].module = gi ? giFragModule : fragModule;
+        stages[1].pSpecializationInfo = &specialization;
+        VK_CHECK(vkCreateGraphicsPipelines(ctx_.device(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr,
+                                            &surfacePipelines_[gi][static_cast<size_t>(surface)]));
+        stages[1].module = fragModule;
+        stages[1].pSpecializationInfo = nullptr;
+    };
+    createSurface(Surface::Sky, false);
+    for (Surface surface : {Surface::Terrain, Surface::Water, Surface::Tank, Surface::Bark, Surface::Rock,
+                            Surface::Plant, Surface::Prop}) {
+        createSurface(surface, false);
+        createSurface(surface, true);
+    }
 
     // Resolve the complementary LOD masks with a tiny depth-only shader.
     // Keeping discard out of the lighting shader preserves early depth rejection
@@ -573,20 +583,8 @@ void Pipeline::createPipeline(VkFormat colorFormat, VkFormat depthFormat, VkForm
     colorBlendAttachments[3] = velocityBlendAttachment;
     depthStencil.depthWriteEnable = VK_FALSE;
     depthStencil.depthCompareOp = VK_COMPARE_OP_EQUAL;
-    // basic.frag constant 0 fixes the material flags used by leafPc. Keep the
-    // shared lighting implementation while compiling away unrelated materials.
-    const VkBool32 treeFoliage = VK_TRUE;
-    const VkSpecializationMapEntry foliageEntry{0, 0, sizeof(treeFoliage)};
-    const VkSpecializationInfo foliageSpecialization{
-        1, &foliageEntry, sizeof(treeFoliage), &treeFoliage};
-    stages[1].pSpecializationInfo = &foliageSpecialization;
-    VK_CHECK(vkCreateGraphicsPipelines(ctx_.device(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr,
-                                      &foliagePipeline_));
-    stages[1].module = giFragModule;
-    VK_CHECK(vkCreateGraphicsPipelines(ctx_.device(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr,
-                                      &giFoliagePipeline_));
-    stages[1].module = fragModule;
-    stages[1].pSpecializationInfo = nullptr;
+    createSurface(Surface::TreeFoliage, false);
+    createSurface(Surface::TreeFoliage, true);
     depthStencil.depthCompareOp = VK_COMPARE_OP_LESS;
     vkDestroyShaderModule(ctx_.device(), foliageDepthModule, nullptr);
 
@@ -606,8 +604,7 @@ void Pipeline::createPipeline(VkFormat colorFormat, VkFormat depthFormat, VkForm
     colorBlendAttachments[1].colorWriteMask = 0;
     colorBlendAttachments[2].colorWriteMask = 0;
     colorBlendAttachments[3].colorWriteMask = 0;
-    VK_CHECK(vkCreateGraphicsPipelines(ctx_.device(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr,
-                                      &effectsPipeline_));
+    createSurface(Surface::Effects, false);
 
     VkShaderModule shadowModule = loadShaderModule("tree_shadow.vert.spv");
     stages[0].module = shadowModule;
