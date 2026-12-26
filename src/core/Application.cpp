@@ -767,8 +767,6 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     auto surround = TerrainSurround::build(terrain_->state().ground, builtTerrain.seed,
         builtTerrain.preset == TerrainGenerator::Preset::Legacy ? nullptr : &builtTerrain.macro,
         [this](float x, float z) { return waterLevelAt(x, z); });
-    if (!terrain_->state().water)  // legacy water colours by a fraction of this depth
-        for (auto& vertex : surround.water.vertices) vertex.depth /= kWaterMaxDepth;
     surroundMesh_ = std::make_unique<Mesh>(Terrain::uploadMesh(*context_, *commands_, surround.ground));
     surroundWaterMesh_ = WaterGenerator::buildMesh(*context_, *commands_, surround.water);
     std::cout << "Terrain surround: " << std::chrono::duration<double, std::milli>(
@@ -4952,24 +4950,15 @@ void Application::drawFrame() {
                              pipeline_->layout(), 1, 1, &whiteMaterialSet_, 0, nullptr);
 
     // Water: drawn after track marks so a body of water correctly covers
-    // any mark left at/under its surface. specularStrength gives it the
-    // same shiny Fresnel highlight the tank's dull metal uses; reflectivity
-    // is set much higher than the tank's (a real lake's surface reflects
-    // its surroundings far more strongly than brushed metal does) so the
-    // RT-reflection term reads as an actual reflective water surface rather
-    // than the tank's subtle sheen. Vertex color (baked per-vertex by depth
-    // in WaterGenerator) does the shallow-to-deep tinting, texture is just
-    // the shared plain white.
+    // any mark left at/under its surface. basic.frag works out reflection and
+    // opacity from the depth in the vertices.
     if (waterMesh_) {
         bindSurface(Pipeline::Surface::Water);
         Pipeline::PushConstants waterPc{};
         waterPc.model = glm::mat4(1.0f);
         waterPc.specularStrength = 0.5f;
-        waterPc.reflectivity = 0.4f;
-        waterPc.opacity = 0.65f;
-        // Calm inland water: larger normal perturbations fold the reflected
-        // clouds into bright rings that look like bumps across a flat lake.
-        waterPc.waveStrength = 0.008f;
+        waterPc.reflectivity = 1.0f;
+        waterPc.waveStrength = 1.0f;  // marks the surface as water
         vkCmdPushConstants(frame.commandBuffer, pipeline_->layout(),
                             VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                             sizeof(waterPc), &waterPc);

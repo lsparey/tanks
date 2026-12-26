@@ -12,9 +12,9 @@
 
 namespace {
 
-// Shared by every upload path. basic.frag decodes depth from this exact ramp.
-const glm::vec3 kWaterShallowColor(0.085f, 0.125f, 0.075f);
-const glm::vec3 kWaterDeepColor(0.012f, 0.022f, 0.018f);
+// Water has no colour of its own here: red carries the depth in metres, from
+// which basic.frag works out how clear and how dark it looks.
+glm::vec3 depthColour(float depth) { return {std::max(depth, 0.0f), 0.0f, 0.0f}; }
 
 // A polygon vertex mid-clip: xz position plus the *terrain* height there
 // (not the water level -- the clip test and edge interpolation both need
@@ -66,16 +66,6 @@ std::unique_ptr<Mesh> WaterGenerator::buildMesh(VulkanContext& ctx, CommandConte
     std::vector<Vertex> vertices;
     std::vector<uint32_t> indices;
 
-    // A natural pond/lake reads as a muted, fairly dark green-teal near the
-    // shore (sediment/algae, light bouncing off the shallow bed) fading to a
-    // near-black desaturated blue-grey in deep water -- darker at both ends
-    // than a first pass at this palette, which still read as too light once
-    // combined with basic.frag's lighting/reflection terms on top. Must
-    // match basic.frag's kWaterShallowColor/kWaterDeepColor.
-    // Peaty green-brown, not teal-blue: inland English pond water gets its
-    // colour from dissolved organics and a muddy bed, so the blue channel
-    // stays lowest at both ends of the depth ramp.
-
     auto worldXZ = [&](int i, int j) {
         float x = (static_cast<float>(i) / (n - 1) - 0.5f) * hm.worldSize;
         float z = (static_cast<float>(j) / (n - 1) - 0.5f) * hm.worldSize;
@@ -97,8 +87,7 @@ std::unique_ptr<Mesh> WaterGenerator::buildMesh(VulkanContext& ctx, CommandConte
 
     auto emit = [&](const ClipVertex& v, float level) {
         float depth = level - v.terrainHeight;
-        float depthT = glm::clamp(depth / field.maxDepth, 0.0f, 1.0f);
-        glm::vec3 color = glm::mix(kWaterShallowColor, kWaterDeepColor, depthT);
+        glm::vec3 color = depthColour(depth);
         // Water UVs carry the flow direction for basic.frag's ripple
         // advection; the legacy flooded basins are still water.
         vertices.push_back({glm::vec3(v.xz.x, level, v.xz.y), glm::vec3(0.0f, 1.0f, 0.0f), color,
@@ -168,8 +157,7 @@ std::unique_ptr<Mesh> WaterGenerator::buildMesh(VulkanContext& ctx, CommandConte
     std::vector<Vertex> vertices;
     vertices.reserve(data.vertices.size());
     for (const auto& v : data.vertices) {
-        glm::vec3 color = glm::mix(kWaterShallowColor, kWaterDeepColor,
-                                   glm::clamp(v.depth, 0.0f, 1.0f));
+        glm::vec3 color = depthColour(v.depth);
         // Water binds the plain white texture, so the UV channel is free to
         // carry the per-vertex flow direction instead: basic.frag advects the
         // ripple pattern along it. Flat lake faces keep zero flow and shimmer
@@ -186,8 +174,7 @@ std::unique_ptr<Mesh> WaterGenerator::buildMesh(VulkanContext& ctx, CommandConte
     std::vector<Vertex> vertices;
     vertices.reserve(data.vertices.size());
     for (const auto& v : data.vertices) {
-        glm::vec3 color = glm::mix(kWaterShallowColor, kWaterDeepColor,
-                                   glm::clamp(v.depth, 0.0f, 1.0f));
+        glm::vec3 color = depthColour(v.depth);
         // UV carries flow for water surfaces (see the combined overload);
         // standing lakes are still, so zero.
         vertices.push_back({v.position, glm::vec3(0, 1, 0), color, glm::vec2(0)});

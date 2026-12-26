@@ -203,6 +203,21 @@ vec3 skyAmbientTint(vec3 n) {
     return mix(frame.ambientColor.rgb, tinted, kSkyTintStrength);
 }
 
+// Approximate diffuse albedo of whatever a bounce or reflection ray hit, chosen by the
+// instance's material class (AccelerationStructure::Instance::Material).
+// Deliberately coarse: a bounce's colour matters, its texture does not.
+// Terrain is taken as grass -- the turf picture's mean (GroundMaterials)
+// deepened by kTurfDepth and its blades' own shade -- since pasture dominates every map; soil and
+// rock patches bounce a little too green as a result, which is invisible in
+// practice against the sun-lit direct term.
+vec3 indirectHitAlbedo(uint material) {
+    if (material == 1u) return vec3(0.068, 0.117, 0.019);  // terrain (grass)
+    if (material == 2u) return vec3(0.085, 0.150, 0.028);  // foliage
+    if (material == 3u) return vec3(0.14, 0.10, 0.07);     // bark
+    if (material == 4u) return vec3(0.17, 0.17, 0.13);     // boulders, part mossy
+    return vec3(0.30);                                     // tank, crates, shells
+}
+
 // Traces a closest-hit reflection ray (no TerminateOnFirstHit -- reflections
 // need the *nearest* surface along the ray, not just any occluder). On a
 // hit, uses GL_EXT_ray_tracing_position_fetch to read the hit triangle's
@@ -234,11 +249,10 @@ bool traceReflection(vec3 origin, vec3 direction, float tMax, out vec3 hitColor)
 
     vec3 toLight = normalize(-frame.lightDir.xyz);
     float diffuse = max(dot(hitNormal, toLight), 0.0);
-    // No per-surface albedo lookup for the hit point -- a neutral tone
-    // modulated by whether the hit face points toward or away from the
-    // light reads as "reflecting nearby lit/shadowed geometry" honestly,
-    // without guessing a color that might be wrong.
-    hitColor = vec3(0.5) * (skyAmbientTint(hitNormal) * frame.ambientColor.w +
+    // Each kind of object's average colour, so trees reflect green and banks
+    // as grass, lit by which way the hit face points.
+    uint material = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rayQuery, true));
+    hitColor = indirectHitAlbedo(material) * (skyAmbientTint(hitNormal) * frame.ambientColor.w +
                             frame.sunColor.rgb * frame.sunColor.w * diffuse);
     return true;
 }
@@ -267,6 +281,30 @@ float heightMix(float a, float b, float amount, float softness) {
 }
 
 #include "ground_cover.glsl"
+
+// Slope of a lake's wind ripples at a point (xy), and how much ripple is too
+// fine to draw at this pixel size (z). Waves run within a wide fan around the
+// wind, each at the speed its length gives it in nature.
+const int kWaterWaves = 8;
+const vec4 kWaterWave[kWaterWaves] = vec4[](  // direction, length in metres, slope
+    vec4(0.94, 0.34, 3.10, 0.012), vec4(0.62, 0.78, 2.05, 0.013), vec4(0.99, -0.17, 1.37, 0.014),
+    vec4(0.31, 0.95, 0.93, 0.013), vec4(0.77, -0.64, 0.66, 0.014), vec4(0.85, 0.52, 0.47, 0.014),
+    vec4(0.10, 0.99, 0.34, 0.012), vec4(0.98, -0.20, 0.25, 0.012));
+vec3 waterRipples(vec2 p, float time, float pixel) {
+    // Bend the crests and let gusts ruffle some patches more than others.
+    vec2 bend = vec2(valueNoise2D(p * 0.31 + time * 0.05), valueNoise2D(p * 0.27 + vec2(41.7, 9.2) - time * 0.04));
+    float gust = 0.35 + 0.95 * smoothstep(0.25, 0.75, valueNoise2D(p * 0.055 + vec2(time * 0.06, 71.3)));
+    p += bend * 1.1;
+    vec3 sum = vec3(0.0);
+    for (int i = 0; i < kWaterWaves; ++i) {
+        vec4 wave = kWaterWave[i];
+        float k = 6.2831853 / wave.z;
+        float drawn = 1.0 - smoothstep(0.20, 0.45, pixel / wave.z);
+        sum.xy += wave.xy * (wave.w * drawn * cos(dot(p, wave.xy) * k - sqrt(9.81 * k) * time + float(i) * 2.4));
+        sum.z += wave.w * (1.0 - drawn);
+    }
+    return sum * gust;
+}
 
 // Slow shared cloud drift, in texture UV per second of wind time. Added
 // identically to the visible sky's lookup (skyColor) and the ground shadow
@@ -639,21 +677,6 @@ vec3 skyRadiance(vec3 dir) {
     vec3 skyChroma = skyGradient(dir) * (baseLuma / max(dot(skyGradient(dir), luma), 0.001));
     vec3 tinted = mix(frame.ambientColor.rgb, skyChroma, kSkyTintStrength);
     return tinted * directional * frame.ambientColor.w;
-}
-
-// Approximate diffuse albedo of whatever a bounce ray hit, chosen by the
-// instance's material class (AccelerationStructure::Instance::Material).
-// Deliberately coarse: a bounce's colour matters, its texture does not.
-// Terrain is taken as grass -- the turf picture's mean (GroundMaterials)
-// deepened by kTurfDepth and its blades' own shade -- since pasture dominates every map; soil and
-// rock patches bounce a little too green as a result, which is invisible in
-// practice against the sun-lit direct term.
-vec3 indirectHitAlbedo(uint material) {
-    if (material == 1u) return vec3(0.068, 0.117, 0.019);  // terrain (grass)
-    if (material == 2u) return vec3(0.085, 0.150, 0.028);  // foliage
-    if (material == 3u) return vec3(0.14, 0.10, 0.07);     // bark
-    if (material == 4u) return vec3(0.17, 0.17, 0.13);     // boulders, part mossy
-    return vec3(0.30);                                     // tank, crates, shells
 }
 
 // How far a bounce ray looks before treating the direction as open. Well
@@ -1117,6 +1140,8 @@ void main() {
         // Under standing blades the ground sees little of the sky or sun.
         grassColor *= mix(0.66, 0.88, smoothstep(6.0, 38.0, currentViewDist));
         texColor = mix(grassColor, bare.rgb * mix(0.90, 1.10, gravelPatch), rockiness);
+        // Soaked earth darkens at the waterline and under the lake.
+        texColor *= mix(1.0, 0.58, smoothstep(0.84, 0.99, terrainFields.g) * fieldsOn);
 
         // Damp, low-lying ground: distinct from the low+steep gravel switch
         // above -- flat valley floors keep their grass/gravel texture but
@@ -1879,37 +1904,26 @@ void main() {
     vec3 shadingNormal = normal;
     // Wave-crest foam coverage, accumulated from the interactive wave
     // sources below and applied to the final surface colour/alpha.
-    float waterFoam = 0.0;
+    float waterFoam = 0.0, waterUnresolved = 0.0;
     if (isWater) {
-        float t = frame.cameraPos.w;
-        // Water UVs carry the generated per-vertex flow direction (water
-        // binds the plain white texture, so they are otherwise unused).
-        // Still water (zero flow: lakes, the legacy flooded basins) keeps
-        // the original time-phased criss-cross shimmer; moving water
-        // advects that same pattern downstream instead. The drift uses two
-        // half-offset sawtooth phases cross-faded flow-map style, so it
-        // stays continuous across cameraPos.w's 1024-frame wrap.
+        // Water UVs carry the generated flow direction. Still water shimmers in
+        // place; a current carries the pattern along in two half-offset
+        // phases, cross-faded so neither is seen to jump back.
+        float time = frame.windTime.x;
         vec2 flow = fragUV;
-        float moving = clamp(length(flow), 0.0, 1.0);
-        float still = 1.0 - moving;
-        float cycle = t * (8.0 / 1024.0);
-        float phase0 = fract(cycle), phase1 = fract(cycle + 0.5);
-        float blend = abs(phase0 * 2.0 - 1.0);
-        vec2 p0 = fragWorldPos.xz - flow * (phase0 * 1.5);
-        vec2 p1 = fragWorldPos.xz - flow * (phase1 * 1.5);
-        float s1 = t * 0.035 * still, s2 = t * 0.025 * still;
-        float s3 = t * 0.065 * still, s4 = t * 0.045 * still;
-        float wave1 = mix(sin(p0.x * 1.3 + s1) * cos(p0.y * 1.7 - s2),
-                          sin(p1.x * 1.3 + s1) * cos(p1.y * 1.7 - s2), blend);
-        float wave2 = mix(sin(p0.x * 3.1 - s3 + 1.7) * cos(p0.y * 2.3 + s4),
-                          sin(p1.x * 3.1 - s3 + 1.7) * cos(p1.y * 2.3 + s4), blend);
-        // Moving water is choppier than a still pond.
-        vec2 bump = vec2(wave1, wave2) * waveStrength * (1.0 + moving * 0.6);
-        // Distant ripple wavelengths fall below a pixel and alias into a
-        // honeycomb lattice in grazing cloud reflections (visible on any
-        // large lake); fade toward calm water with distance instead. The
-        // small floor keeps a hint of sparkle without the full pattern.
-        bump *= mix(1.0, 0.1, smoothstep(18.0, 50.0, currentViewDist));
+        vec2 footprint = max(abs(dFdx(fragWorldPos.xz)), abs(dFdy(fragWorldPos.xz)));
+        float pixel = max(footprint.x, footprint.y);
+        vec3 ripples;
+        if (dot(flow, flow) > 1e-6) {
+            float phase = fract(time * 0.5);
+            ripples = 1.6 * mix(waterRipples(fragWorldPos.xz - flow * (phase * 1.5), time, pixel),
+                                waterRipples(fragWorldPos.xz - flow * (fract(phase + 0.5) * 1.5), time, pixel),
+                                abs(phase * 2.0 - 1.0));
+        } else {
+            ripples = waterRipples(fragWorldPos.xz, time, pixel);
+        }
+        vec2 bump = ripples.xy;
+        waterUnresolved = ripples.z;
         // Interactive waves (shell splashes, the tank's wading wake) -- see
         // frame.waterWaves. Each live source is an expanding ring wave
         // packet: a few sinusoidal crests inside an envelope riding the
@@ -1942,16 +1956,21 @@ void main() {
         // Same aliasing guard as the ambient shimmer, but the ~1-unit
         // wavelength holds up much farther before dropping below a pixel.
         bump += waveBump * mix(1.0, 0.15, smoothstep(30.0, 80.0, currentViewDist));
-        // Broken, patchy foam: modulate hard by the criss-cross shimmer
-        // already computed above so crests read as churned bubbles rather
+        // Broken, patchy foam: modulate hard by a fine noise so crests read as churned bubbles rather
         // than the solid painted rings the old billboard meshes drew.
-        waterFoam = clamp(waterFoam * 5.0, 0.0, 0.6) *
-                    (0.35 + 0.65 * clamp(0.5 + wave1 * wave2 * 2.5, 0.0, 1.0));
+        if (waterFoam > 0.0) {
+            // Each layer is turned, so the noise shows no square grid.
+            vec2 at = fragWorldPos.xz;
+            float bubbles = 0.40 * valueNoise2D(mat2(0.80, 0.60, -0.60, 0.80) * at * 5.0) +
+                            0.35 * valueNoise2D(mat2(0.28, 0.96, -0.96, 0.28) * at * 13.0 + 17.3) +
+                            0.25 * valueNoise2D(mat2(0.94, -0.34, 0.34, 0.94) * at * 31.0 + 5.1);
+            waterFoam = clamp(waterFoam * 5.0, 0.0, 0.6) * smoothstep(0.30, 0.75, bubbles);
+        }
         shadingNormal = normalize(normal + vec3(bump.x, 0.0, bump.y));
         // A real sun-glint on water is a small, tight, bright highlight, not
         // a broad sheen -- low roughness gives GGX the same tight-highlight
         // behavior the old exponent-150 Blinn-Phong term aimed for.
-        roughness = 0.06; metalness = 0.0; f0Dielectric = 0.02;
+        roughness = clamp(0.07 + waterUnresolved * 2.2, 0.07, 0.30); metalness = 0.0; f0Dielectric = 0.02;
     }
 
     // Energy-conserving GGX microfacet specular replaces the old flat
@@ -2045,56 +2064,22 @@ void main() {
     // majority of fragments) never pay for a ray they'd multiply by zero
     // anyway. Uses shadingNormal (the rippled one for water) so the
     // reflection direction wobbles with the fake waves too.
-    // Water specifically: real water's reflectivity and transparency are
-    // both strongly view-angle dependent (Fresnel) -- near-mirror at
-    // grazing angles, mostly see-through when looking straight down into
-    // it. A flat reflectivity/opacity made it look like tinted plastic
-    // rather than water. Schlick's approximation with F0 ~ water's real
-    // ~0.02-0.03 normal-incidence reflectance drives both terms together:
-    // grazing views read as a reflective sheet (reflectivity and alpha
-    // both push toward 1), steep/overhead views let the lake bed and its
-    // own duller color show through -- except in deep water, see
-    // waterDepthT below, which overrides that see-through case: real deep
-    // water absorbs/scatters away the light that would otherwise reach the
-    // bottom and return, so you don't see the lakebed there regardless of
-    // viewing angle.
     float effectiveReflectivity = reflectivity;
-    // Recovers the depth fraction WaterGenerator.cpp baked into fragColor
-    // (mix(shallowColor, deepColor, depthT), see buildMesh) by projecting
-    // back onto that known line -- avoids needing a dedicated depth vertex
-    // attribute just for this. Must track WaterGenerator.cpp's palette.
-    const vec3 kWaterShallowColor = vec3(0.085, 0.125, 0.075);
-    const vec3 kWaterDeepColor = vec3(0.012, 0.022, 0.018);
-    float waterDepthT = 0.0;
+    // Water: the bed shows through what the water has not absorbed, along the
+    // bent path down to it and back, and the rest is the water's own murk.
+    // Reflection takes its Fresnel share of both: little when looking down,
+    // most of it towards the far shore.
+    float waterClear = 1.0, waterEdge = 1.0;
     if (isWater) {
-        vec3 span = kWaterDeepColor - kWaterShallowColor;
-        waterDepthT = clamp(dot(fragColor - kWaterShallowColor, span) / dot(span, span), 0.0, 1.0);
-
-        float cosTheta = clamp(dot(shadingNormal, viewDir), 0.0, 1.0);
-        // A steeper falloff (exponent 8, not the textbook Schlick 5) so a
-        // typical chase-cam view of a mid-distance pond -- which sees it at
-        // a fairly shallow angle simply from being farther away horizontally
-        // than the camera is elevated above it, without being anywhere near
-        // truly grazing -- stays mostly in the low-reflectivity, transparent
-        // regime instead of already reading as a half-mirrored sky sheet.
-        // Also capped further below 1 than a literal mirror even at the most
-        // grazing angles, so the tinted/depth-darkened water color
-        // (baseContribution below) always shows through at least a little.
-        float waterFresnel = mix(0.03, 0.45, pow(1.0 - cosTheta, 8.0));
-        effectiveReflectivity = mix(reflectivity * 0.25, 0.45, waterFresnel);
-        // Fresnel alone floors alpha low for a straight-down view regardless
-        // of depth, which reads as "always see the bottom" -- fine for a
-        // shallow puddle, wrong for a deep lake. depthAlphaFloor raises that
-        // floor with depth so deep water stays substantially opaque even
-        // overhead; Fresnel can still push it higher at grazing angles on
-        // top of that. Deep end lowered from 0.95 -- fully opaque dark water
-        // combined with any reflection blend read as a milky/hazy film
-        // rather than dark, clear, and just slightly reflective.
-        // Shallow floor raised from 0.18: with the bed that visible, a pond
-        // over grey rock read as a sheet of mercury rather than water with
-        // its own body of colour.
-        float depthAlphaFloor = mix(0.3, 0.78, waterDepthT);
-        finalAlpha = max(depthAlphaFloor, mix(pc.opacity * 0.4, 0.6, waterFresnel));
+        float depth = max(fragColor.x, 0.0);  // metres, from WaterGenerator
+        float facing = clamp(dot(shadingNormal, viewDir), 0.0, 1.0);
+        float bent = sqrt(1.0 - (1.0 - viewDir.y * viewDir.y) / 1.77);
+        const float kMurk = 1.5;  // per metre: a silty, peaty lowland lake
+        waterClear = exp(-kMurk * depth * (1.0 + 1.0 / bent));
+        // A film a few centimetres deep fades out over the wet bank.
+        waterEdge = smoothstep(0.0, 0.05, depth);
+        effectiveReflectivity = (0.02 + 0.98 * pow(1.0 - facing, 5.0)) * 0.88 * waterEdge;
+        finalAlpha = 1.0 - (1.0 - effectiveReflectivity) * waterClear;
     } else {
         // Rough surfaces reflect the environment more weakly/diffusely than
         // a mirror-smooth one -- a cheap analytic stand-in for real
@@ -2111,6 +2096,9 @@ void main() {
     vec3 envColor = vec3(0.0);
     if (effectiveReflectivity > 0.01) {
         vec3 reflectDir = reflect(-viewDir, shadingNormal);
+        // Ripples never reflect what is under the water, and those too fine to
+        // draw still lift the average reflection off the horizon.
+        if (isWater) reflectDir = normalize(vec3(reflectDir.x, abs(reflectDir.y) + waterUnresolved * 1.2, reflectDir.z));
         // Roughness-filtered environment sample: a mirror-smooth surface
         // (roughness 0) samples the sky exactly along the reflection vector;
         // a rougher surface blends toward skyAmbientTint(shadingNormal) --
@@ -2134,22 +2122,22 @@ void main() {
         }
     }
 
-    // Extra absorption beyond the deepColor tint itself: water reads as
-    // genuinely darker than dry lit ground even at its shallowest (light
-    // scattered/absorbed within any water column, however thin), getting
-    // properly close to black at the deepest points of a basin -- starting
-    // this mix at 1.0 (no darkening at all in shallow water) was what left
-    // most of a shallow pond looking barely different from, and about as
-    // bright as, the grass around it.
-    vec3 baseContribution = isWater ? base * mix(0.4, 0.05, waterDepthT) : base;
     // A true blend rather than adding the reflection on top of the full
     // base color -- the previous `base + env*reflectivity` double-counts
     // brightness (at reflectivity 0.4 you'd get 100% of base AND 40% of a
     // bright sky color, reading as a washed-out pale sheet rather than
     // "mostly transparent, tinted by depth, plus a reflection"). Negligible
     // difference for the tank's own tiny reflectivity (0.06).
-    vec3 result = mix(baseContribution, envColor, effectiveReflectivity) +
+    vec3 result = mix(base, envColor, effectiveReflectivity) +
                   specular * frame.sunColor.rgb * frame.sunColor.w + fresnelRim * vec3(0.6);
+
+    if (isWater) {
+        // Peat and algae scatter a little green-brown light back. Divided by
+        // alpha because blending multiplies by it again.
+        vec3 murk = vec3(0.020, 0.034, 0.017) * (lighting + dynamicLight);
+        result = (envColor * effectiveReflectivity + murk * (1.0 - effectiveReflectivity) * (1.0 - waterClear) +
+                  specular * frame.sunColor.rgb * frame.sunColor.w * waterEdge) / max(finalAlpha, 0.02);
+    }
 
     // Wave-crest foam sits on top of the reflection/absorption blend:
     // aerated water scatters diffusely white and hides the surface beneath,
