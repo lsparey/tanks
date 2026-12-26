@@ -188,6 +188,74 @@ Mesh::Geometry PlantGeometry::shrub(int variant, int lod) {
     return b.mesh;
 }
 
+Mesh::Geometry PlantGeometry::hedge(int variant, int lod) {
+    const glm::vec3 base = variant % 2 ? glm::vec3(0.054f, 0.096f, 0.020f) : glm::vec3(0.064f, 0.108f, 0.021f);
+    std::mt19937 rng(static_cast<uint32_t>(variant) * 9973u + 577u);
+    // Clumps in a row, squarer than a bush: hedges are cut most years.
+    struct Clump {
+        glm::vec3 center, radii;
+    };
+    std::array<Clump, 4> clumps;
+    for (int i = 0; i < 4; ++i) {
+        const float tall = between(rng, 0.84f, 1.02f);
+        clumps[i] = {{-0.72f + 0.48f * i + between(rng, -0.06f, 0.06f), tall * 0.46f, between(rng, -0.07f, 0.07f)},
+                     {between(rng, 0.36f, 0.44f), tall * 0.54f, between(rng, 0.42f, 0.54f)}};
+    }
+    auto square = [](glm::vec3 d) {
+        auto fill = [](float v, float power) { return std::copysign(std::pow(std::abs(v), power), v); };
+        return glm::vec3(d.x, fill(d.y, 0.72f), fill(d.z, 0.72f));
+    };
+    Builder b;
+    if (lod < 4)
+        for (const Clump& clump : clumps) core(b, clump.center, clump.radii * glm::vec3(1.05f, 0.80f, 0.72f), base * 0.70f);
+    else  // a few pixels high: one filling to each pair
+        for (int i : {0, 2})
+            core(b, (clumps[i].center + clumps[i + 1].center) * 0.5f,
+                 (clumps[i].radii + clumps[i + 1].radii) * 0.5f * glm::vec3(1.55f, 0.82f, 0.74f), base * 0.70f);
+
+    constexpr int kTwigs = 640, kLeaves = 5;
+    constexpr float keep[] = {1.0f, 0.40f, 0.13f, 0.045f, 0.024f}, enlarge[] = {1.0f, 1.50f, 2.55f, 4.2f, 5.4f};
+    for (int i = 0; i < kTwigs; ++i) {
+        const Clump& clump = clumps[i % 4];
+        const float y = 1.0f - 1.75f * (i / 4 + 0.5f) / (kTwigs / 4), around = (i / 4) * 2.39996f + i % 4;
+        const float r = std::sqrt(std::max(0.0f, 1.0f - y * y));
+        const glm::vec3 outward = glm::normalize(glm::vec3(r * std::cos(around), y, r * std::sin(around)) +
+                                                 anyDirection(rng, -1.0f) * 0.14f);
+        const glm::vec3 start = clump.center + square(outward) * clump.radii * 0.86f;
+        const glm::vec3 direction = glm::normalize(outward + kUp * 0.40f + anyDirection(rng, -1.0f) * 0.45f);
+        // Here and there a shoot has got away since the last cut.
+        const float length = between(rng, 0.0f, 1.0f) < 0.05f ? between(rng, 0.22f, 0.34f) : between(rng, 0.09f, 0.18f);
+        const float shade = between(rng, 0.72f, 1.22f), hue = between(rng, -0.12f, 0.12f), roll = between(rng, 0.0f, 2.0f * kPi);
+        bool buried = start.y < 0.01f;
+        for (const Clump& other : clumps) {
+            if (&other == &clump) continue;
+            const glm::vec3 q = (start - other.center) / other.radii;
+            buried = buried || glm::dot(q, q) < 0.60f;
+        }
+        const glm::vec3 across = perpendicular(direction), over = glm::cross(direction, across);
+        for (int j = 0; j < kLeaves; ++j) {
+            const float along = (j + 0.6f) / kLeaves, angle = roll + j * 2.4f;
+            const float size = 0.088f * between(rng, 0.75f, 1.2f), droop = between(rng, -0.25f, 0.35f);
+            // Each level keeps some of the leaves of the one before.
+            if (between(rng, 0.0f, 1.0f) > keep[lod] || buried) continue;
+            const glm::vec3 spoke = across * std::cos(angle) + over * std::sin(angle);
+            // Larger leaves are set further in, to keep the outline.
+            const glm::vec3 at = start + direction * length * along - outward * 0.028f * (enlarge[lod] - 1.0f);
+            const glm::vec3 grows = spoke + direction * (0.35f + 0.8f * along) + kUp * droop;
+            const glm::vec3 face = kUp * 0.8f + outward * 0.7f + direction * 0.3f - spoke * 0.2f;
+            const glm::vec3 color = base * shade * glm::vec3(1.0f + hue, 1.0f, 1.0f - hue) *
+                                    glm::mix(glm::vec3(0.85f), glm::vec3(1.40f, 1.28f, 1.05f), along * along);
+            const float open = (0.38f + 0.62f * along) * (0.48f + 0.52f * std::clamp(at.y, 0.0f, 1.0f)) *
+                               (outward.y < 0.0f ? 0.85f : 1.0f);
+            const float grown = size * enlarge[lod];
+            leaf(b, at, grows, face, outward * 0.9f, grown, grown * 0.58f, color, open);
+            for (size_t v = b.mesh.vertices.size() - 4; v < b.mesh.vertices.size(); ++v)
+                b.mesh.vertices[v].position.y = std::clamp(b.mesh.vertices[v].position.y, 0.0f, 1.22f);
+        }
+    }
+    return b.mesh;
+}
+
 Mesh::Geometry PlantGeometry::reeds(int variant, int lod) {
     static const glm::vec3 kinds[] = {
         {0.066f, 0.118f, 0.024f}, {0.082f, 0.134f, 0.026f}, {0.098f, 0.140f, 0.034f}};

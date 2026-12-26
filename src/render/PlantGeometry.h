@@ -20,6 +20,11 @@ constexpr int kReedVariants = 6;
 
 // Rounded, tall and sprawling bushes, about a unit across.
 Mesh::Geometry shrub(int variant, int lod);
+// A length of field hedge along x, two units long and one high, with ragged ends
+// that run into the next. It has more levels of detail than the others,
+// since hedges run far into the distance.
+constexpr int kHedgeVariants = 4, kHedgeLodCount = 5;
+Mesh::Geometry hedge(int variant, int lod);
 // A clump of waterside reeds with bulrush heads, just over a unit tall.
 Mesh::Geometry reeds(int variant, int lod);
 }  // namespace PlantGeometry

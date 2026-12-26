@@ -165,7 +165,7 @@ int main(int argc, char** argv) {
                 if (view != "tank" && view != "tank-side" && view != "tank-front" &&
                     view != "tank-rear" && view != "tank-top" && view != "opponent" &&
                     view != "landscape" && view != "terrain" && view != "trees" &&
-                    view != "props" && view != "rocks" && view != "crags" && view != "horizon" && view != "meadow" && view != "river" && view != "farm" && view != "village" && view != "water")
+                    view != "props" && view != "rocks" && view != "crags" && view != "horizon" && view != "meadow" && view != "river" && view != "hedge" && view != "hedge-edge" && view != "farm" && view != "village" && view != "water")
                     throw std::runtime_error("unknown reference view");
             }
         }

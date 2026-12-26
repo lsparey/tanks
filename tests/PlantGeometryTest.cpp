@@ -46,11 +46,12 @@ Shape check(const Mesh::Geometry& mesh, const std::string& name) {
     return shape;
 }
 
-void family(Mesh::Geometry (*build)(int, int), int variants, const std::string& name, const size_t (&budget)[3],
+template <int kLevels>
+void family(Mesh::Geometry (*build)(int, int), int variants, const std::string& name, const size_t (&budget)[kLevels],
             float maxRadius, float maxHeight) {
     for (int variant = 0; variant < variants; ++variant) {
-        Shape shapes[PlantGeometry::kLodCount];
-        for (int lod = 0; lod < PlantGeometry::kLodCount; ++lod) {
+        Shape shapes[kLevels];
+        for (int lod = 0; lod < kLevels; ++lod) {
             std::string label = name + " " + std::to_string(variant) + " level " + std::to_string(lod);
             auto mesh = build(variant, lod), again = build(variant, lod);
             require(mesh.indices == again.indices && mesh.vertices.size() == again.vertices.size() &&
@@ -73,4 +74,6 @@ void family(Mesh::Geometry (*build)(int, int), int variants, const std::string& 
 int main() {
     family(PlantGeometry::shrub, PlantGeometry::kShrubVariants, "shrub", {10500, 5500, 2200}, 0.95f, 1.35f);
     family(PlantGeometry::reeds, PlantGeometry::kReedVariants, "reeds", {1000, 400, 200}, 0.85f, 1.35f);
+    static_assert(PlantGeometry::kHedgeLodCount == 5 && PlantGeometry::kLodCount == 3);
+    family(PlantGeometry::hedge, PlantGeometry::kHedgeVariants, "hedge", {14000, 6000, 2400, 1000, 450}, 1.5f, 1.45f);
 }

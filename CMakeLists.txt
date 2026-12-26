@@ -172,7 +172,7 @@ add_executable(tanks
     src/render/PlantGeometry.cpp
     src/render/RockGeometry.cpp
     src/render/CragGeometry.cpp
-    src/render/Countryside.cpp src/render/Buildings.cpp
+    src/render/Countryside.cpp src/render/Buildings.cpp src/render/Hedgerows.cpp
     src/render/VoxelSurface.cpp
     src/render/Pipeline.cpp
     src/render/GrassField.cpp
@@ -279,6 +279,13 @@ if(BUILD_TESTING)
     target_include_directories(countryside_test PRIVATE src)
     target_link_libraries(countryside_test PRIVATE terrain_generation Vulkan::Vulkan glfw)
     add_test(NAME countryside COMMAND countryside_test)
+    add_executable(hedgerow_test tests/HedgerowTest.cpp src/render/Countryside.cpp src/render/Buildings.cpp
+        src/render/Hedgerows.cpp
+        src/render/Mesh.cpp src/render/VoxelSurface.cpp src/render/Buffer.cpp
+        src/render/SingleTimeCommands.cpp src/scene/TreeGenerator.cpp)
+    target_include_directories(hedgerow_test PRIVATE src)
+    target_link_libraries(hedgerow_test PRIVATE terrain_generation Vulkan::Vulkan glfw)
+    add_test(NAME hedgerow COMMAND hedgerow_test)
     add_executable(terrain_scenery_test tests/TerrainSceneryTest.cpp src/render/Mesh.cpp
         src/render/VoxelSurface.cpp src/render/Buffer.cpp src/render/SingleTimeCommands.cpp
         src/scene/TreeGenerator.cpp)

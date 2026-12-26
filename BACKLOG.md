@@ -102,7 +102,7 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 | T7 | **More kinds of plant**, such as bracken, to join the bushes, reeds (`PlantGeometry`) and boulders (`RockGeometry`), which are done. | M | Base | new |
 | T8 | **Finish the plants among the grass.** Buttercups, daisies, clover and seed heads are done. Left: leaf litter under the trees, and taller plants such as docks and thistles. Must not cost noticeable frame time. | S | Base | new + carried |
 | T9 | **Streams on advanced maps.** Basic maps have a real river now. Advanced maps still have only lakes: their streams were disabled for looking too narrow and appearing from nowhere, so a course from edge to edge like the basic one is the way in. | M | Base | carried |
-| T10 | **British field patterns.** Hedgerows, dry stone walls, gates, tracks and field boundaries. Adds scale, cover and landmarks. | L | Base | new |
+| T10 | **Man-made features on the map.** One hedge crosses each map (`Hedgerows`). More looked wrong: a pattern of fields needs something to explain it. Anything further, such as a track with its gate and walls, should be placed together as one believable group. | M | Base | new |
 | T11 | Dropped: the orange boundary stripe stays as it is, by choice (December 2026). | - | - | - |
 | T12 | Finer erosion detail: a small-scale pass on the refined surface. Raising the whole erosion grid was tried and did not help. | M | Base | new |
 | T13 | Lasting ground damage: ruts, craters and flattened grass. Craters also affect collision, water and routes. | L | Base | carried |
@@ -188,6 +188,9 @@ cost no longer lands on the others. Never give a trace its own ray query object.
   water and trunks behind leaves are never shaded. New opaque surfaces go after it.
 - **Flowers are grass blades** (`grass.vert`): the first 72 of each tile can pair up as a
   head and its stem, so they add no geometry. `--view meadow` looks down at them.
+- **The hedge on the map** (`Hedgerows`) follows a field boundary that `Countryside` lays out, so it joins up with one
+  outside. It is not an obstacle, and is not in the ray-traced scene. It is placed last, so changing it leaves everything
+  else where it was. Keep it to one: a full pattern of fields was tried, and looked wrong.
 - **The land outside the map** (`Countryside`) is one mesh of hedges, woods and buildings, drawn only.
   `fields.glsl` paints the fields on the ground from the same layout, so change both
   together. `--view horizon` looks out from the boundary, the worst case for its cost;

@@ -33,6 +33,14 @@ struct Land {
     std::vector<Chunk> chunks;
     int trees = 0;
     float hedge = 0.0f;  // metres
+    // Where hedges cross the clear strip. They are not part of the mesh, since
+    // here they must match the ones inside the map (see Hedgerows).
+    struct Join {
+        glm::vec3 foot, along;
+        float height;
+        std::optional<int> line;  // as in Boundary
+    };
+    std::vector<Join> joins;
     std::vector<glm::vec3> farms;      // the middle of each yard
     std::optional<glm::vec3> village;  // by the church
     std::vector<uint8_t> shade;
@@ -43,6 +51,20 @@ float layoutOffset(uint32_t seed);
 // Position in the layout, and which field that is.
 glm::vec2 layout(glm::vec2 xz, float offset);
 glm::ivec2 fieldAt(glm::vec2 layoutPosition);
+glm::vec2 world(glm::vec2 layoutPosition, float offset);  // and back
+
+// A hedge along one side of a field, from and to in the layout.
+constexpr float kGateway = 2.0f;  // half the width of the gap in each
+struct Boundary {
+    glm::vec2 from, to;
+    int id;
+    std::optional<int> line;  // shared by those that run on from each other, along a row of fields
+    float height, gate;  // gate: how far along it is, from 0 to 1
+    glm::vec3 color;
+};
+// Every hedge that comes within a square of this half width round the middle of
+// the map. Some old hedges have been grubbed up, and are left out.
+std::vector<Boundary> boundaries(float offset, float half);
 
 // sunlight is the direction the light travels.
 Land build(const TerrainSurround::Result& surround, float halfMap, uint32_t seed, glm::vec3 sunlight);

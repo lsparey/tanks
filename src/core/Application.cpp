@@ -766,6 +766,7 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     countrysideMesh_ = std::make_unique<Mesh>(*context_, *commands_, countryside.mesh.vertices, countryside.mesh.indices);
     countrysideChunks_ = std::move(countryside.chunks);
     countrysideFarms_ = countryside.farms;
+    hedgeJoins_ = std::move(countryside.joins);
     countrysideVillage_ = countryside.village;
     countrysideShade_ = std::make_unique<Texture>(Texture::fromPixels(
         *context_, *commands_, Countryside::kShadeSide, Countryside::kShadeSide, countryside.shade, /*repeat=*/false));
@@ -979,6 +980,11 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
         for (int i = 0; i < PlantGeometry::kReedVariants; ++i)
             reedMeshes_.push_back(upload(PlantGeometry::reeds(i, lod)));
     }
+    for (int lod = 0; lod < PlantGeometry::kHedgeLodCount; ++lod)
+        for (int i = 0; i < PlantGeometry::kHedgeVariants; ++i) {
+            const Mesh::Geometry mesh = PlantGeometry::hedge(i, lod);
+            hedgeMeshes_.push_back(std::make_unique<Mesh>(*context_, *commands_, mesh.vertices, mesh.indices));
+        }
     // Geometry supplies sky directions; basic.frag shares the cloud lookup
     // and palette with water reflections, independently of the mesh UVs.
     cloudDomeMesh_ =
@@ -1008,6 +1014,7 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     spawnSmallRocks();
     buildCrags();
     spawnReeds();
+    plantHedges();  // last, so that they give way to everything else
     showLoading(Stage::Ground, 0.6f, "SOWING GRASS");
     grassField_ = std::make_unique<GrassField>(*context_, *commands_, *terrain_,
                                                [this](float x, float z) { return isUnderwater(x, z); });
@@ -1274,6 +1281,7 @@ void Application::cleanup() noexcept {
     treeShadowBounds_.clear();
     treeBarkMeshes_.clear();
     shrubMeshes_.clear();
+    hedgeMeshes_.clear();
     reedMeshes_.clear();
     trackMarkMesh_.reset();
     debrisEmberMesh_.reset();
@@ -2113,6 +2121,21 @@ void Application::applyReferenceCamera() {
         }
         target = site + glm::vec3(0.0f, 1.0f, 0.0f);
         offset = glm::vec3(from.x, terrain_->heightAt(from.x, from.y) + 2.2f, from.y) - target;
+    } else if ((referenceView_ == "hedge" || referenceView_ == "hedge-edge") && !hedges_.empty()) {
+        // Along a hedge near the middle of the map, or along one that crosses
+        // the boundary, looking out.
+        const bool edge = referenceView_ == "hedge-edge";
+        auto reach = [](const auto& h) { return std::max(std::abs(h.position.x), std::abs(h.position.z)); };
+        const auto& hedge = *std::min_element(hedges_.begin(), hedges_.end(), [&](const auto& a, const auto& b) {
+            return edge ? std::abs(reach(a) - boundaryHalfExtent_) < std::abs(reach(b) - boundaryHalfExtent_)
+                        : glm::length(a.position) < glm::length(b.position);
+        });
+        glm::vec3 along = glm::normalize(glm::vec3(hedge.along.x, 0.0f, hedge.along.z));
+        if (glm::dot(along, hedge.position) < 0.0f) along = -along;
+        const glm::vec3 side(-along.z, 0.0f, along.x);
+        target = hedge.position + along * (edge ? 6.0f : 2.0f) + glm::vec3(0.0f, 0.6f, 0.0f);
+        const glm::vec3 eye = hedge.position - along * 6.0f + side * 3.4f;
+        offset = glm::vec3(eye.x, terrain_->heightAt(eye.x, eye.z) + 2.4f, eye.z) - target;
     } else if (referenceView_ == "meadow") {
         // Down into the grass where a commander would look, for its plants.
         glm::vec2 at = spawnXZ_ + glm::vec2(-6, 9);
@@ -2220,7 +2243,11 @@ glm::vec2 Application::findScenerySpot(std::mt19937& rng, const std::vector<glm:
                 const glm::vec2 rim = candidate + allowsSceneryRadius * glm::vec2(std::cos(angle), std::sin(angle));
                 wet = isUnderwater(rim.x, rim.y) || isUnderwater(candidate.x, candidate.y);
             }
-        if (tooCloseToSpawn || tooCloseToOther || wet || !allowsScenery(candidate, allowsSceneryRadius) ||
+        // A crate in a hedge could not be seen.
+        const bool hidden = std::any_of(hedges_.begin(), hedges_.end(), [&](const auto& hedge) {
+            return glm::distance(glm::vec2(hedge.position.x, hedge.position.z), candidate) < 1.8f;
+        });
+        if (tooCloseToSpawn || tooCloseToOther || wet || hidden || !allowsScenery(candidate, allowsSceneryRadius) ||
             !sameComponentAsSpawn(candidate))
             continue;
         *found = true;
@@ -2496,6 +2523,29 @@ void Application::buildCrags() {
     }
     std::cout << "Crags: " << crags.ledges << " ledges, " << crags.mesh.indices.size() / 3 << " triangles in "
               << cragChunks_.size() << " chunks; " << boulders << " fallen boulders, " << stones << " stones\n";
+}
+
+void Application::plantHedges() {
+    auto near = [](glm::vec2 p, glm::vec3 other, float distance) {
+        return glm::distance(p, glm::vec2(other.x, other.z)) < distance;
+    };
+    auto free = [&](glm::vec2 p) {
+        if (glm::distance(p, spawnXZ_) < 7.0f || (hasOpponent_ && glm::distance(p, opponentSpawnXZ_) < 7.0f)) return false;
+        for (int k = 0; k < 8; ++k) {
+            const float angle = k * 0.7853982f;
+            const glm::vec2 bank = p + 1.6f * glm::vec2(std::cos(angle), std::sin(angle));
+            if (isUnderwater(bank.x, bank.y)) return false;
+        }
+        if (const auto& materials = terrain_->state().materials; materials && materials->rockAt(p.x, p.y) > 0.35f) return false;
+        // Trees may stand in a hedge, and often do.
+        for (const auto& box : boxes_) if (near(p, box.position, 2.0f)) return false;
+        for (const auto& rock : rocks_) if (near(p, rock.position, 0.9f + 0.7f * rock.scale)) return false;
+        for (const auto& shrub : shrubs_) if (near(p, shrub.position, 0.9f)) return false;
+        return true;
+    };
+    hedges_ = Hedgerows::plan(worldSeed_, terrain_->worldSize() * 0.5f,
+                              [&](glm::vec2 p) { return terrain_->heightAt(p.x, p.y); }, free, hedgeJoins_);
+    std::cout << "Hedge: " << hedges_.size() * Hedgerows::kSpacing << " units in " << hedges_.size() << " pieces\n";
 }
 
 void Application::spawnShrubs() {
@@ -2937,6 +2987,13 @@ void Application::updateTrackMarks(float deltaTime) {
         grassField_->press(tank->leftTrackGroundPosition(), tank->trackWidth() * 0.6f);
         grassField_->press(tank->rightTrackGroundPosition(), tank->trackWidth() * 0.6f);
     }
+    for (const Tank* tank : {tank_.get(), hasOpponent_ ? opponentTank_.get() : nullptr}) {
+        if (!tank) continue;
+        const glm::vec2 forward(tank->forward().x, tank->forward().z);
+        Hedgerows::drive(hedges_, {tank->position().x, tank->position().z}, glm::normalize(forward),
+                         tank->hullWidth() * 0.5f, tank->hullLength() * 0.5f);
+    }
+    Hedgerows::update(hedges_, deltaTime);
     constexpr float kTrackMarkSpacing = 0.34f;
     constexpr float kDustSpacing = 0.72f;
     constexpr size_t kMaxTrackMarks = 256;
@@ -3446,6 +3503,7 @@ void Application::restartMatch() {
     projectiles_.clear();
     boxes_.clear();
     spawnBoxes();
+    for (auto& hedge : hedges_) hedge.crushed = 0.0f, hedge.crushing = false;
     matchStartFrame_ = frameCounter_;
 }
 
@@ -4493,6 +4551,7 @@ void Application::drawFrame() {
     std::vector<std::vector<glm::mat4>> smallRockGroups(smallRockMeshes_.size());
     std::vector<std::vector<glm::mat4>> shrubGroups(shrubMeshes_.size());
     std::vector<std::vector<glm::mat4>> reedGroups(reedMeshes_.size());
+    std::vector<std::vector<glm::mat4>> hedgeGroups(hedgeMeshes_.size());
     // Projected sizes in *rendered* pixels: below full render scale, detail
     // finer than an internal pixel is lost before TAA ever upsamples it, so
     // LOD bands follow the internal resolution rather than the window's.
@@ -4573,6 +4632,18 @@ void Application::drawFrame() {
             /*nearThreshold=*/42.0f, /*farThreshold=*/17.0f);
         shrubGroups[shrub.lod * PlantGeometry::kShrubVariants + shrub.meshVariant].push_back(shrub.worldMatrix());
     }
+    for (Hedgerows::Piece& hedge : hedges_) {
+        const glm::vec3 center = hedge.position + glm::vec3(0.0f, 0.5f * hedge.height, 0.0f);
+        const float radius = 1.35f;
+        if (!sphereIntersectsFrustum(planes, center, radius)) continue;
+        const float size = projectedRadiusPixels(ubo.view, ubo.proj, viewportHeight, center, radius);
+        // Each step down happens at a tenth smaller than the step up.
+        static constexpr float kSizes[] = {95.0f, 48.0f, 25.0f, 12.0f};
+        int lod = 0;
+        while (lod < 4 && size < kSizes[lod] * (hedge.lod > lod ? 1.1f : 1.0f)) ++lod;
+        hedge.lod = lod;
+        hedgeGroups[lod * PlantGeometry::kHedgeVariants + hedge.meshVariant].push_back(hedge.worldMatrix());
+    }
     for (ReedInstance& reed : reeds_) {
         // Only worth drawing where they can be made out.
         constexpr float kReedDrawDistance = 55.0f;
@@ -4623,6 +4694,7 @@ void Application::drawFrame() {
     std::vector<InstanceBatch> smallRockBatches = appendGroups(smallRockGroups);
     std::vector<InstanceBatch> shrubBatches = appendGroups(shrubGroups, true);
     std::vector<InstanceBatch> reedBatches = appendGroups(reedGroups, true);
+    std::vector<InstanceBatch> hedgeBatches = appendGroups(hedgeGroups, true);
     performanceSample_.visibleProps = static_cast<double>(rasterInstances.size());
     auto gearBatches = appendGroups(tank_->gearTransforms());
     // hasOpponent_ is false whenever opponentTank_ was never placed (see
@@ -4721,7 +4793,8 @@ void Application::drawFrame() {
         }
     }
     // Bushes and reeds near enough for their shadows to show.
-    std::array<std::vector<InstanceBatch>, TreeShadowCascades::kCount> shadowShrubBatches, shadowReedBatches;
+    std::array<std::vector<InstanceBatch>, TreeShadowCascades::kCount> shadowShrubBatches, shadowReedBatches,
+        shadowHedgeBatches;
     if (shadowsEnabled_ && treeShadowMode_ != 0) {
         for (uint32_t cascade = 0; cascade < TreeShadowCascades::kCount; ++cascade) {
             if (!cascadeUpdates[cascade]) continue;
@@ -4734,6 +4807,12 @@ void Application::drawFrame() {
                 return appendGroups(groups, true);
             };
             shadowShrubBatches[cascade] = casters(shrubs_, PlantGeometry::kShrubVariants, 1.0f);
+            std::vector<std::vector<glm::mat4>> hedges(PlantGeometry::kHedgeVariants);
+            for (const auto& hedge : hedges_)
+                if (TreeShadowCascades::intersects(ubo.treeShadowMatrices[cascade],
+                        hedge.position + glm::vec3(0.0f, 0.5f * hedge.height, 0.0f), 1.35f))
+                    hedges[hedge.meshVariant].push_back(hedge.worldMatrix());
+            shadowHedgeBatches[cascade] = appendGroups(hedges, true);
             if (cascade < 2) shadowReedBatches[cascade] = casters(reeds_, PlantGeometry::kReedVariants, 1.0f);
         }
     }
@@ -4839,6 +4918,7 @@ void Application::drawFrame() {
                 const int lod = cascade == 0 ? 1 : 2;
                 drawPlants(shadowShrubBatches[cascade], shrubMeshes_, lod);
                 drawPlants(shadowReedBatches[cascade], reedMeshes_, lod);
+                drawPlants(shadowHedgeBatches[cascade], hedgeMeshes_, cascade == 0 ? 2 : 4);
             }
             vkCmdEndRendering(frame.commandBuffer);
         }
@@ -5389,6 +5469,9 @@ void Application::drawFrame() {
     for (size_t i = 0; i < shrubBatches.size(); ++i)
         if (shrubBatches[i].count)
             shrubMeshes_[i]->bindAndDrawInstanced(frame.commandBuffer, shrubBatches[i].count, shrubBatches[i].first);
+    for (size_t i = 0; i < hedgeBatches.size(); ++i)
+        if (hedgeBatches[i].count)
+            hedgeMeshes_[i]->bindAndDrawInstanced(frame.commandBuffer, hedgeBatches[i].count, hedgeBatches[i].first);
     for (size_t i = 0; i < reedBatches.size(); ++i)
         if (reedBatches[i].count)
             reedMeshes_[i]->bindAndDrawInstanced(frame.commandBuffer, reedBatches[i].count, reedBatches[i].first);

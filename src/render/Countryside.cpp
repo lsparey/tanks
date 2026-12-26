@@ -25,15 +25,19 @@ glm::vec2 bend(glm::vec2 p) {
     return 8.0f * glm::sin(glm::vec2(p.y, p.x) * 0.023f + glm::vec2(0.7f, 2.1f));
 }
 
-// Back from the layout to the world.
-glm::vec2 world(glm::vec2 layout, float offset) {
-    glm::vec2 p = layout;
-    for (int i = 0; i < 12; ++i) p = layout - bend(p);
-    return glm::vec2(0.891f * p.x - 0.454f * p.y, 0.454f * p.x + 0.891f * p.y) / (0.891f * 0.891f + 0.454f * 0.454f) -
-           glm::vec2(offset, offset * 0.37f);
-}
-
 float shiftOf(int row) { return hash(row, 0, 1) * kFieldSize.x; }
+
+// The hedge along the bottom of a field, or up its left side.
+std::optional<Countryside::Boundary> boundary(int column, int row, bool upright) {
+    const int field = column * 911 + row * 37, id = field * 2 + int(upright);
+    if (hash(field, upright ? 2 : 1, 7) <= (upright ? 0.18f : 0.12f)) return {};
+    const glm::vec2 corner(column * kFieldSize.x - shiftOf(row), row * kFieldSize.y);
+    return Countryside::Boundary{
+        corner, corner + (upright ? glm::vec2(0, kFieldSize.y) : glm::vec2(kFieldSize.x, 0)), id,
+        upright ? std::nullopt : std::optional(row),
+        glm::mix(0.75f, 1.35f, hash(id, 3, 7)), hash(id, 5, 7) * 0.7f + 0.15f,
+        glm::mix(glm::vec3(0.052f, 0.092f, 0.020f), glm::vec3(0.066f, 0.108f, 0.022f), hash(id, 9, 7))};
+}
 
 // Height of the surrounding ground, found through a grid over its triangles.
 class Ground {
@@ -318,6 +322,27 @@ glm::vec2 Countryside::layout(glm::vec2 xz, float offset) {
     return p + bend(p);
 }
 
+glm::vec2 Countryside::world(glm::vec2 layout, float offset) {
+    glm::vec2 p = layout;
+    for (int i = 0; i < 12; ++i) p = layout - bend(p);
+    return glm::vec2(0.891f * p.x - 0.454f * p.y, 0.454f * p.x + 0.891f * p.y) / (0.891f * 0.891f + 0.454f * 0.454f) -
+           glm::vec2(offset, offset * 0.37f);
+}
+
+std::vector<Countryside::Boundary> Countryside::boundaries(float offset, float half) {
+    std::vector<Boundary> result;
+    const glm::vec2 middle = layout({0, 0}, offset);
+    const float reach = half * 1.5f + 16.0f;  // to the corners, and for the bends
+    for (int row = int(std::floor((middle.y - reach) / kFieldSize.y)); row * kFieldSize.y < middle.y + reach; ++row) {
+        const float shift = shiftOf(row);
+        for (int column = int(std::floor((middle.x - reach + shift) / kFieldSize.x)) - 1;
+             column * kFieldSize.x - shift < middle.x + reach; ++column)
+            for (bool upright : {false, true})
+                if (auto side = boundary(column, row, upright)) result.push_back(*side);
+    }
+    return result;
+}
+
 glm::ivec2 Countryside::fieldAt(glm::vec2 p) {
     int row = int(std::floor(p.y / kFieldSize.y));
     return {int(std::floor((p.x + shiftOf(row)) / kFieldSize.x)), row};
@@ -338,8 +363,8 @@ Countryside::Land Countryside::build(const TerrainSurround::Result& surround, fl
                 wet[wetKey(int(std::floor(v.position.x / 4.0f)) + x, int(std::floor(v.position.z / 4.0f)) + z)] = true;
     std::vector<Track> tracks;
     std::vector<glm::vec3> built;  // x, z and the radius to keep clear
-    auto footing = [&](glm::vec2 p, float steepest) -> std::optional<glm::vec3> {
-        if (std::max(std::abs(p.x), std::abs(p.y)) < halfMap + kClearStrip || glm::length(p) > kFurthest) return {};
+    auto footing = [&](glm::vec2 p, float steepest, float clear = kClearStrip) -> std::optional<glm::vec3> {
+        if (std::max(std::abs(p.x), std::abs(p.y)) < halfMap + clear || glm::length(p) > kFurthest) return {};
         if (wet.count(wetKey(int(std::floor(p.x / 4.0f)), int(std::floor(p.y / 4.0f))))) return {};
         for (glm::vec3 b : built)
             if (glm::distance(p, glm::vec2(b)) < b.z + 1.0f) return {};
@@ -453,10 +478,10 @@ Countryside::Land Countryside::build(const TerrainSurround::Result& surround, fl
     }
 
     // Hedges, a short length at a time along each side of the fields.
-    auto hedge = [&](glm::vec2 from, glm::vec2 to, int id) {
-        const float length = glm::distance(from, to);
-        const float height = glm::mix(0.75f, 1.35f, hash(id, 3, 7)), gate = hash(id, 5, 7) * 0.7f + 0.15f;
-        const glm::vec3 color = glm::mix(glm::vec3(0.052f, 0.092f, 0.020f), glm::vec3(0.066f, 0.108f, 0.022f), hash(id, 9, 7));
+    auto hedge = [&](const Boundary& side) {
+        const glm::vec2 from = side.from, to = side.to;
+        const float length = glm::distance(from, to), height = side.height, gate = side.gate;
+        const glm::vec3 color = side.color;
         for (float along = 0.0f; along < length;) {
             glm::vec2 p = world(glm::mix(from, to, along / length), offset);
             const int detail = detailAt({p.x, 0.0f, p.y}, halfMap);
@@ -465,11 +490,19 @@ Countryside::Land Countryside::build(const TerrainSurround::Result& surround, fl
             const float piece = pieces[detail];
             const float place = along;
             along += piece;
-            if (std::abs(place / length - gate) < 2.0f / length) continue;  // the gateway
-            auto foot = footing(p, 0.80f);
-            if (!foot) continue;
+            if (std::abs(place / length - gate) < kGateway / length) continue;  // the gateway
             glm::vec2 q = world(glm::mix(from, to, std::min(along / length, 1.0f)), offset), step = q - p;
             if (glm::length(step) < 0.1f) continue;
+            auto foot = footing(p, 0.80f);
+            if (!foot) {
+                if (std::max(std::abs(p.x), std::abs(p.y)) < halfMap + kClearStrip)
+                    if (auto join = footing(p, 0.80f, 0.0f)) {
+                        const glm::vec2 way = glm::normalize(step);
+                        const auto ahead = ground.at(p + way);
+                        land.joins.push_back({*join, {way.x, ahead ? ahead->height - join->y : 0.0f, way.y}, height, side.line});
+                    }
+                continue;
+            }
             // Round clumps, longer than they are apart, make one ragged hedge.
             float tall = height * planter.between(0.78f, 1.15f) * (planter.between(0.0f, 1.0f) < 0.12f ? 1.5f : 1.0f);
             const glm::vec3 radii(piece * 0.95f, tall * 0.62f, 0.62f);
@@ -493,9 +526,8 @@ Countryside::Land Countryside::build(const TerrainSurround::Result& surround, fl
         for (int column = midColumn - across; column <= midColumn + across; ++column) {
             const float left = column * kFieldSize.x - shift;
             const int id = column * 911 + row * 37;
-            // Some old hedges have been grubbed up.
-            if (hash(id, 1, 7) > 0.12f) hedge({left, bottom}, {left + kFieldSize.x, bottom}, id * 2);
-            if (hash(id, 2, 7) > 0.18f) hedge({left, bottom}, {left, bottom + kFieldSize.y}, id * 2 + 1);
+            for (bool upright : {false, true})
+                if (auto side = boundary(column, row, upright)) hedge(*side);
             const glm::ivec2 field(column, row);
             if (!isWood(field)) continue;
             // Woods fill the field, or stand as a rounded copse within it.

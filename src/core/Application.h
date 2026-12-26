@@ -47,6 +47,7 @@
 #include "../scene/RockInstance.h"
 #include "../scene/ReedInstance.h"
 #include "../scene/ShrubInstance.h"
+#include "../render/Hedgerows.h"
 #include "../scene/SmokePuff.h"
 #include "../scene/WaterRipple.h"
 #include "../scene/WeaponEffects.h"
@@ -405,6 +406,7 @@ private:
     // that role (the proxies remain the reflection-ray representation).
     std::vector<std::unique_ptr<Mesh>> treeLeafShadowMeshes_;
     std::array<std::vector<std::unique_ptr<Mesh>>,2> treeReflectionMeshes_;
+    std::vector<std::unique_ptr<Mesh>> hedgeMeshes_;  // likewise
     std::vector<std::unique_ptr<Mesh>> shrubMeshes_;  // by level of detail, then variant
     std::vector<std::unique_ptr<Mesh>> reedMeshes_;
     std::unique_ptr<Mesh> cloudDomeMesh_;
@@ -563,6 +565,8 @@ private:
     std::vector<TreeInstance> trees_;
     std::vector<RockInstance> rocks_;
     std::vector<ShrubInstance> shrubs_;
+    std::vector<Hedgerows::Piece> hedges_;
+    std::vector<Countryside::Land::Join> hedgeJoins_;  // where they leave the map, from Countryside
     // Small decorative scree/pebbles, biased toward the terrain's visible
     // gravel areas -- see spawnSmallRocks. Reuses RockInstance
     // and the same pool of shapes as rocks_ (just many
@@ -654,6 +658,7 @@ private:
     // so nothing else moves.
     void buildCrags();
     void spawnShrubs();
+    void plantHedges();
     void spawnSmallRocks();
     void spawnReeds();
     void spawnExplosion(glm::vec3 position);
