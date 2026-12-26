@@ -768,8 +768,18 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     auto surround = TerrainSurround::build(terrain_->state().ground, builtTerrain.seed,
         builtTerrain.preset == TerrainGenerator::Preset::Legacy ? nullptr : &builtTerrain.macro,
         [this](float x, float z) { return waterLevelAt(x, z); });
+    // Tells the ground shader where the fields lie (see fields.glsl).
+    for (auto& vertex : surround.ground.vertices) vertex.uv.y = Countryside::layoutOffset(builtTerrain.seed);
     surroundMesh_ = std::make_unique<Mesh>(Terrain::uploadMesh(*context_, *commands_, surround.ground));
     surroundWaterMesh_ = WaterGenerator::buildMesh(*context_, *commands_, surround.water);
+    auto countrysideStart = std::chrono::steady_clock::now();
+    auto countryside = Countryside::build(surround, terrain_->worldSize() * 0.5f, builtTerrain.seed);
+    countrysideMesh_ = std::make_unique<Mesh>(*context_, *commands_, countryside.mesh.vertices, countryside.mesh.indices);
+    countrysideChunks_ = std::move(countryside.chunks);
+    std::cout << "Countryside: " << countryside.trees << " trees, " << countryside.hedge << " m of hedge, "
+              << countryside.mesh.indices.size() / 3 << " triangles, "
+              << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - countrysideStart).count()
+              << " ms\n";
     std::cout << "Terrain surround: " << std::chrono::duration<double, std::milli>(
         std::chrono::steady_clock::now() - surroundStart).count() << " ms\n";
     // The boundary sits kBoundaryInsetFraction of the terrain's total width
@@ -1281,6 +1291,7 @@ void Application::cleanup() noexcept {
     opponentTank_.reset();
     surroundWaterMesh_.reset();
     surroundMesh_.reset();
+    countrysideMesh_.reset();
     terrain_.reset();
     pipeline_.reset();
     commands_.reset();
@@ -2062,6 +2073,11 @@ void Application::applyReferenceCamera() {
             });
         target = rock.position + glm::vec3(0.0f, 0.3f * rock.scale, 0.0f);
         offset = glm::vec3(2.2f, 1.3f, -2.8f) * std::max(rock.scale, 1.0f);
+    } else if (referenceView_ == "horizon") {
+        // Out over the surrounding land, from just inside the boundary.
+        float x = boundaryHalfExtent_ - 2.0f;
+        target = {x + 10.0f, terrain_->heightAt(x, 0.0f) + 2.2f, 5.0f};
+        offset = {-10.0f, 0.8f, -5.0f};
     } else if (referenceView_ == "crags") {
         // The most built-up rock face, from below and to one side.
         if (glm::length(cragDownhill_) > 0.5f) {
@@ -5273,6 +5289,19 @@ void Application::drawFrame() {
     plantPc.isInstanced = 1.0f;
     vkCmdPushConstants(frame.commandBuffer, pipeline_->layout(),
                         VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(plantPc), &plantPc);
+    // Hedges and woods beyond the map: world space, a chunk at a time.
+    if (countrysideMesh_) {
+        Pipeline::PushConstants landPc = plantPc;
+        landPc.model = glm::mat4(1.0f);
+        landPc.isInstanced = 0.0f;
+        vkCmdPushConstants(frame.commandBuffer, pipeline_->layout(),
+                            VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(landPc), &landPc);
+        for (const auto& chunk : countrysideChunks_)
+            if (sphereIntersectsFrustum(planes, chunk.center, chunk.radius))
+                countrysideMesh_->bindAndDrawRange(frame.commandBuffer, {chunk.indexCount, 1, chunk.firstIndex, 0, 0});
+        vkCmdPushConstants(frame.commandBuffer, pipeline_->layout(),
+                            VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(plantPc), &plantPc);
+    }
     for (size_t i = 0; i < shrubBatches.size(); ++i)
         if (shrubBatches[i].count)
             shrubMeshes_[i]->bindAndDrawInstanced(frame.commandBuffer, shrubBatches[i].count, shrubBatches[i].first);

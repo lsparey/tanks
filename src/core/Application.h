@@ -20,6 +20,7 @@
 #include "../render/GrassField.h"
 #include "../render/AccelerationStructure.h"
 #include "../render/CommandContext.h"
+#include "../render/Countryside.h"
 #include "../render/CragGeometry.h"
 #include "../render/HistoryBuffer.h"
 #include "../render/HudRenderer.h"
@@ -292,6 +293,8 @@ private:
     std::unique_ptr<CommandContext> commands_;
     std::unique_ptr<Pipeline> pipeline_;
     std::unique_ptr<Terrain> terrain_;
+    std::unique_ptr<Mesh> countrysideMesh_;  // hedges and woods on surroundMesh_
+    std::vector<Countryside::Chunk> countrysideChunks_;
     std::unique_ptr<Mesh> surroundMesh_;  // scenery-only land and hills beyond terrain_
     std::unique_ptr<Mesh> surroundWaterMesh_;  // edge lakes continued into it; null if none
     std::unique_ptr<Tank> tank_;

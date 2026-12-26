@@ -55,7 +55,7 @@ scale, Arc A370M, 26 December. GPU ms per frame:
   installing it and set `VK_DRIVER_FILES` to an ICD file naming its
   `libvulkan_intel.so` by absolute path.
 
-**Biggest visual gaps**, from captures at seeds 7331 and 42: the land outside the play area is bare. September captures look the same, so these are art gaps, not regressions.
+**Biggest visual gaps**, from captures at seeds 7331 and 42: no farm or village is ever in sight, and outer trees cast no shadow.
 
 **Corrections to the old notes**
 
@@ -102,12 +102,12 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 | T8 | **Plants among the grass.** Meadow flowers, clover, seed heads and leaf litter between the blades, which so far are all plain grass. Must not cost noticeable frame time. | S | Base | new + carried |
 | T9 | **Bring streams back.** Shallow fordable streams with proper banks. They were disabled for looking too narrow and appearing from nowhere; solve that first. | M | Base | carried |
 | T10 | **British field patterns.** Hedgerows, dry stone walls, gates, tracks and field boundaries. Adds scale, cover and landmarks. | L | Base | new |
-| T11 | Replace the bright orange boundary stripe with something that belongs in the landscape. | S | Base | new |
+| T11 | Dropped: the orange boundary stripe stays as it is, by choice (December 2026). | - | - | - |
 | T12 | Finer erosion detail: a small-scale pass on the refined surface. Raising the whole erosion grid was tried and did not help. | M | Base | new |
 | T13 | Lasting ground damage: ruts, craters and flattened grass. Craters also affect collision, water and routes. | L | Base | carried |
 | T14 | Extended driving checks on generated maps, across seeds and landforms. | S | Base | carried |
 | T15 | Climate and biomes from temperature and rainfall. Deferred at Luke's request while British summer is refined. | L | Base | carried |
-| T16 | Dress the surrounding land: distant woods, hedgerows and field patterns. It is bare grass today, and trees and tufts stop near the old edge. | M | Base | new |
+| T16 | **Finish the surrounding land.** Fields, hedges and woods are done. Left: farm buildings, animals in the fields, and shadows under the outer trees. | S | Base | new |
 | T17 | Let water reflect the surrounding hills. They are left out of the ray-traced scene, so lakes facing outwards reflect sky. | S | Base | new |
 
 ## Rendering realism
@@ -174,6 +174,9 @@ cost no longer lands on the others. Never give a trace its own ray query object.
   grass reflects (`kTurfDepth`), blade roots are shaded, and the sun shines through
   blades and glints off them (`kSurfaceGrass` in `basic.frag`). Keep sky reflection on
   blades weak: more turns distant grass grey when seen from low down.
+- **The land outside the map** (`Countryside`) is one mesh of hedges and woods, drawn only.
+  `fields.glsl` paints the fields on the ground from the same layout, so change both
+  together. `--view horizon` looks out from the boundary, the worst case for its cost.
 - **Rock faces** (`CragGeometry`) are one mesh of ledges built onto ground steeper than 38
   degrees, which tanks cannot climb, so they need no collision. Drawn before the ground,
   or ray-traced lighting is paid for twice. `--view crags --seed 42` shows the most.

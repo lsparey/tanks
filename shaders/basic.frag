@@ -281,6 +281,7 @@ float heightMix(float a, float b, float amount, float softness) {
 }
 
 #include "ground_cover.glsl"
+#include "fields.glsl"
 
 // Slope of a lake's wind ripples at a point (xy), and how much ripple is too
 // fine to draw at this pixel size (z). Waves run within a wide fan around the
@@ -1164,6 +1165,12 @@ void main() {
         float mudAmount = clamp(1.0 - bareKind, 0.0, 1.0);
         bare.rgb *= mix(1.0, 0.72 + 0.56 * valueNoise2D(fragWorldPos.xz * 0.35 + vec2(61.7, 17.9)), mudAmount);
         grassColor *= turfTint(terrainControl, terrainFields, fieldsOn, terrainSlope);
+        // Beyond the map, worked fields; steep ground is left as rough grazing.
+        float outsideMap = max(abs(fragWorldPos.x), abs(fragWorldPos.z)) - 0.5 * kTerrainWorldSize;
+        if (outsideMap > 4.0) {
+            float worked = smoothstep(4.0, 16.0, outsideMap) * (1.0 - smoothstep(0.20, 0.34, cover.steepness));
+            grassColor *= mix(vec3(1.0), fieldTint(fragWorldPos.xz, fragUV.y, length(uvDx + uvDy) * 3.0), worked);
+        }
         // Under standing blades the ground sees little of the sky or sun.
         grassColor *= mix(0.66, 0.88, smoothstep(6.0, 38.0, currentViewDist));
         texColor = mix(grassColor, bare.rgb * mix(0.90, 1.10, gravelPatch), rockiness);
@@ -1838,11 +1845,19 @@ void main() {
     if (kSurface == kSurfacePlant) {
         // PlantGeometry bakes how open to the light each point is, and whether
         // it is a thin leaf or something solid.
-        float thin = fragUV.y;
+        float thin = fragUV.y, open = fragUV.x;
         bladeNormal = normal;
+        // Woods and hedges beyond the map (Countryside) are built from larger
+        // pieces, so leaf-sized light and dark breaks those up.
+        if (max(abs(fragWorldPos.x), abs(fragWorldPos.z)) > 0.5 * kTerrainWorldSize + 8.0) {
+            vec3 p = fragWorldPos;
+            float leaves = valueNoise2D(p.xz * 7.0 + p.y * vec2(5.3, -6.1)) * 0.6 +
+                           valueNoise2D(p.zx * 15.0 + p.y * vec2(-12.7, 11.3)) * 0.4;
+            open *= mix(1.0, 0.45 + 1.1 * leaves, 1.0 - smoothstep(60.0, 160.0, currentViewDist));
+        }
         if (thin > 0.5 && dot(bladeNormal, frame.cameraPos.xyz - fragWorldPos) < 0.0) bladeNormal = -bladeNormal;
         float facingSun = dot(bladeNormal, toLight);
-        bladeOpen = mix(0.20, 1.10, fragUV.x);
+        bladeOpen = mix(0.20, 1.10, open);
         float reflected = 0.35 * thin * toLight.y + mix(1.0, 0.75, thin) * max(facingSun, 0.0);
         float through = 0.75 * thin * max(-facingSun, 0.0);
         vec3 sun = frame.sunColor.rgb * frame.sunColor.w * shadowFactor * bladeOpen;
@@ -2185,7 +2200,7 @@ void main() {
     float fogFactor = 1.0 - exp(-fogDist * frame.atmosphere.y);
     // The surrounding hills finish dissolving into the sky before their mesh
     // stops at 670 units. Nothing within the play area reaches this range.
-    if (isTerrain) fogFactor = mix(fogFactor, 1.0, smoothstep(280.0, 640.0, length(fragWorldPos.xz)));
+    if (isTerrain || kSurface == kSurfacePlant) fogFactor = mix(fogFactor, 1.0, smoothstep(280.0, 640.0, length(fragWorldPos.xz)));
 
     // Aerial perspective, separate from (and starting before) the fog term:
     // real haze mutes saturation and cool-shifts colour long before it

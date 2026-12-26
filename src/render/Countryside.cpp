@@ -1,0 +1,330 @@
+#include "Countryside.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <optional>
+#include <random>
+#include <unordered_map>
+
+namespace {
+constexpr float kPi = 3.14159265f;
+const glm::vec2 kFieldSize(62.0f, 44.0f);
+
+float hash(int x, int y, int salt) {
+    uint32_t h = uint32_t(x) * 374761393u + uint32_t(y) * 668265263u + uint32_t(salt) * 2147483647u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    h ^= h >> 16;
+    return float(h & 0xFFFFFFu) / float(0xFFFFFFu);
+}
+
+glm::vec2 bend(glm::vec2 p) {
+    return 8.0f * glm::sin(glm::vec2(p.y, p.x) * 0.023f + glm::vec2(0.7f, 2.1f));
+}
+
+// Back from the layout to the world.
+glm::vec2 world(glm::vec2 layout, float offset) {
+    glm::vec2 p = layout;
+    for (int i = 0; i < 12; ++i) p = layout - bend(p);
+    return glm::vec2(0.891f * p.x - 0.454f * p.y, 0.454f * p.x + 0.891f * p.y) / (0.891f * 0.891f + 0.454f * 0.454f) -
+           glm::vec2(offset, offset * 0.37f);
+}
+
+float shiftOf(int row) { return hash(row, 0, 1) * kFieldSize.x; }
+
+// Height of the surrounding ground, found through a grid over its triangles.
+class Ground {
+public:
+    explicit Ground(const TerrainGenerator::MeshData& mesh) : mesh_(mesh) {
+        for (uint32_t i = 0; i < mesh.indices.size(); i += 3) {
+            glm::vec2 low(1e9f), high(-1e9f);
+            for (int k = 0; k < 3; ++k) {
+                const glm::vec3& p = mesh.vertices[mesh.indices[i + k]].position;
+                low = glm::min(low, {p.x, p.z});
+                high = glm::max(high, {p.x, p.z});
+            }
+            if (std::max({low.x, low.y, -high.x, -high.y}) > Countryside::kFurthest + 20.0f) continue;
+            for (int z = cell(low.y); z <= cell(high.y); ++z)
+                for (int x = cell(low.x); x <= cell(high.x); ++x) cells_[key(x, z)].push_back(i);
+        }
+    }
+    struct Hit {
+        float height;
+        glm::vec3 normal;
+    };
+    std::optional<Hit> at(glm::vec2 p) const {
+        auto found = cells_.find(key(cell(p.x), cell(p.y)));
+        if (found == cells_.end()) return {};
+        for (uint32_t i : found->second) {
+            const auto &a = vertex(i), &b = vertex(i + 1), &c = vertex(i + 2);
+            glm::vec2 u(b.position.x - a.position.x, b.position.z - a.position.z),
+                v(c.position.x - a.position.x, c.position.z - a.position.z), w(p.x - a.position.x, p.y - a.position.z);
+            float area = u.x * v.y - u.y * v.x;
+            if (std::abs(area) < 1e-9f) continue;
+            float s = (w.x * v.y - w.y * v.x) / area, t = (u.x * w.y - u.y * w.x) / area;
+            if (s < -1e-4f || t < -1e-4f || s + t > 1.0002f) continue;
+            return Hit{a.position.y + s * (b.position.y - a.position.y) + t * (c.position.y - a.position.y),
+                       glm::normalize(a.normal * (1 - s - t) + b.normal * s + c.normal * t)};
+        }
+        return {};
+    }
+
+private:
+    static int cell(float v) { return int(std::floor(v / 8.0f)); }
+    static int64_t key(int x, int z) { return (int64_t(x) << 32) ^ uint32_t(z); }
+    const TerrainGenerator::MeshVertex& vertex(uint32_t i) const { return mesh_.vertices[mesh_.indices[i]]; }
+    const TerrainGenerator::MeshData& mesh_;
+    std::unordered_map<int64_t, std::vector<uint32_t>> cells_;
+};
+
+// How near a tank can get, in four steps. The play area ends a little inside
+// the map, so this is measured from the map's edge.
+int detailAt(glm::vec3 p, float halfMap) {
+    float distance = glm::length(glm::max(glm::vec2(std::abs(p.x), std::abs(p.z)) - halfMap, 0.0f));
+    return distance < 34.0f ? 0 : distance < 75.0f ? 1 : distance < 140.0f ? 2 : 3;
+}
+
+struct Planter {
+    float halfMap;
+    std::array<Mesh::Geometry, Countryside::kSectors * 2> parts;
+    std::mt19937 rng;
+
+    float between(float low, float high) { return std::uniform_real_distribution<float>(low, high)(rng); }
+    Mesh::Geometry& partAt(glm::vec3 p) {
+        int sector = int((std::atan2(p.z, p.x) / (2.0f * kPi) + 0.5f) * Countryside::kSectors);
+        sector = std::clamp(sector, 0, Countryside::kSectors - 1);
+        return parts[size_t(sector * 2 + (std::hypot(p.x, p.z) > 190.0f))];
+    }
+    static uint32_t add(Mesh::Geometry& mesh, glm::vec3 p, glm::vec3 n, glm::vec3 color, float open, float thin) {
+        mesh.vertices.push_back({p, glm::normalize(n), color, {glm::clamp(open, 0.0f, 1.0f), thin}});
+        return uint32_t(mesh.vertices.size() - 1);
+    }
+
+    // Foliage: a dark body with ragged sprays of leaves standing off it. Sprays
+    // face outwards only, since the far side of a crown is never seen.
+    void mass(Mesh::Geometry& mesh, glm::vec3 center, glm::vec3 radii, glm::vec3 color, int sprays, float size,
+              float lowestY, float baseOpen, bool fine, glm::vec3 along = {1.0f, 0.0f, 0.0f}) {
+        // radii.x runs along the given level direction. Far off, everything is
+        // built from fewer pieces.
+        const int kSides = fine ? 6 : 5, kRings = fine ? 3 : 2;
+        const glm::vec3 across(-along.z, 0.0f, along.x);
+        auto turned = [&](glm::vec3 v) { return along * v.x + glm::vec3(0.0f, v.y, 0.0f) + across * v.z; };
+        uint32_t first = uint32_t(mesh.vertices.size());
+        const float turn = between(0.0f, kPi);
+        // Boughs swell and dip, so the outline is not a ball.
+        const float spin = between(0.0f, 2.0f * kPi);
+        auto swell = [spin](float angle, float y) {
+            return 0.94f + 0.15f * std::sin(angle * 3.0f + spin) * std::cos(y * 5.0f + spin) +
+                   0.11f * std::sin(angle * 2.0f - spin * 3.0f + y * 3.0f);
+        };
+        for (int ring = 0; ring <= kRings; ++ring) {
+            float v = 0.12f + (kPi * 0.80f) * ring / kRings;
+            for (int i = 0; i < kSides; ++i) {
+                float u = turn + 2.0f * kPi * i / kSides;
+                glm::vec3 n(std::sin(v) * std::cos(u), std::cos(v), std::sin(v) * std::sin(u));
+                add(mesh, center + turned(n * radii * swell(u, n.y) * 0.86f), turned(n / radii), color * 0.62f, baseOpen * (0.22f + 0.40f * std::max(n.y, 0.0f)), 0.0f);
+            }
+        }
+        for (int ring = 0; ring < kRings; ++ring)
+            for (int i = 0; i < kSides; ++i) {
+                uint32_t a = first + ring * kSides + i, c = first + ring * kSides + (i + 1) % kSides;
+                mesh.indices.insert(mesh.indices.end(), {a, c, a + kSides, c, c + kSides, a + kSides});
+            }
+        for (uint32_t i = 1; i + 1 < uint32_t(kSides); ++i)
+            mesh.indices.insert(mesh.indices.end(), {first, first + i + 1, first + i});
+
+        for (int i = 0; i < sprays; ++i) {
+            float y = glm::mix(lowestY, 1.0f, (i + 0.5f) / sprays), angle = spin + i * 2.39996f + between(-0.3f, 0.3f);
+            float r = std::sqrt(std::max(1.0f - y * y, 0.0f));
+            glm::vec3 n(r * std::cos(angle), y, r * std::sin(angle));
+            glm::vec3 at = center + turned(n * radii * swell(angle, y) * between(0.88f, 1.06f));
+            n = glm::normalize(turned(n / radii));
+            glm::vec3 face = glm::normalize(n + glm::vec3(between(-1, 1), between(-0.4f, 1.0f), between(-1, 1)) * 0.55f);
+            glm::vec3 side = glm::normalize(glm::cross(std::abs(face.y) < 0.9f ? glm::vec3(0, 1, 0) : glm::vec3(1, 0, 0), face));
+            glm::vec3 up = glm::cross(face, side);
+            float a = between(0.0f, 2.0f * kPi), s = size * between(0.7f, 1.3f);
+            glm::vec3 p = (side * std::cos(a) + up * std::sin(a)) * s, q = (up * std::cos(a) - side * std::sin(a)) * s;
+            float open = baseOpen * (0.42f + 0.48f * std::max(n.y, 0.0f) + between(-0.12f, 0.16f));
+            glm::vec3 tone = color * between(0.80f, 1.25f), light = glm::normalize(n + face * 0.45f);
+            if (!fine) {
+                uint32_t e[4];
+                for (int k = 0; k < 4; ++k) {
+                    float t = k * kPi / 2.0f, reach = k % 2 ? between(0.6f, 0.8f) : between(0.9f, 1.25f);
+                    e[k] = add(mesh, at + (p * std::cos(t) + q * std::sin(t)) * reach, light, tone, open, 0.45f);
+                }
+                mesh.indices.insert(mesh.indices.end(), {e[0], e[1], e[2], e[0], e[2], e[3]});
+                continue;
+            }
+            // A bent, uneven star of three points.
+            uint32_t m = add(mesh, at + face * s * 0.35f, light, tone, open, 0.45f);
+            uint32_t e[6];
+            for (int k = 0; k < 6; ++k) {
+                float t = k * kPi / 3.0f, reach = k % 2 ? between(0.35f, 0.6f) : between(0.85f, 1.25f);
+                e[k] = add(mesh, at + (p * std::cos(t) + q * std::sin(t)) * reach, light, tone, open * (k % 2 ? 0.8f : 1.08f), 0.45f);
+            }
+            for (int k = 0; k < 6; ++k) mesh.indices.insert(mesh.indices.end(), {m, e[k], e[(k + 1) % 6]});
+        }
+    }
+
+    void trunk(Mesh::Geometry& mesh, glm::vec3 foot, float height, float radius) {
+        uint32_t first = uint32_t(mesh.vertices.size());
+        for (int ring = 0; ring < 2; ++ring)
+            for (int i = 0; i < 5; ++i) {
+                float u = 2.0f * kPi * i / 5;
+                glm::vec3 n(std::cos(u), 0.0f, std::sin(u));
+                add(mesh, foot + n * radius * (ring ? 0.7f : 1.0f) + glm::vec3(0, ring ? height : -0.2f, 0), n,
+                    {0.055f, 0.045f, 0.032f}, 0.45f, 0.0f);
+            }
+        for (uint32_t i = 0; i < 5; ++i) {
+            uint32_t a = first + i, c = first + (i + 1) % 5;
+            mesh.indices.insert(mesh.indices.end(), {a, a + 5, c, c, a + 5, c + 5});
+        }
+    }
+
+    // edge: stands where its side can be seen, not deep in a wood.
+    void tree(glm::vec3 foot, bool edge, bool alone) {
+        static const glm::vec3 greens[] = {
+            {0.056f, 0.104f, 0.020f}, {0.046f, 0.088f, 0.020f}, {0.070f, 0.120f, 0.022f}, {0.038f, 0.074f, 0.024f}};
+        Mesh::Geometry& mesh = partAt(foot);
+        const float height = between(2.9f, 5.2f) * (alone ? 0.95f : 1.05f), wide = height * between(0.28f, 0.44f);
+        const glm::vec3 color = greens[size_t(between(0.0f, 3.999f))] * between(0.9f, 1.1f);
+        const int detail = detailAt(foot, halfMap);
+        static const int edgeSprays[] = {190, 70, 28, 12}, innerSprays[] = {44, 18, 10, 5};
+        const int sprays = (edge ? edgeSprays : innerSprays)[detail];
+        const float size = wide * (edge ? 1.75f : 1.45f) / std::sqrt(float(sprays) * (edge ? 0.9f : 1.6f)) * 1.25f;
+        // A wood's margin is leafy to the ground; a tree on its own shows its trunk.
+        const float clear = alone ? height * 0.20f : height * 0.06f;
+        const glm::vec3 radii(wide, (height - clear) * 0.5f, wide);
+        if (alone) trunk(mesh, foot, height * 0.45f, 0.10f);
+        mass(mesh, foot + glm::vec3(0.0f, clear + radii.y, 0.0f), radii, color, sprays, size, edge ? -0.75f : 0.15f,
+             edge ? 1.0f : 0.92f, detail == 0);
+    }
+};
+}  // namespace
+
+float Countryside::layoutOffset(uint32_t seed) { return hash(int(seed), 17, 9) * 900.0f; }
+
+glm::vec2 Countryside::layout(glm::vec2 xz, float offset) {
+    glm::vec2 p = xz + glm::vec2(offset, offset * 0.37f);
+    p = {0.891f * p.x + 0.454f * p.y, -0.454f * p.x + 0.891f * p.y};
+    return p + bend(p);
+}
+
+glm::ivec2 Countryside::fieldAt(glm::vec2 p) {
+    int row = int(std::floor(p.y / kFieldSize.y));
+    return {int(std::floor((p.x + shiftOf(row)) / kFieldSize.x)), row};
+}
+
+Countryside::Land Countryside::build(const TerrainSurround::Result& surround, float halfMap, uint32_t seed) {
+    const Ground ground(surround.ground);
+    const float offset = layoutOffset(seed);
+    Land land;
+    Planter planter{halfMap, {}, std::mt19937(seed ^ 0xF1E1Du)};
+
+    // Lakes that run on past the edge of the map, and a margin round them.
+    std::unordered_map<int64_t, bool> wet;
+    auto wetKey = [](int x, int z) { return (int64_t(x) << 32) ^ uint32_t(z); };
+    for (const auto& v : surround.water.vertices)
+        for (int z = -1; z <= 1; ++z)
+            for (int x = -1; x <= 1; ++x)
+                wet[wetKey(int(std::floor(v.position.x / 4.0f)) + x, int(std::floor(v.position.z / 4.0f)) + z)] = true;
+    auto footing = [&](glm::vec2 p, float steepest) -> std::optional<glm::vec3> {
+        if (std::max(std::abs(p.x), std::abs(p.y)) < halfMap + kClearStrip || glm::length(p) > kFurthest) return {};
+        if (wet.count(wetKey(int(std::floor(p.x / 4.0f)), int(std::floor(p.y / 4.0f))))) return {};
+        auto hit = ground.at(p);
+        if (!hit || hit->normal.y < steepest) return {};
+        return glm::vec3(p.x, hit->height, p.y);
+    };
+    auto isWood = [&](glm::ivec2 field) { return hash(field.x, field.y, 5) < 0.15f; };
+
+    // Hedges, a short length at a time along each side of the fields.
+    auto hedge = [&](glm::vec2 from, glm::vec2 to, int id) {
+        const float length = glm::distance(from, to);
+        const float height = glm::mix(0.75f, 1.35f, hash(id, 3, 7)), gate = hash(id, 5, 7) * 0.7f + 0.15f;
+        const glm::vec3 color = glm::mix(glm::vec3(0.052f, 0.092f, 0.020f), glm::vec3(0.066f, 0.108f, 0.022f), hash(id, 9, 7));
+        for (float along = 0.0f; along < length;) {
+            glm::vec2 p = world(glm::mix(from, to, along / length), offset);
+            const int detail = detailAt({p.x, 0.0f, p.y}, halfMap);
+            static const float pieces[] = {1.2f, 1.5f, 2.2f, 3.6f}, sizes[] = {0.17f, 0.27f, 0.45f, 0.62f};
+            static const int sprays[] = {40, 20, 9, 6};
+            const float piece = pieces[detail];
+            const float place = along;
+            along += piece;
+            if (std::abs(place / length - gate) < 2.0f / length) continue;  // the gateway
+            auto foot = footing(p, 0.80f);
+            if (!foot) continue;
+            glm::vec2 q = world(glm::mix(from, to, std::min(along / length, 1.0f)), offset), step = q - p;
+            if (glm::length(step) < 0.1f) continue;
+            // Round clumps, longer than they are apart, make one ragged hedge.
+            float tall = height * planter.between(0.78f, 1.15f) * (planter.between(0.0f, 1.0f) < 0.12f ? 1.5f : 1.0f);
+            const glm::vec3 radii(piece * 0.95f, tall * 0.62f, 0.62f);
+            planter.mass(planter.partAt(*foot), *foot + glm::vec3(0.0f, tall * 0.42f, 0.0f), radii, color,
+                         sprays[detail], sizes[detail], -0.1f, 0.95f, detail == 0,
+                         glm::normalize(glm::vec3(step.x, 0.0f, step.y)));
+            land.hedge += piece;
+            if (planter.between(0.0f, 1.0f) < piece / 26.0f) {
+                planter.tree(*foot, true, true);
+                ++land.trees;
+            }
+        }
+    };
+    const glm::vec2 middle = layout({0, 0}, offset);
+    const int reach = int(kFurthest / kFieldSize.y) + 2, midRow = int(std::floor(middle.y / kFieldSize.y));
+    for (int row = midRow - reach; row <= midRow + reach; ++row) {
+        const float bottom = row * kFieldSize.y, shift = shiftOf(row);
+        const int midColumn = int(std::floor((middle.x + shift) / kFieldSize.x)), across = int(kFurthest / kFieldSize.x) + 2;
+        for (int column = midColumn - across; column <= midColumn + across; ++column) {
+            const float left = column * kFieldSize.x - shift;
+            const int id = column * 911 + row * 37;
+            // Some old hedges have been grubbed up.
+            if (hash(id, 1, 7) > 0.12f) hedge({left, bottom}, {left + kFieldSize.x, bottom}, id * 2);
+            if (hash(id, 2, 7) > 0.18f) hedge({left, bottom}, {left, bottom + kFieldSize.y}, id * 2 + 1);
+            const glm::ivec2 field(column, row);
+            if (!isWood(field)) continue;
+            // Woods fill the field, or stand as a rounded copse within it.
+            constexpr float kApart = 2.5f;
+            const bool copse = hash(column, row, 6) < 0.45f;
+            const int nx = int(kFieldSize.x / kApart), nz = int(kFieldSize.y / kApart);
+            auto inside = [&](int x, int z) {
+                if (x < 0 || z < 0 || x >= nx || z >= nz) return false;
+                if (!copse) return true;
+                glm::vec2 c((x + 0.5f) / nx * 2 - 1, (z + 0.5f) / nz * 2 - 1);
+                return glm::length(c) < 0.62f + 0.22f * std::sin(std::atan2(c.y, c.x) * 3.0f + float(id));
+            };
+            auto place = [&](int x, int z) {
+                glm::vec2 jitter(hash(x + id * 31, z, 11) - 0.5f, hash(x + id * 31, z, 12) - 0.5f);
+                return world(glm::vec2(left, bottom) + (glm::vec2(x, z) + 0.5f + jitter * 0.8f) * kApart, offset);
+            };
+            for (int z = 0; z < nz; ++z)
+                for (int x = 0; x < nx; ++x) {
+                    if (!inside(x, z)) continue;
+                    auto foot = footing(place(x, z), 0.72f);
+                    if (!foot) continue;
+                    bool edge = false;
+                    for (auto [dx, dz] : {std::pair{1, 0}, {-1, 0}, {0, 1}, {0, -1}})
+                        edge |= !inside(x + dx, z + dz) || !footing(place(x + dx, z + dz), 0.72f);
+                    planter.tree(*foot, edge, false);
+                    ++land.trees;
+                }
+        }
+    }
+
+    for (const Mesh::Geometry& part : planter.parts) {
+        if (part.indices.empty()) continue;
+        Chunk chunk;
+        chunk.firstIndex = uint32_t(land.mesh.indices.size());
+        chunk.indexCount = uint32_t(part.indices.size());
+        glm::vec3 low(1e9f), high(-1e9f);
+        for (const Vertex& v : part.vertices) {
+            low = glm::min(low, v.position);
+            high = glm::max(high, v.position);
+        }
+        chunk.center = (low + high) * 0.5f;
+        chunk.radius = glm::distance(low, high) * 0.5f;
+        const uint32_t base = uint32_t(land.mesh.vertices.size());
+        land.mesh.vertices.insert(land.mesh.vertices.end(), part.vertices.begin(), part.vertices.end());
+        for (uint32_t i : part.indices) land.mesh.indices.push_back(base + i);
+        land.chunks.push_back(chunk);
+    }
+    return land;
+}
