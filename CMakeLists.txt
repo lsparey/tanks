@@ -196,6 +196,7 @@ add_executable(tanks
     src/scene/WaterGenerator.cpp
     src/scene/WeaponEffects.cpp
     src/scene/ChaseCamera.cpp
+    src/scene/SolidReach.cpp
     src/scene/BoundaryGenerator.cpp
     src/scene/BoundaryTextureGenerator.cpp
     src/scene/CloudTextureGenerator.cpp
@@ -329,6 +330,10 @@ if(BUILD_TESTING)
     target_include_directories(chase_camera_test PRIVATE src)
     target_link_libraries(chase_camera_test PRIVATE glm::glm)
     add_test(NAME chase_camera COMMAND chase_camera_test)
+    add_executable(solid_reach_test tests/SolidReachTest.cpp src/scene/SolidReach.cpp)
+    target_include_directories(solid_reach_test PRIVATE src)
+    target_link_libraries(solid_reach_test PRIVATE glm::glm)
+    add_test(NAME solid_reach COMMAND solid_reach_test)
     add_executable(weapon_effects_test tests/WeaponEffectsTest.cpp src/scene/WeaponEffects.cpp)
     target_include_directories(weapon_effects_test PRIVATE src)
     target_link_libraries(weapon_effects_test PRIVATE glm::glm)

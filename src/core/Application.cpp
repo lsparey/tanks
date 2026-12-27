@@ -1,5 +1,7 @@
 #include "Application.h"
 
+#include "../scene/SolidReach.h"
+
 #include "HudCanvas.h"
 #include "CombatHud.h"
 
@@ -924,6 +926,10 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
             distantTreeBarkMeshes_.push_back(upload(geometry.distantBark));
             treeFoliageMeshes_.push_back(upload(geometry.foliage.mesh));
             treeFoliageMeshes_.back()->uploadPositions(*context_, *commands_, geometry.foliage.mesh.vertices);
+            float& foot = treeFootRadii_.emplace_back(0.0f);
+            for (const auto* mesh : {&geometry.bark[2], &geometry.leafShadow})
+                for (const auto& vertex : mesh->vertices)
+                    if (vertex.position.y < 1.2f) foot = std::max(foot, glm::length(glm::vec2(vertex.position.x, vertex.position.z)));
             LeafVolume& leaves = leafVolumes_.emplace_back();
             for (const auto& bough : geometry.foliage.groups) {
                 const auto& near = bough.levels[0];
@@ -998,6 +1004,7 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     spawnShrubs();
     spawnSmallRocks();
     buildCrags();
+    buildSolidReach();
     spawnReeds();
     plantHedges();  // after the rest, so that they give way to it
     spawnWeeds();
@@ -1270,6 +1277,7 @@ void Application::cleanup() noexcept {
     treeFoliageMeshes_.clear();
     treeFoliageGroups_.clear();
     leafVolumes_.clear();
+    treeFootRadii_.clear();
     treeShadowBounds_.clear();
     treeBarkMeshes_.clear();
     shrubMeshes_.clear();
@@ -1287,6 +1295,7 @@ void Application::cleanup() noexcept {
     surroundMesh_.reset();
     countrysideMesh_.reset();
     countrysideShade_.reset();
+    solidReach_.reset();
     terrain_.reset();
     pipeline_.reset();
     commands_.reset();
@@ -2520,6 +2529,8 @@ void Application::buildCrags() {
     cragView_ = crags.best;
     cragDownhill_ = crags.downhill;
     cragChunks_ = std::move(crags.chunks);
+    cragTriangles_ = {};
+    for (uint32_t index : crags.mesh.indices) cragTriangles_.push_back(crags.mesh.vertices[index].position);
     if (!crags.mesh.indices.empty())
         cragMesh_ = std::make_unique<Mesh>(*context_, *commands_, crags.mesh.vertices, crags.mesh.indices);
 
@@ -3510,6 +3521,47 @@ void Application::restartMatch() {
     spawnBoxes();
     for (auto& hedge : hedges_) hedge.crushed = 0.0f, hedge.crushing = false;
     matchStartFrame_ = frameCounter_;
+}
+
+void Application::buildSolidReach() {
+    SolidReach reach(terrain_->worldSize() * 0.5f, [this](float x, float z) { return terrain_->heightAt(x, z); }, -kSunlight);
+    for (size_t i = 0; i + 2 < cragTriangles_.size(); i += 3)
+        reach.addTriangle(cragTriangles_[i], cragTriangles_[i + 1], cragTriangles_[i + 2]);
+    cragTriangles_ = {};
+    for (const auto& rock : rocks_) {
+        const Mesh& mesh = *rockMeshes_.at(static_cast<size_t>(rock.meshVariant));
+        reach.addSolid({rock.position.x, rock.position.z}, mesh.horizontalBoundingRadius() * rock.scale,
+                       rock.position.y + mesh.highestPoint() * rock.scale);
+    }
+    for (const auto& tree : trees_)
+        reach.addContact({tree.position.x, tree.position.z}, treeFootRadii_[tree.meshVariant] * tree.scale);
+    solidReach_ = std::make_unique<Texture>(Texture::fromPixels(
+        *context_, *commands_, SolidReach::kSide, SolidReach::kSide, reach.pixels(), /*repeat=*/false));
+    pipeline_->updateSolidReachDescriptor(*solidReach_);
+}
+
+void Application::gatherMovingSolids(Pipeline::FrameUBO& ubo) const {
+    size_t count = 0;
+    auto add = [&](glm::vec3 centre, float radius) {
+        if (count < ubo.movingSolids.size()) ubo.movingSolids[count] = glm::vec4(centre, radius);
+        ++count;
+    };
+    for (CombatantId id : {CombatantId::Player, CombatantId::Opponent}) {
+        if (id == CombatantId::Opponent && !hasOpponent_) continue;
+        const Tank& tank = id == CombatantId::Player ? *tank_ : *opponentTank_;
+        const TankWreck& wreck = wrecks_[static_cast<size_t>(id)];
+        const TankWreck::Hull place = wreckHull(id);
+        auto posed = [](const glm::mat4& pose, glm::vec3 at) { return glm::vec3(pose * glm::vec4(at, 1.0f)); };
+        const glm::vec3 middle = tank.position() + tank.up() * (0.5f * tank.height());
+        add(posed(wreck.hullPose(place), middle), 0.5f * glm::length(place.size) + 0.6f);
+        // The gun reaches well past the hull, and a wreck's turret may be blown off it.
+        const glm::vec3 turret = tank.position() + tank.up() * (0.75f * tank.height()), muzzle = tank.muzzleWorldPosition();
+        add(posed(wreck.turretPose(place), 0.5f * (turret + muzzle)), 0.5f * glm::distance(turret, muzzle) + 0.4f * tank.hullWidth());
+    }
+    for (const auto& box : boxes_)
+        if (box.alive) add(box.position, 0.87f * box.size);
+    for (const auto& shell : projectiles_) add(shell.position, 0.6f);
+    ubo.rayBudget.y = count <= ubo.movingSolids.size() ? float(count) : -1.0f;
 }
 
 void Application::buildAccelerationStructures() {
@@ -4635,6 +4687,7 @@ void Application::drawFrame() {
                                     shadowHistoryReset_ ? 1.f : 0.f, aoEnabled_ ? 1.f : 0.f);
     ubo.skyZenith.w = giEnabled_ ? 1.f : 0.f;
     ubo.rayBudget.x = float(rayQualityPreset_);
+    gatherMovingSolids(ubo);
     pipeline_->updateFrameUBO(currentFrame_, ubo);
     shadowHistoryReset_ = false;
 
@@ -5290,27 +5343,6 @@ void Application::drawFrame() {
     vkCmdWriteTimestamp2(frame.commandBuffer, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                          gpuTimestampPool_, timestampBase + 9);
 
-    // Sky: centered on the camera; the vertex shader places it at far depth
-    // so distant terrain cannot be hidden by the backdrop's authored radius.
-    // Shaded by the shared directional environment and deliberately never
-    // added to gatherRayTracingInstances: it's a fake backdrop that moves
-    // with the camera, not real scene geometry, and including it would
-    // make every shadow/AO/reflection ray falsely register it as an
-    // occluder in every direction beyond its radius.
-    constexpr float kSkyDomeRadius = 150.0f;
-    bindSurface(Pipeline::Surface::Sky);
-    vkCmdBindDescriptorSets(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                             pipeline_->layout(), 1, 1, &cloudMaterialSet_, 0, nullptr);
-    Pipeline::PushConstants skyPc{};
-    skyPc.model = glm::scale(glm::translate(glm::mat4(1.0f), camera_.position()),
-                              glm::vec3(kSkyDomeRadius));
-    skyPc.unlit = 1.0f;
-    skyPc.materialType = 4.0f;  // shared directional sky, before the general unlit path
-    vkCmdPushConstants(frame.commandBuffer, pipeline_->layout(),
-                        VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(skyPc),
-                        &skyPc);
-    cloudDomeMesh_->bindAndDraw(frame.commandBuffer);
-
     // Grass before the ground: it takes the ground's own materials and light,
     // and whatever it covers is then never shaded twice.
     {
@@ -5358,6 +5390,28 @@ void Application::drawFrame() {
                         sizeof(terrainPc), &terrainPc);
     terrain_->bindAndDraw(frame.commandBuffer);
     surroundMesh_->bindAndDraw(frame.commandBuffer);
+
+    // Sky, after the ground, which hides much of it.
+    // Centered on the camera; the vertex shader places it at far depth
+    // so distant terrain cannot be hidden by the backdrop's authored radius.
+    // Shaded by the shared directional environment and deliberately never
+    // added to gatherRayTracingInstances: it's a fake backdrop that moves
+    // with the camera, not real scene geometry, and including it would
+    // make every shadow/AO/reflection ray falsely register it as an
+    // occluder in every direction beyond its radius.
+    constexpr float kSkyDomeRadius = 150.0f;
+    bindSurface(Pipeline::Surface::Sky);
+    vkCmdBindDescriptorSets(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                             pipeline_->layout(), 1, 1, &cloudMaterialSet_, 0, nullptr);
+    Pipeline::PushConstants skyPc{};
+    skyPc.model = glm::scale(glm::translate(glm::mat4(1.0f), camera_.position()),
+                              glm::vec3(kSkyDomeRadius));
+    skyPc.unlit = 1.0f;
+    skyPc.materialType = 4.0f;  // shared directional sky, before the general unlit path
+    vkCmdPushConstants(frame.commandBuffer, pipeline_->layout(),
+                        VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(skyPc),
+                        &skyPc);
+    cloudDomeMesh_->bindAndDraw(frame.commandBuffer);
     vkCmdWriteTimestamp2(frame.commandBuffer, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                          gpuTimestampPool_, timestampBase + 2);
 

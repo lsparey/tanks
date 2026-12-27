@@ -303,6 +303,7 @@ private:
     std::vector<glm::vec3> countrysideFarms_;      // for the reference views
     std::optional<glm::vec3> countrysideVillage_;
     std::unique_ptr<Texture> countrysideShade_;
+    std::unique_ptr<Texture> solidReach_;
     std::unique_ptr<Mesh> surroundMesh_;  // scenery-only land and hills beyond terrain_
     std::unique_ptr<Mesh> surroundWaterMesh_;  // edge lakes continued into it; null if none
     std::unique_ptr<Tank> tank_;
@@ -378,6 +379,7 @@ private:
     // the boundary's wall of light.
     float boundaryHalfExtent_ = 0.0f;
     std::unique_ptr<Mesh> cragMesh_;  // ledges on the steep rock faces; null when a map has none
+    std::vector<glm::vec3> cragTriangles_;  // until buildSolidReach
     std::unique_ptr<AccelerationStructure> cragBLAS_;
     std::vector<CragGeometry::Chunk> cragChunks_;
     glm::vec3 cragView_{0.0f};     // for --view crags
@@ -428,6 +430,7 @@ private:
     ChaseCamera chaseCamera_;
     int chaseView_ = -1;  // what it last followed; a different view starts afresh
     std::vector<LeafVolume> leafVolumes_;  // by tree variant
+    std::vector<float> treeFootRadii_;     // of trunk and leaves within reach of the ground, by variant
     float wreckFlamesDue_ = 0, wreckSmokeDue_ = 0;
     std::vector<CrateCollapse> collapses_;
     WeaponEffects::Particles particles_;
@@ -758,6 +761,8 @@ private:
     // best nearby spot that has one, if any.
     std::optional<glm::vec2> findTacticalFiringSpot(const Tank& self, const Tank& opponent, CombatantId selfId) const;
     void buildAccelerationStructures();
+    void buildSolidReach();
+    void gatherMovingSolids(Pipeline::FrameUBO& ubo) const;
     TankWreck::Hull wreckHull(CombatantId id) const;
     void updateWrecks(float deltaTime);
     // Points camera_ at the tank from behind it, or along its gun, from wherever

@@ -63,6 +63,10 @@ layout(set = 0, binding = 5) uniform sampler2DArray groundSurfaceTex;
 // under the woods and hedges beyond the map, and lanes in B.
 layout(set = 0, binding = 8) uniform sampler2D countrysideShadeTex;
 const float kCountrysideShadeWidth = 768.0;
+// SolidReach: above 0 in R where something solid may block the sun, in G where
+// something is close enough to touch.
+layout(set = 0, binding = 9) uniform sampler2D solidReachTex;
+const float kSolidReachWidth = 256.0;
 // The draw's own texture. Terrain reads the ground arrays above instead.
 layout(set = 1, binding = 0) uniform sampler2D materialTex;
 // Terrain-only lookup generated once at startup. RG stores the two domain-
@@ -659,6 +663,22 @@ vec3 cosineSampleHemisphere(vec3 n, float u1, float u2) {
     vec3 t, b;
     buildBasis(n, t, b);
     return normalize(x * t + y * b + z * n);
+}
+
+// Whether a sun ray or a contact ray from here could hit anything solid. Over most
+// of the ground neither can, and leaving them out there changes nothing.
+void solidsInReach(vec3 from, vec3 toLight, out bool sun, out bool contact) {
+    vec2 fixedSolids = textureLod(solidReachTex, from.xz / kSolidReachWidth + 0.5, 0.0).rg;
+    sun = fixedSolids.r > 0.0 || frame.rayBudget.y < 0.0;
+    contact = fixedSolids.g > 0.0 || frame.rayBudget.y < 0.0;
+    for (int i = 0; i < int(frame.rayBudget.y); ++i) {
+        vec3 to = frame.movingSolids[i].xyz - from;
+        float radius = frame.movingSolids[i].w, along = dot(to, toLight), away = dot(to, to);
+        // The sun is a disc, so its shadows widen with distance.
+        float wide = radius + max(along, 0.0) * kConeAngle;
+        sun = sun || (along > -radius && away - along * along < wide * wide);
+        contact = contact || away < (radius + kAORadius) * (radius + kAORadius);
+    }
 }
 
 float traceAO(vec3 origin, vec3 normal, float seedBase, int sampleCount, float radius, float strength) {
@@ -1602,7 +1622,16 @@ void main() {
     // policy. The y term stays a linear occluded-ray fraction all the way
     // through the temporal blend and only becomes a transmission at the very
     // end, via foliageTransmission -- see that function's comment.
-    vec2 rawShadowFoliage = shadowsEnabled && !foliageRaysSkipped
+    // With mapped tree shadows, rays look only for solid things. A tank is one, and
+    // the ray-traced mode's rays look for leaves as well.
+    bool sunRay = true, contactRay = true;
+    if (kSurface != kSurfaceTank && !foliageRaysSkipped && !rayQuality) {
+        solidsInReach(rayOrigin, toLight, sunRay, contactRay);
+        // Plants and trunks may touch branches well above the ground, which the map
+        // does not record. Water shows nothing of so slight a shade.
+        contactRay = (contactRay || !(isTerrain || kSurface == kSurfaceGrass)) && !isWater;
+    }
+    vec2 rawShadowFoliage = shadowsEnabled && sunRay && !foliageRaysSkipped
         ? traceSoftShadow(rayOrigin, toLight, kShadowTMax, noiseSeed, shadowSamples, shadowEdgeSamples,
                           leafSamples)
         : vec2(1.0, 0.0);
@@ -1614,7 +1643,7 @@ void main() {
     // bounce ray that lands on the tank's underside a few centimetres away
     // returns that dark surface's radiance instead of sky, which is the
     // same darkening measured properly rather than as a scalar.
-    float rawAO = shadowsEnabled && !foliageRaysSkipped && !giEnabled && frame.treeShadowParams.w > .5
+    float rawAO = shadowsEnabled && contactRay && !foliageRaysSkipped && !giEnabled && frame.treeShadowParams.w > .5
         ? traceAO(rayOrigin, rayNormal, aoSeed, aoSamples, kAORadius, kAOStrength) : 1.0;
     vec3 rawIndirect = vec3(0.0);
 #ifdef GLOBAL_ILLUMINATION

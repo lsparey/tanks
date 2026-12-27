@@ -2,6 +2,7 @@
 #define MAX_DYNAMIC_LIGHTS 4
 #define MAX_WATER_WAVES 16
 #define WAKE_POINTS 12
+#define MAX_MOVING_SOLIDS 16
 layout(set = 0, binding = 0) uniform FrameUBO {
     mat4 view;
     mat4 proj;
@@ -48,10 +49,13 @@ layout(set = 0, binding = 0) uniform FrameUBO {
     vec4 waterWaves[MAX_WATER_WAVES];
     // x: ray-quality preset, 0 low / 1 medium / 2 high -- see
     // Pipeline::FrameUBO::rayBudget and basic.frag's ray budgets.
+    // y: entries used in movingSolids, or -1 to trace everywhere.
     vec4 rayBudget;
     // Each tank's wake through water -- see WaterWake. Points are newest first: xy
     // position, z age in seconds, w strength. Bounds: xy centre, z radius (0: no
     // wake), w half the hull's width.
     vec4 wakePoints[2 * WAKE_POINTS];
     vec4 wakeBounds[2];
+    // Spheres round the tanks, crates and shells: what SolidReach leaves out.
+    vec4 movingSolids[MAX_MOVING_SOLIDS];
 } frame;

@@ -487,6 +487,12 @@ the default and high is the original budget. See the
 [archived plan](archive/PLAN-2026-09.md#add-scalable-ray-tracing-quality-presets)
 for costs measured in September 2026.
 
+Most open ground needs no shadow or AO rays at all: `SolidReach` works out while
+loading where terrain, rock or a trunk could be hit, and tanks, crates and shells
+are checked every frame. Anything new that casts ray-traced shadows must be added
+to one or the other (`buildSolidReach`, `gatherMovingSolids`), or its shadow will
+be missing from the ground. The ray-traced mode still traces everywhere.
+
 Press **F6** to switch between the two tree-shadow modes: contact-hardening
 PCSS shadow maps (the default) and fully ray-traced shadows, which trace the
 same LOD1 leaf meshes the cascades draw. Alternatively, launch with

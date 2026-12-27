@@ -42,6 +42,7 @@ public:
     // MAX_WATER_WAVES in frame.glsl.
     static constexpr size_t kMaxWaterWaves = 16;
 
+    static constexpr size_t kMaxMovingSolids = 16;
     struct FrameUBO {
         glm::mat4 view;
         glm::mat4 proj;
@@ -171,10 +172,13 @@ public:
         // x: ray-quality preset for the mapped-shadow modes' per-pixel
         // shadow/AO budgets -- 0 low, 1 medium, 2 high (the original
         // budgets). See basic.frag's ray-budget block.
+        // y: entries used in movingSolids, or -1 to trace everywhere.
         glm::vec4 rayBudget{2.0f, 0.0f, 0.0f, 0.0f};
         // Player then opponent -- see WaterWake::packed and bounds.
         std::array<std::array<glm::vec4, WaterWake::kPoints>, 2> wakePoints{};
         std::array<glm::vec4, 2> wakeBounds{};
+        // Spheres round the tanks, crates and shells: what SolidReach leaves out.
+        std::array<glm::vec4, kMaxMovingSolids> movingSolids{};
     };
 
     static_assert(offsetof(FrameUBO, windTime) == 240);
@@ -185,7 +189,7 @@ public:
     static_assert(offsetof(FrameUBO, waterWaves) == 1680);
     static_assert(offsetof(FrameUBO, rayBudget) == 1936);
     static_assert(offsetof(FrameUBO, wakePoints) == 1952);
-    static_assert(sizeof(FrameUBO) == 2368);
+    static_assert(sizeof(FrameUBO) == 2624);
 
     struct PushConstants {
         glm::mat4 model;
@@ -282,7 +286,8 @@ public:
     // The terrain's layered materials (GroundMaterials), as arrays.
     void updateGroundDescriptor(const Texture& colour, const Texture& surface);
     // What grass.vert plants blades on; see GrassField.
-    void updateCountrysideDescriptor(const Texture& shade);
+    void updateCountrysideDescriptor(const Texture& shade) { updateFrameTexture(8, shade); }
+    void updateSolidReachDescriptor(const Texture& reach) { updateFrameTexture(9, reach); }
     void updateGrassDescriptor(const Buffer& heights, const Buffer& pressed);
     VkPipeline grassDepthHandle() const { return grassDepthPipeline_; }
     // Both leaf depth pipelines read Mesh::Stream::Positions.
@@ -324,6 +329,7 @@ private:
     void createPipelineLayout();
     void createPipeline(VkFormat colorFormat, VkFormat depthFormat, VkFormat historyFormat,
                         VkFormat foliageHistoryFormat, VkFormat velocityFormat);
+    void updateFrameTexture(uint32_t binding, const Texture& texture);
     VkShaderModule loadShaderModule(const char* relativePath);
 
     VulkanContext& ctx_;

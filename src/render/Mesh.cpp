@@ -428,8 +428,10 @@ Mesh::Mesh(VulkanContext& ctx, CommandContext& commands, const std::vector<Verte
       indexCount_(static_cast<uint32_t>(indices.size())),
       horizontalInscribedRadius_(horizontalInscribedRadius) {
     double radius = 0;
-    for (const auto& vertex : vertices)
+    for (const auto& vertex : vertices) {
         radius = std::max(radius, std::hypot(double(vertex.position.x), double(vertex.position.z)));
+        highestPoint_ = std::max(highestPoint_, vertex.position.y);
+    }
     horizontalBoundingRadius_ = std::nextafter(float(radius), std::numeric_limits<float>::infinity());
 }
 

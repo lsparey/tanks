@@ -46,6 +46,7 @@ public:
 
     // Encloses all uploaded vertices in XZ, for scenery route reservations.
     float horizontalBoundingRadius() const { return horizontalBoundingRadius_; }
+    float highestPoint() const { return highestPoint_; }
 
     static Mesh cube(VulkanContext& ctx, CommandContext& commands, glm::vec3 color,
                       float size = 1.0f);
@@ -143,4 +144,5 @@ private:
     uint32_t indexCount_;
     float horizontalInscribedRadius_ = 0.0f;
     float horizontalBoundingRadius_ = 0.0f;
+    float highestPoint_ = 0.0f;
 };
