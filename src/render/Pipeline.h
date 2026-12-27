@@ -284,6 +284,7 @@ public:
     VkPipeline grassDepthHandle() const { return grassDepthPipeline_; }
     // Both leaf depth pipelines read Mesh::Stream::Positions.
     VkPipeline foliageDepthHandle() const { return foliageDepthPipeline_; }
+    VkPipeline leafCutoutHandle() const { return leafCutoutPipeline_; } // full vertex stream
     VkPipeline foliageShadowHandle() const { return foliageShadowPipeline_; }
     // terrainControl (UV warp and patch masks) and terrainFields (generated
     // rock/moisture/sediment) are only read by terrain draws.
@@ -338,6 +339,7 @@ private:
     };
     std::array<FrameBuffers, CommandContext::kFramesInFlight> frameBuffers_;
     VkPipeline foliageDepthPipeline_ = VK_NULL_HANDLE;
+    VkPipeline leafCutoutPipeline_ = VK_NULL_HANDLE;
     VkPipeline foliageShadowPipeline_ = VK_NULL_HANDLE;
     // [default, one-bounce indirect lighting][Surface].
     std::array<std::array<VkPipeline, static_cast<size_t>(Surface::Grass) + 1>, 2> surfacePipelines_{};

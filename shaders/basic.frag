@@ -50,6 +50,7 @@ layout(location = 8) in vec3 fragRayNormal;
 layout(location = 9) flat in vec4 fragFoliageFade;
 
 #include "frame.glsl"
+#include "leaf_shape.glsl"
 layout(set = 0, binding = 2) uniform sampler2D environmentClouds;
 layout(set = 0, binding = 3) uniform sampler2DArray treeShadowMap;
 #include "tree_shadow_filter.glsl"
@@ -1533,14 +1534,14 @@ void main() {
         if (dot(face, frame.cameraPos.xyz - fragWorldPos) < 0.0) face = -face;
         if (leafClose > 0.0) {
             normal = normalize(mix(normal, face, 0.55 * leafClose));
-            float across = abs(mod(fragUV.x + 2.0, 4.0) - 2.0), along = fragUV.y;
+            float across = abs(leafAcross(fragUV)), along = fragUV.y;
             if (fragUV.x > 10.0) {
                 // Pine: a blade is a few needles side by side.
-                float needles = 0.5 + 0.5 * cos(across * 9.4);
+                float needles = 0.5 + 0.5 * cos(6.2831853 * pineNeedle(fragUV).x);
                 albedo *= mix(1.0, 0.62 + 0.62 * needles, leafClose * leafDetail.x);
             } else {
                 float rib = 1.0 - smoothstep(0.03, 0.14, across);
-                float vein = abs(fract(along * 6.0 - across * 1.3) - 0.5) * 2.0;
+                float vein = abs(fract(fragUV.x > 6.0 ? oakVein(leafAcross(fragUV), along) : along * 8.0 - across * 1.3) - 0.5) * 2.0;
                 vein = smoothstep(0.72, 0.98, vein) * (1.0 - 0.6 * across);
                 albedo *= mix(vec3(1.0), vec3(0.93) + rib * vec3(0.55, 0.42, 0.30) * leafDetail.x
                                          + vein * vec3(0.24, 0.20, 0.10) * leafDetail.y, leafClose);

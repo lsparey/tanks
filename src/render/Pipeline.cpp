@@ -50,6 +50,7 @@ Pipeline::Pipeline(VulkanContext& ctx, VkFormat colorFormat, VkFormat depthForma
 Pipeline::~Pipeline() {
     if (treeShadowPipeline_) vkDestroyPipeline(ctx_.device(), treeShadowPipeline_, nullptr);
     if (foliageDepthPipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(ctx_.device(), foliageDepthPipeline_, nullptr);
+    if (leafCutoutPipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(ctx_.device(), leafCutoutPipeline_, nullptr);
     if (foliageShadowPipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(ctx_.device(), foliageShadowPipeline_, nullptr);
     if (grassDepthPipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(ctx_.device(), grassDepthPipeline_, nullptr);
     for (const auto& variants : surfacePipelines_)
@@ -646,6 +647,12 @@ void Pipeline::createPipeline(VkFormat colorFormat, VkFormat depthFormat, VkForm
     vkDestroyShaderModule(ctx_.device(), foliageDepthVertModule, nullptr);
     stages[0].module = vertModule;
     pipelineInfo.pVertexInputState = &vertexInput;
+    // The closest leaves need their UVs too, to be cut to shape.
+    VkShaderModule leafCutoutModule = loadShaderModule("leaf_cutout.frag.spv");
+    stages[1].module = leafCutoutModule;
+    VK_CHECK(vkCreateGraphicsPipelines(ctx_.device(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr,
+                                      &leafCutoutPipeline_));
+    vkDestroyShaderModule(ctx_.device(), leafCutoutModule, nullptr);
     stages[1].module = fragModule;
     colorBlendAttachments[0] = colorBlendAttachment;
     colorBlendAttachments[1] = historyBlendAttachment;

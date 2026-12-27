@@ -233,7 +233,7 @@ target_link_libraries(tanks PRIVATE
 )
 
 include(cmake/CompileShaders.cmake)
-compile_shaders(tanks basic.vert basic.frag grass.vert tree_shadow.vert foliage_depth.vert foliage_depth.frag hud.vert hud.frag tonemap.vert tonemap.frag taa_blend.frag)
+compile_shaders(tanks basic.vert basic.frag grass.vert tree_shadow.vert foliage_depth.vert foliage_depth.frag leaf_cutout.frag hud.vert hud.frag tonemap.vert tonemap.frag taa_blend.frag)
 
 if(BUILD_TESTING)
     add_executable(ground_material_test tests/GroundMaterialTest.cpp src/scene/GroundMaterials.cpp)

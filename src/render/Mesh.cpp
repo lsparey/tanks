@@ -333,8 +333,8 @@ void voxelizeLeafSpray(VoxelSet& voxels, const TreeGenerator::Spray& spray, floa
         }
 }
 
-// How dark the middle of a spray is, seen between its leaves.
-constexpr float kLeafCoreShade = .6f;
+// How dark the leaves in the middle of a spray are, seen between the others.
+constexpr float kInnerLeafShade = .75f;
 
 // Oak laminae remain separate thin, closed surfaces instead of unioning
 // into a smooth voxel mass. No alpha cutouts or special lighting path are
@@ -397,67 +397,54 @@ void appendLeafCluster(std::vector<Vertex>& vertices, std::vector<uint32_t>& ind
     const glm::vec3 outward = glm::normalize(
         glm::vec3(spray.center.x, (spray.center.y - 2.0f) * 0.6f, spray.center.z) + glm::vec3(0.0f, 0.3f, 0.0f));
     // UVs tell basic.frag where on a leaf it is: across it from -1 to 1, plus 4, 8
-    // or 12 for the species, and along it from 0 to 1. The core has one sample.
+    // or 12 for the species, and along it from 0 to 1.
     const float kind = species == Species::Ash ? 4.0f : species == Species::Oak ? 8.0f : 12.0f;
-    const glm::vec2 coreUv = glm::fract(glm::vec2(spray.center.x + spray.center.y, spray.center.z));
 
-    if (species == Species::Oak) {
-        constexpr glm::vec3 kOffsets[] = {{-.43f, -.35f, -.3f}, {.0f, .42f, .3f}, {.43f, -.3f, 0}};
-        for (const glm::vec3& offset : kOffsets) {
-            auto core = spray;
-            core.center += spray.axes * (offset * radii);
-            core.radii *= glm::vec3(.33f, .42f, .7f);
-            const size_t first = vertices.size();
-            appendOakLamina(vertices, indices, core, tint * kLeafCoreShade, 2);
-            for (size_t i = first; i < vertices.size(); ++i) vertices[i].uv = coreUv;
-        }
-    } else {
-        const uint32_t base = static_cast<uint32_t>(vertices.size());
-        constexpr glm::vec3 kTips[] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
-        constexpr uint32_t kFaces[] = {4, 0, 2, 4, 2, 1, 4, 1, 3, 4, 3, 0, 5, 2, 0, 5, 1, 2, 5, 3, 1, 5, 0, 3};
-        for (const glm::vec3& tip : kTips)
-            vertices.push_back({spray.center + spray.axes * (tip * radii * 0.8f),
-                                glm::normalize(spray.axes * (tip / radii)), tint * kLeafCoreShade, coreUv});
-        for (uint32_t index : kFaces) indices.push_back(base + index);
-    }
-
-    // Ash: leaflets in pairs. Oak: broad leaves turning about the twig. Pine:
+    // Ash: leaflets in opposite pairs and one at the end. Oak: broad leaves turning about the twig. Pine:
     // needles all round the shoot, several to a blade.
     const int count = species == Species::Ash ? 13 : species == Species::Oak ? 10 : 15;
     const float length = species == Species::Ash ? .082f : species == Species::Oak ? .100f : .088f;
-    const float width = species == Species::Ash ? .40f : species == Species::Oak ? .58f : .26f;
+    const float width = species == Species::Ash ? .37f : species == Species::Oak ? .60f : .26f;
     // Leaves shade each other. This keeps a crown as bright as its coarser levels,
     // so it does not flash when its level of detail changes.
-    const float shade = species == Species::Ash ? 1.21f : species == Species::Oak ? 1.08f : 1.17f;
+    const float shade = species == Species::Ash ? 1.32f : species == Species::Oak ? 1.18f : 1.22f;
     const float size = glm::length(radii) / (species == Species::Oak ? .139f : .148f);
     const float turn = between(0.0f, 2 * kPi);
-    for (int i = 0; i < count; ++i) {
-        const float along = (i + 0.5f) / count;
+    // Then a few darker ones along the twig, each turned from the last, to fill the
+    // middle. A solid core is cheaper but shows as a smooth lump close up.
+    const int inner = species == Species::Oak ? 5 : 3;
+    for (int i = 0; i < count + inner; ++i) {
+        const bool filler = i >= count;
+        const float along = filler ? (i - count + 0.2f) / inner
+            : species == Species::Ash ? (i / 2 + 0.5f) / (count / 2 + 0.5f) : (i + 0.5f) / count;
         glm::vec3 grows, face;
-        if (species == Species::Pine) {
+        if (filler) {
+            const float angle = turn + (i - count) * 1.1f;
+            face = v * std::cos(angle) + w * std::sin(angle);
+            grows = u + glm::cross(u, face) * between(-.35f, .35f);
+        } else if (species == Species::Pine) {
             const float angle = turn + i * 2.4f;
             const glm::vec3 spoke = v * std::cos(angle) + w * std::sin(angle);
             grows = u * (.7f + .6f * along) + spoke * .75f;
             face = glm::cross(u, spoke) * between(-.6f, .6f) + u - spoke;
         } else {
             const float side = i == count - 1 ? 0.0f : i % 2 ? 1.0f : -1.0f;
-            grows = u * (.55f + .5f * along) + v * side + w * between(-.45f, .45f);
+            grows = u * (.55f + .5f * along) + v * side + w * between(-.45f, .45f) * (species == Species::Ash ? .5f : 1.0f);
             face = w + v * between(-.35f, .35f) + u * between(-.35f, .35f);
         }
         grows = glm::normalize(grows);
         const glm::vec3 across = glm::normalize(glm::cross(grows, face));
         face = glm::cross(across, grows);
         if (glm::dot(face, outward) < 0.0f) face = -face;
-        const float reach = length * size * between(.8f, 1.2f), half = reach * width * 0.5f;
+        const float reach = length * size * between(.8f, 1.2f) * (filler ? 1.25f : 1.0f);
+        const float half = reach * width * (filler ? 0.6f : 0.5f);
         const glm::vec3 root = spray.center + u * (radii.x * (1.7f * along - 0.95f)) +
                                w * (radii.z * between(-.6f, .6f));
         // Oak leaves are widest towards the tip, ash nearer the stalk.
-        const float widest = species == Species::Oak ? .60f : .40f, other = species == Species::Oak ? .28f : .72f;
-        const float narrower = species == Species::Oak ? .62f : .66f;
+        const float widest = species == Species::Oak ? .60f : .40f;
         const glm::vec3 middle = root + grows * reach * widest + face * half * 0.35f;
-        const glm::vec3 second = root + grows * reach * other + face * half * 0.35f;
         const glm::vec3 rib = root + grows * reach * 0.5f + face * reach * 0.06f;
-        const glm::vec3 color = tint * between(.78f, 1.22f) * glm::vec3(between(.92f, 1.12f), 1.0f, .95f) * shade;
+        const glm::vec3 color = tint * between(.78f, 1.22f) * glm::vec3(between(.92f, 1.12f), 1.0f, .95f) * shade * (filler ? kInnerLeafShade : 1.0f);
         const uint32_t base = static_cast<uint32_t>(vertices.size());
         const glm::vec3 lean = outward * 0.8f;
         vertices.push_back({root, glm::normalize(face + lean), color * 0.80f, {kind, 0.0f}});
@@ -465,23 +452,27 @@ void appendLeafCluster(std::vector<Vertex>& vertices, std::vector<uint32_t>& ind
         vertices.push_back({middle - across * half, left, color, {kind - 1.0f, widest}});
         vertices.push_back({middle + across * half, right, color, {kind + 1.0f, widest}});
         vertices.push_back({root + grows * reach, glm::normalize(face + lean), color * 1.15f, {kind, 1.0f}});
-        // The rest of the outline, and a bend in the midrib: only close leaves use these,
-        // so they go after everything else and the near level stays compact.
+        // Close leaves instead have room for the true outline, which leaf_cutout.frag
+        // cuts from them, and a bend in the midrib. These vertices go after everything
+        // else, so the near level stays compact.
         const uint32_t extra = static_cast<uint32_t>(outline.size());
-        outline.push_back({second - across * half * narrower, left, color, {kind - narrower, other}});
-        outline.push_back({second + across * half * narrower, right, color, {kind + narrower, other}});
+        const float low = species == Species::Ash ? .18f : .12f, high = species == Species::Ash ? .62f : species == Species::Oak ? .92f : 1.0f;
+        const float room = species == Species::Pine ? 1.6f : 1.12f; // for what is cut away
+        for (float at : {low, high}) {
+            const glm::vec3 middle2 = root + grows * reach * at + face * half * 0.35f;
+            outline.push_back({middle2 - across * half * room, left, color, {kind - 1.0f, at}});
+            outline.push_back({middle2 + across * half * room, right, color, {kind + 1.0f, at}});
+        }
         outline.push_back({rib, glm::normalize(face + lean), color, {kind, 0.5f}});
         // Wound both ways: back faces are culled, and a leaf has two sides.
         if (!close) {
             for (uint32_t index : {0, 2, 3, 0, 3, 2, 0, 3, 1, 0, 1, 3}) indices.push_back(base + index);
             continue;
         }
-        const bool tipward = other > widest;
-        const uint32_t left2 = outlineBase + extra, right2 = left2 + 1;
-        const uint32_t edge[] = {base, tipward ? base + 2 : right2, tipward ? right2 : base + 2, base + 3,
-                                 tipward ? left2 : base + 1, tipward ? base + 1 : left2};
+        const uint32_t corner = outlineBase + extra; // left and right, low then high, then the rib
+        const uint32_t edge[] = {base, corner + 1, corner + 3, base + 3, corner + 2, corner};
         for (int k = 0; k < 6; ++k) {
-            const uint32_t a = edge[k], b = edge[(k + 1) % 6], c = left2 + 2;
+            const uint32_t a = edge[k], b = edge[(k + 1) % 6], c = corner + 4;
             for (uint32_t index : {a, b, c, a, c, b}) indices.push_back(index);
         }
     }

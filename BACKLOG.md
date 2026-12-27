@@ -171,10 +171,12 @@ cost no longer lands on the others. Never give a trace its own ray query object.
   grass reflects (`kTurfDepth`), blade roots are shaded, and the sun shines through
   blades and glints off them (`kSurfaceGrass` in `basic.frag`). Keep sky reflection on
   blades weak: more turns distant grass grey when seen from low down.
-- **Trees close up are single leaves** (`appendLeafCluster` in `Mesh.cpp`): leaves around a
-  small dark core, for each spray. Coarser levels stay smooth hulls, so leaf brightness is
+- **Trees close up are single leaves** (`appendLeafCluster` in `Mesh.cpp`): leaves along a
+  twig, with a few darker ones filling the middle, for each spray (a solid core showed as a lump). Coarser levels stay smooth hulls, so leaf brightness is
   set per species to match them at the switch. Veins, sunlight through leaves and
-  their flutter fade in nearer than that; `close` draws rounder leaves within 6 m. Leaves are wound both ways for the main
+  their flutter fade in nearer than that; `close` leaves (within 6 m, or 3 m
+  for pine) are cut to their true outline by `leaf_cutout.frag` in the depth pass alone;
+  the lighting then matches equal depth. Shapes are in `leaf_shape.glsl`. Leaves are wound both ways for the main
   pass; `shadowNear` holds each side once, or shadows cost twice as much.
 - **Leaf geometry is limited by vertex work.** `VoxelSurface` orders its triangles so
   the GPU reuses vertices, and the leaf depth and shadow passes read positions only.

@@ -24,25 +24,6 @@ Geometry build(const TreeGenerator::Tree& tree) {
     result[8] = Mesh::treeDistantLeafGeometry(glm::vec3(1),tree);
     return result;
 }
-bool inside(glm::vec3 p, const Mesh::Geometry& mesh) {
-    const glm::vec3 ray = glm::normalize(glm::vec3(.173f,.317f,1));
-    int hits = 0;
-    for (size_t i = 0; i < mesh.indices.size(); i += 3) {
-        glm::vec3 a = mesh.vertices[mesh.indices[i]].position;
-        glm::vec3 e1 = mesh.vertices[mesh.indices[i+1]].position - a;
-        glm::vec3 e2 = mesh.vertices[mesh.indices[i+2]].position - a;
-        glm::vec3 h = glm::cross(ray,e2);
-        float d = glm::dot(e1,h);
-        if (std::abs(d) < 1e-10f) continue;
-        glm::vec3 s = p-a;
-        float u = glm::dot(s,h)/d;
-        glm::vec3 q = glm::cross(s,e1);
-        float v = glm::dot(ray,q)/d;
-        float t = glm::dot(e2,q)/d;
-        if (u>=0 && v>=0 && u+v<=1 && t>1e-7f) hits += d<0 ? 1 : -1;
-    }
-    return hits != 0;
-}
 // Vertices the GPU must process per triangle, with a 16-entry FIFO cache.
 double missesPerTriangle(const Mesh::Geometry& mesh) {
     std::deque<uint32_t> cache;
@@ -191,7 +172,6 @@ int main() {
     }
     for (const auto& leaf:trees[2].sprays) {
         TreeGenerator::Tree one; one.species=TreeGenerator::Species::Oak; one.sprays={leaf};
-        auto near=Mesh::treeLeafGeometry(glm::vec3(1),one,0);
         auto proxy=Mesh::treeLeafGeometry(glm::vec3(1),one,3);
         for (int lod=0;lod<3;++lod) {
             auto mesh=Mesh::treeLeafGeometry(glm::vec3(1),one,lod);
@@ -209,11 +189,11 @@ int main() {
                 require(glm::dot(face,a.normal+b.normal+c.normal)>0,"Inverted leaf face");
             }
         }
-        for (const auto& vertex:proxy.vertices) require(inside(vertex.position,near),"Oak proxy outside leaf");
-        for (size_t j=0;j<proxy.indices.size();j+=3) {
-            glm::vec3 center(0);
-            for(int k=0;k<3;++k) center+=proxy.vertices[proxy.indices[j+k]].position/3.f;
-            require(inside(center,near),"Oak proxy face outside leaf");
-        }
+        // Rays must not meet the proxy outside the leaves it stands for. Those are
+        // sheets with no inside, so use the ellipsoid they fill; it is convex, so
+        // checking corners covers the faces.
+        for (const auto& vertex:proxy.vertices)
+            require(glm::length(glm::transpose(leaf.axes)*(vertex.position-leaf.center)/leaf.radii) <= 1.f,
+                    "Oak proxy outside leaf");
     }
 }

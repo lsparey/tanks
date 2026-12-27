@@ -4656,9 +4656,11 @@ void Application::drawFrame() {
             tree.foliageLods[j] = selection;
             auto instance = placement;
             // Leaf detail fades in from about 30 m to 10 m, so nothing
-            // jumps where the near level starts. Rounder leaves show within 6 m.
+            // jumps where the near level starts. True outlines show within 6 m,
+            // or 3 m for pine needles, which are too thin to draw further off.
             const float closeness = glm::clamp((pixelsPerUnit - 20.f) / 40.f, 0.f, 1.f);
-            const bool close = selection.fine == 0 && pixelsPerUnit > 110.f && treeLodMode_ != TreeLodMode::Previous;
+            const bool pine = tree.meshVariant / 2 == static_cast<int>(TreeGenerator::Species::Pine);
+            const bool close = selection.fine == 0 && pixelsPerUnit > (pine ? 190.f : 110.f) && treeLodMode_ != TreeLodMode::Previous;
             // Further than about 17 m, flutter moves a leaf by less than a pixel.
             const float flutter = glm::clamp((pixelsPerUnit - 35.f) / 40.f, 0.f, 1.f);
             if (selection.fine == 0 && flutter > 0.f) {
@@ -4785,11 +4787,14 @@ void Application::drawFrame() {
     if (opponentDestroyed && hasOpponent_) tiltGearInstances(opponentGearBatches, opponentTilt);
     std::vector<VkDrawIndexedIndirectCommand> foliageDraws;
     std::vector<InstanceBatch> foliageBatches(treeVariantCount);
+    // The close leaves come first in each batch; this many draws of them.
+    std::vector<uint32_t> closeFoliageDraws(treeVariantCount);
     for (size_t variant=0;variant<treeVariantCount;++variant) {
         foliageBatches[variant].first=static_cast<uint32_t>(foliageDraws.size());
         auto batches=appendGroups(foliageGroups[variant]);
-        for (size_t j=0;j<batches.size();++j) {
-            if (!batches[j].count) continue;
+        for (bool close : {true, false}) for (size_t j=0;j<batches.size();++j) {
+            if (!batches[j].count || (j%4 == 3) != close) continue;
+            closeFoliageDraws[variant] += close;
             const auto& bough = treeFoliageGroups_[variant][j/4];
             auto draw = j%4 == 3 ? bough.close : bough.levels[j%4];
             if (treeLodMode_ == TreeLodMode::Previous && j%4 != 0)
@@ -5179,18 +5184,29 @@ void Application::drawFrame() {
             leafPc.isInstanced = 1;
             vkCmdPushConstants(frame.commandBuffer, pipeline_->layout(),
                                 VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(leafPc), &leafPc);
-            if (context_->multiDrawIndirect()) {
-                for (uint32_t i = 0; i < batch.count;) {
-                    uint32_t count = std::min(batch.count - i, context_->maxIndirectDrawCount());
-                    treeFoliageMeshes_[variant]->bindAndDrawIndirect(
-                        frame.commandBuffer, pipeline_->foliageDrawBuffer(currentFrame_),
-                        (batch.first + i) * sizeof(VkDrawIndexedIndirectCommand), count, stream);
-                    i += count;
+            auto draw = [&](uint32_t first, uint32_t end, Mesh::Stream stream) {
+                if (context_->multiDrawIndirect()) {
+                    for (uint32_t i = first; i < end;) {
+                        uint32_t count = std::min(end - i, context_->maxIndirectDrawCount());
+                        treeFoliageMeshes_[variant]->bindAndDrawIndirect(
+                            frame.commandBuffer, pipeline_->foliageDrawBuffer(currentFrame_),
+                            (batch.first + i) * sizeof(VkDrawIndexedIndirectCommand), count, stream);
+                        i += count;
+                    }
+                } else {
+                    for (uint32_t i = first; i < end; ++i)
+                        treeFoliageMeshes_[variant]->bindAndDrawRange(frame.commandBuffer, foliageDraws[batch.first + i], stream);
                 }
-            } else {
-                for (uint32_t i = 0; i < batch.count; ++i)
-                    treeFoliageMeshes_[variant]->bindAndDrawRange(frame.commandBuffer, foliageDraws[batch.first + i], stream);
+            };
+            const uint32_t close = closeFoliageDraws[variant];
+            if (!depthOnly || close == 0) {
+                draw(0, batch.count, stream);
+                continue;
             }
+            vkCmdBindPipeline(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_->leafCutoutHandle());
+            draw(0, close, Mesh::Stream::Full);
+            vkCmdBindPipeline(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_->foliageDepthHandle());
+            draw(close, batch.count, stream);
         }
     };
     drawFoliage(true);
