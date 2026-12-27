@@ -1,5 +1,7 @@
 #include "LoadingScreen.h"
 
+#include "HudCanvas.h"
+
 #include <algorithm>
 #include <cstdio>
 #include <cmath>
@@ -61,40 +63,25 @@ void LoadingScreen::finish(double seconds) {
 }
 
 void LoadingScreen::draw(HudGeometry& hud, glm::vec2 extent) const {
-    // Same column and colours as the terrain menu, so one follows the other.
-    constexpr float width = 1024, height = 810, left = 232, right = 792;
-    const glm::vec3 white(.95f, .96f, .97f), muted(.62f, .66f, .70f), dim(.32f, .35f, .38f);
-    const glm::vec3 accent(.38f, .79f, .76f), track(.16f, .17f, .18f);
-    float scale = std::min(extent.x / width, extent.y / height);
-    glm::vec2 unit(2 * scale / extent.x, 2 * scale / extent.y);
-    auto point = [&](float x, float y) {
-        return glm::vec2((x - width * .5f) * unit.x, (height * .5f - y) * unit.y);
-    };
-    auto quad = [&](float x, float y, float w, float h, glm::vec3 color) {
-        hud.addQuad(point(x + w * .5f, y + h * .5f), {w * .5f * unit.x, h * .5f * unit.y}, color);
-    };
-    auto text = [&](std::string_view label, float x, float y, float size, glm::vec3 color) {
-        hud.addText(label, point(x, y), unit * size, color);
-    };
-    auto textRight = [&](std::string_view label, float y, float size, glm::vec3 color) {
-        text(label, right - (label.size() * 6.0f - 1.0f) * size, y, size, color);
-    };
+    using namespace HudStyle;
+    // Same column as the start menu, so one follows the other.
+    constexpr float left = 232, right = 792;
+    HudCanvas c(hud, extent, {1024, 810});
 
-    text("LOADING", left, 214, 2.2f, white);
-    textRight(format("%.0f%%", progress_ * 100.0f), 214, 2.2f, accent);
-    text(summary_, left, 246, 1.2f, muted);
-    quad(left, 274, right - left, 10, track);
-    if (progress_ > 0.0f) quad(left, 274, (right - left) * progress_, 10, accent);
-    text(detail_, left, 300, 1.3f, white);
+    c.text("LOADING", left, 212, heading, white);
+    c.right(format("%.0f%%", progress_ * 100.0f), right, 212, heading, accent);
+    c.text(summary_, left, 244, small, grey);
+    c.rect(left, 270, right - left, 6, raised);
+    if (progress_ > 0.0f) c.rect(left, 270, (right - left) * progress_, 6, accent);
+    c.text(detail_, left, 292, small, white);
 
     for (int i = 0; i < kStageCount; ++i) {
-        float y = 350.0f + i * 28.0f;
-        bool done = i < current_, active = i == current_;
-        quad(left, y, 10, 10, done || active ? accent : track);
-        if (active) quad(left + 2, y + 2, 6, 6, {.05f, .05f, .06f});
-        text(kNames[i], left + 24, y, 1.4f, done ? muted : active ? white : dim);
-        if (done) textRight(format("%.1f S", took_[i]), y, 1.4f, muted);
-        if (active && fraction_ >= 0.0f) textRight(format("%.0f%%", fraction_ * 100.0f), y, 1.4f, accent);
+        const float y = 344.0f + i * 28.0f;
+        const bool done = i < current_, active = i == current_;
+        c.rect(left, y + 1, 3, 10, active ? accent : done ? grey : raised);
+        c.text(kNames[i], left + 18, y, body, done ? grey : active ? white : dim);
+        if (done) c.right(format("%.1f S", took_[i]), right, y, body, grey);
+        if (active && fraction_ >= 0.0f) c.right(format("%.0f%%", fraction_ * 100.0f), right, y, body, white);
     }
-    textRight(format("%.0f S SO FAR", seconds_), 350.0f + kStageCount * 28.0f + 10.0f, 1.1f, dim);
+    c.right(format("%.0f S SO FAR", seconds_), right, 344.0f + kStageCount * 28.0f + 10.0f, small, dim);
 }

@@ -10,7 +10,7 @@ find_package(glm CONFIG REQUIRED)
 find_package(Threads REQUIRED)
 
 add_library(combat_hud STATIC src/core/CombatHud.cpp src/core/PauseMenu.cpp src/core/LoadingScreen.cpp
-    src/render/HudGeometry.cpp
+    src/core/TerrainMenuScreen.cpp src/render/HudGeometry.cpp
     src/scene/CrateTextureGenerator.cpp)
 target_include_directories(combat_hud PUBLIC src)
 target_link_libraries(combat_hud PUBLIC glm::glm)

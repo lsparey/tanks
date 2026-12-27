@@ -1,4 +1,5 @@
 #include "Application.h"
+#include "TerrainMenuScreen.h"
 
 #include <algorithm>
 #include <charconv>
@@ -11,18 +12,15 @@
 bool Application::selectTerrain(bool& valleyTerrain, MacroTerrain::Landform& landform,
                                 int& terrainResolution, int& refinementPasses, bool& matchEnabled,
                                 OpponentAI::Difficulty& aiDifficulty) {
-    constexpr float width = 1024, height = 810;
-    struct Mode { const char* title; const char* description; int erosion, passes; };
-    constexpr Mode modes[] = {
-        {"ORIGINAL TERRAIN - FAST", "ROLLING HILLS AND A WINDING RIVER. LOADS QUICKLY.", 257, 0},
-        {"ADVANCED TERRAIN", "RAIN-WORN HILLS, ROCK FACES AND LAKES. SLOWER TO LOAD.", 257, 1},
-    };
+    using namespace TerrainMenuScreen;
+    constexpr float width = kWidth, height = kHeight;
+    struct Mode { int erosion, passes; };
+    constexpr Mode modes[] = {{257, 0}, {257, 1}};  // original, advanced
     constexpr MacroTerrain::Landform forms[] = {
         MacroTerrain::Landform::Mixed, MacroTerrain::Landform::Hills,
         MacroTerrain::Landform::Ridges, MacroTerrain::Landform::Plain,
         MacroTerrain::Landform::Basin, MacroTerrain::Landform::Valley
     };
-    constexpr const char* formNames[] = {"MIXED", "HILLS", "RIDGES", "PLAIN", "BASIN", "VALLEY"};
     // 1v1 Match works on both terrain modes: advanced terrain always
     // computes a second spawn as part of its own navigation result, and
     // legacy terrain now runs its own seed search at load time (see
@@ -30,36 +28,9 @@ bool Application::selectTerrain(bool& valleyTerrain, MacroTerrain::Landform& lan
     // requested. Either path fails loudly (an exception during loading) if
     // no second spawn can be found, rather than silently leaving
     // hasOpponent_ false -- see hasOpponent_'s own comment.
-    struct MatchModeOption { const char* title; const char* description; };
-    constexpr MatchModeOption matchModes[] = {
-        {"FREEROAM", "DRIVE AND EXPLORE. NO OPPONENT AI OR TURN RULES."},
-        {"1V1 MATCH", "TURN-BASED DUEL. FUEL, AIMING, DAMAGE, POWER-UPS."},
-    };
-    // See OpponentAI::Difficulty for what each tier actually changes.
-    struct DifficultyOption { const char* title; const char* description; OpponentAI::Difficulty value; };
-    constexpr DifficultyOption difficulties[] = {
-        {"EASY", "SOME AIM ERROR", OpponentAI::kEasy},
-        {"MEDIUM", "ALWAYS ON TARGET (DEFAULT)", OpponentAI::kMedium},
-        {"HARD", "PLANS SHOTS + USES ARMOR", OpponentAI::kHard},
-    };
-    struct Rect {
-        float x, y, w, h;
-        bool contains(float px, float py) const { return px >= x && px < x+w && py >= y && py < y+h; }
-    };
-    constexpr int kControlCount = 12;
-    std::array<Rect, kControlCount> controls{};
-    for (int i = 0; i < 2; ++i) controls[i] = {232, 118.f + i * 56, 560, 48};
-    // LANDFORM/SEED row sits right below the terrain-mode buttons above.
-    controls[2] = {232, 250, 272, 40};
-    controls[3] = {512, 250, 168, 40};
-    controls[4] = {688, 250, 104, 40};
-    // MATCH MODE buttons: same shape as the terrain-mode buttons above,
-    // stacked below the LANDFORM/SEED row.
-    for (int i = 0; i < 2; ++i) controls[5 + i] = {232, 358.f + i * 56, 560, 48};
-    // DIFFICULTY buttons: three across, same total width as the rows above.
-    for (int i = 0; i < 3; ++i) controls[7 + i] = {232 + i * 192.f, 482, 176, 44};
-    controls[10] = {232, 592, 272, 44};
-    controls[11] = {688, 592, 104, 44};
+    constexpr OpponentAI::Difficulty difficulties[] = {OpponentAI::kEasy, OpponentAI::kMedium, OpponentAI::kHard};
+    constexpr int kControlCount = ItemCount;
+    const auto& controls = TerrainMenuScreen::controls();
     // The menu opens on the fast/original terrain (no erosion simulation,
     // near-instant load), 1v1 Match and Medium difficulty, regardless of
     // the CLI flags (which only automation runs set anyway). Advanced
@@ -140,7 +111,7 @@ bool Application::selectTerrain(bool& valleyTerrain, MacroTerrain::Landform& lan
             landform = forms[form];
             worldSeed_ = parsedSeed;
             matchEnabled = matchModeSelected == 1;
-            aiDifficulty = difficulties[difficultySelected].value;
+            aiDifficulty = difficulties[difficultySelected];
             glfwSetCharCallback(window_, nullptr);
             return true;
         }
@@ -153,53 +124,9 @@ bool Application::selectTerrain(bool& valleyTerrain, MacroTerrain::Landform& lan
         mouseWasDown = mouseDown;
         presentOverlay([&] {
             auto extent = swapchain_->extent();
-            float s = std::min(extent.width / width, extent.height / height);
-            glm::vec2 unit(2*s/extent.width, 2*s/extent.height);
-            auto point = [&](float px, float py) { return glm::vec2((px-width*.5f)*unit.x, (height*.5f-py)*unit.y); };
-            auto quad = [&](Rect r, glm::vec3 color) { hud_->addQuad(point(r.x+r.w*.5f, r.y+r.h*.5f), {r.w*.5f*unit.x, r.h*.5f*unit.y}, color); };
-            auto text = [&](std::string_view label, float px, float py, float size, glm::vec3 color) {
-                hud_->addText(label, point(px, py), unit * size, color);
-            };
-            const glm::vec3 white(.95f,.96f,.97f), muted(.62f,.66f,.70f);
-            const glm::vec3 accent(.38f,.79f,.76f), warn(.96f,.56f,.36f);
-            text("SELECT TERRAIN", 232, 52, 2.2f, white);
-            text("ORIGINAL IS FASTEST. ADVANCED SIMULATES EROSION AND WATER.", 232, 84, 1.2f, muted);
-            text("MATCH MODE", 232, 340, 1.5f, white);
-            text("DIFFICULTY", 232, 464, 1.5f, white);
-            for (int i = 0; i < kControlCount; ++i) {
-                bool disabled = (i == 2 && selected == 0) || (i == 10 && !validSeed) ||
-                                ((i == 7 || i == 8 || i == 9) && matchModeSelected == 0);
-                Rect r = controls[i];
-                glm::vec3 border = !disabled && focus == i ? accent : glm::vec3(.15f,.17f,.19f);
-                quad(r, border);
-                quad({r.x+1,r.y+1,r.w-2,r.h-2}, !disabled && hovered == i ? glm::vec3(.10f,.12f,.13f) : glm::vec3(.05f,.06f,.07f));
-                if (i < 2) {
-                    if (selected == i) quad({r.x+1,r.y+1,4,r.h-2},accent);
-                    text(modes[i].title,r.x+18,r.y+9,1.5f,selected == i ? accent : white);
-                    text(modes[i].description,r.x+18,r.y+27,1.1f,muted);
-                }
-                if (i == 5 || i == 6) {
-                    int m = i - 5;
-                    if (matchModeSelected == m) quad({r.x+1,r.y+1,4,r.h-2},accent);
-                    text(matchModes[m].title,r.x+18,r.y+9,1.5f,disabled ? muted : (matchModeSelected == m ? accent : white));
-                    text(matchModes[m].description,r.x+18,r.y+27,1.1f,muted);
-                }
-                if (i >= 7 && i <= 9) {
-                    int d = i - 7;
-                    if (difficultySelected == d) quad({r.x+1,r.y+1,4,r.h-2},accent);
-                    text(difficulties[d].title,r.x+16,r.y+9,1.3f,disabled ? muted : (difficultySelected == d ? accent : white));
-                    text(difficulties[d].description,r.x+16,r.y+27,0.9f,muted);
-                }
-            }
-            text("LANDFORM",232,232,1.1f,muted);
-            text(selected == 0 ? "NOT USED" : formNames[form],246,263,1.4f,selected == 0 ? muted : white);
-            text("SEED",512,232,1.1f,muted);
-            if (focus == 3 && selectSeed) quad({516,256,152,28},{.14f,.28f,.27f});
-            text(seed.empty() ? "-" : seed,520,263,1.4f,white);
-            text("RANDOM",712,264,1.3f,white);
-            text(validSeed ? "TAB / ARROWS: FOCUS   ENTER: ACTIVATE   ESC: QUIT" : "ENTER A SEED FROM 0 TO 4294967295",232,300,1.2f,validSeed ? muted : warn);
-            text("START GAME",250,606,1.5f,validSeed ? accent : muted);
-            text("QUIT",723,606,1.5f,white);
+            TerrainMenuScreen::draw(*hud_, {extent.width, extent.height},
+                                    {selected != 0, matchModeSelected == 1, form, difficultySelected, seed, selectSeed,
+                                     validSeed, focus, hovered});
         });
         glfwWaitEventsTimeout(1.0 / 30.0);
     }

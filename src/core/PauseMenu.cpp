@@ -13,9 +13,7 @@ namespace PauseMenu {
 using namespace HudStyle;
 namespace {
 
-// The HUD font is uppercase letters, digits and "-.:/" only -- anything
-// else renders as a blank advance, so all copy here avoids commas,
-// apostrophes, brackets and plus signs.
+// Capitals only: the lettering has no small letters (see HudGeometry).
 constexpr ControlLine kControls[] = {
     {"W/S", "DRIVE / REVERSE", false},
     {"A/D", "STEER", false},
@@ -28,17 +26,17 @@ constexpr ControlLine kControls[] = {
     {"ARROWS", "MOVE FREE CAMERA", true},
     {"SPACE/CTRL", "FREE CAMERA UP / DOWN", true},
     {"MOUSE", "LOOK IN FREE CAMERA", true},
-    {"H", "CONTROLS OVERLAY", false},
-    {"F3", "DIAGNOSTICS", false},
+    {"H", "SHOW OR HIDE CONTROLS", false},
+    {"F3", "FRAME RATE AND DIAGNOSTICS", false},
     {"F12", "SCREENSHOT", false},
     {"N", "RESTART MATCH WHEN OVER", false},
-    {"ESC", "THIS MENU", false},
+    {"ESC", "PAUSE MENU", false},
 };
 
 struct RootOption { const char* title; const char* description; };
 constexpr RootOption kRootOptions[] = {
     {"CONTROLS", "KEY BINDINGS"},
-    {"GRAPHICS", "SHADOWS - DETAIL - REFLECTIONS - ANTI-ALIASING - SOUND"},
+    {"GRAPHICS", "SHADOWS, DETAIL, REFLECTIONS AND SOUND"},
     {"HELP", "HOW TO PLAY AND WHAT THE CRATES HOLD"},
     {"QUIT", "EXIT TO DESKTOP"},
 };
@@ -94,16 +92,16 @@ std::string graphicsValue(GraphicsRow row, const Graphics& g) {
 struct CrateHelp { PowerUpType type; const char* name; const char* effect; };
 constexpr CrateHelp kCrates[] = {
     {PowerUpType::ExtraShell, "EXTRA SHELL", "ONE MORE SHOT THIS TURN. APPLIES ON PICKUP."},
-    {PowerUpType::IncreasedDamage, "INCREASED DAMAGE", "NEXT SHOT DEALS 1.5X DAMAGE. ARM WITH V."},
-    {PowerUpType::LargerSplash, "LARGER SPLASH", "NEXT SHOT HAS A 1.5X BLAST RADIUS. ARM WITH V."},
+    {PowerUpType::IncreasedDamage, "MORE DAMAGE", "NEXT SHOT DEALS 1.5X DAMAGE. ARM WITH V."},
+    {PowerUpType::LargerSplash, "BIGGER BLAST", "NEXT SHOT HAS A 1.5X BLAST RADIUS. ARM WITH V."},
     {PowerUpType::AimAssist, "AIM ASSIST", "SHOWS THE PREDICTED SHOT PATH WHILE ARMED. ARM WITH V."},
     {PowerUpType::TighterAccuracy, "TIGHTER ACCURACY", "PERMANENTLY REDUCES SHOT SCATTER."},
     {PowerUpType::MoreFuel, "MORE FUEL", "10 FUEL NOW AND 10 MORE TANK CAPACITY. PERMANENT."},
 };
 constexpr const char* kHowToPlay[] = {
     "TURN-BASED DUEL AGAINST ONE OPPONENT TANK.",
-    "ON YOUR TURN: DRIVE - EVERY METRE AND PIVOT BURNS FUEL - THEN AIM THE",
-    "GUN. RANGE COMES FROM SHOT POWER. FIRE WHENEVER YOU ARE READY.",
+    "ON YOUR TURN, DRIVE (EVERY METRE AND PIVOT BURNS FUEL), THEN AIM THE GUN.",
+    "RANGE COMES FROM SHOT POWER. FIRE WHENEVER YOU ARE READY.",
     "YOUR TURN ENDS WHEN YOU HAVE NO SHELLS LEFT. FUEL AND SHELLS REFILL.",
     "THREE FULL HITS DESTROY A TANK. HITS ON THE FRONT ARMOUR DO HALF DAMAGE.",
     "DRIVE OVER A CRATE TO COLLECT THE POWER-UP ITS STENCIL SHOWS:",
@@ -111,10 +109,10 @@ constexpr const char* kHowToPlay[] = {
 
 // Panel geometry shared by layout() and draw() so hit rectangles and pixels
 // can never disagree.
-constexpr float kPanelW = 620, kPad = 24, kTitleH = 58, kFooterH = 34;
-constexpr float kButtonH = 48, kButtonGap = 10, kRowH = 30, kRowGap = 4, kLineH = 16;
-// Help is the tallest page; these keep its panel clear of the bottom vitals
-// row on the minimum 700-high canvas.
+constexpr float kPanelW = 620, kPad = 24, kTitleH = 60, kFooterH = 32;
+constexpr float kButtonH = 48, kButtonGap = 10, kRowH = 30, kRowGap = 4, kLineH = 18;
+// Help is the tallest page; these and the panel sitting a little above the middle
+// keep it clear of the readings along the bottom of the minimum 700-high canvas.
 constexpr float kIconBox = 30, kCrateRowH = 36;
 
 struct Frame {
@@ -139,7 +137,7 @@ Frame frame(glm::vec2 canvas, const State& s) {
         case Page::Help: contentH = std::size(kHowToPlay) * kLineH + 10 + std::size(kCrates) * kCrateRowH + kButtonGap + kButtonH; break;
     }
     float panelH = kTitleH + contentH + kPad + kFooterH;
-    f.panel = {canvas.x / 2 - kPanelW / 2, canvas.y / 2 - panelH / 2, kPanelW, panelH};
+    f.panel = {canvas.x / 2 - kPanelW / 2, (canvas.y - panelH) * .4f, kPanelW, panelH};
     f.contentY = f.panel.y + kTitleH;
     float bx = f.panel.x + kPad, bw = kPanelW - kPad * 2;
     auto back = [&](float y) { f.buttons.push_back({{bx, y, bw, kButtonH}, ItemBack}); };
@@ -192,11 +190,6 @@ void crateIcon(HudCanvas& c, float x, float y, float box, PowerUpType type) {
     }
 }
 
-void button(HudCanvas& c, const Rect& r, bool focused, bool hovered) {
-    c.rect(r.x, r.y, r.w, r.h, focused ? accent : glm::vec3(.15f, .17f, .19f));
-    c.rect(r.x + 1, r.y + 1, r.w - 2, r.h - 2, hovered ? glm::vec3(.10f, .12f, .13f) : glm::vec3(.05f, .06f, .07f));
-}
-
 }  // namespace
 
 std::span<const ControlLine> controlLines() { return kControls; }
@@ -208,14 +201,15 @@ std::vector<Button> layout(glm::vec2 viewportPixels, const State& s) {
 
 void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
     if (viewportPixels.x <= 0 || viewportPixels.y <= 0) return;
-    HudCanvas c{hud, viewportPixels / canvasScale(viewportPixels)};
+    HudCanvas c(hud, viewportPixels);
     Frame f = frame(c.size, s);
-    c.rect(0, 0, c.size.x, c.size.y, scrim, .55f);
-    c.rect(f.panel.x, f.panel.y, f.panel.w, f.panel.h, glm::vec3(.05f, .06f, .07f), .94f);
-    c.rect(f.panel.x, f.panel.y, f.panel.w, 2, accent, .8f);  // same dash-trim edge as the vitals panels
-    c.text(pageTitle(s.page), f.panel.x + kPad, f.panel.y + 18, 2.2f, white);
-    for (size_t i = 0; i < f.buttons.size(); ++i)
-        button(c, f.buttons[i].rect, int(i) == s.focus, int(i) == s.hovered);
+    c.rect(0, 0, c.size.x, c.size.y, panel, .55f);
+    c.rect(f.panel.x, f.panel.y, f.panel.w, f.panel.h, panel, .95f);
+    c.text(pageTitle(s.page), f.panel.x + kPad, f.panel.y + 22, heading, white);
+    for (size_t i = 0; i < f.buttons.size(); ++i) {
+        const Rect& r = f.buttons[i].rect;
+        c.button(r.x, r.y, r.w, r.h, int(i) == s.focus, int(i) == s.hovered);
+    }
 
     float x = f.panel.x + kPad, y = f.contentY;
     switch (s.page) {
@@ -223,16 +217,15 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
             for (size_t i = 0; i < std::size(kRootOptions); ++i) {
                 const Rect& r = f.buttons[i].rect;
                 bool active = int(i) == s.focus;
-                if (active) c.rect(r.x + 1, r.y + 1, 4, r.h - 2, accent);
-                c.text(kRootOptions[i].title, r.x + 18, r.y + 9, 1.5f, active ? accent : white);
-                c.text(kRootOptions[i].description, r.x + 18, r.y + 27, 1.1f, grey);
+                c.text(kRootOptions[i].title, r.x + 18, r.y + 10, body, active ? accent : white);
+                c.text(kRootOptions[i].description, r.x + 18, r.y + 29, small, grey);
             }
             break;
         case Page::Controls:
             for (const auto& line : kControls) {
                 if (s.matchActive && line.freeCameraOnly) continue;
-                c.text(line.key, x, y + 2, 1.2f, accent);
-                c.text(line.action, x + 96, y + 2, 1.2f, white);
+                c.text(line.key, x, y + 3, small, accent);
+                c.text(line.action, x + 110, y + 3, small, white);
                 y += kLineH;
             }
             break;
@@ -240,28 +233,28 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
             for (int i = 0; i < int(GraphicsRow::Count); ++i) {
                 auto row = GraphicsRow(i);
                 const Rect& r = f.buttons[i].rect;
-                c.text(graphicsLabel(row), r.x + 14, r.y + 9, 1.25f, white);
+                c.text(graphicsLabel(row), r.x + 18, r.y + 9, body, white);
                 std::string value = graphicsValue(row, s.graphics);
                 bool on = value != "OFF" && value != "REDUCED";
-                c.text(value, r.x + r.w - 14 - textWidth(value.size(), 1.25f), r.y + 9, 1.25f, on ? accent : grey);
-                c.text(graphicsKey(row), r.x + r.w - 150, r.y + 10, 1.0f, grey);
+                c.right(value, r.x + r.w - 18, r.y + 9, body, on ? white : grey);
+                c.text(graphicsKey(row), r.x + r.w - 190, r.y + 11, small, grey);
             }
             break;
         case Page::Help:
-            for (const char* line : kHowToPlay) { c.text(line, x, y + 2, 1.15f, white); y += kLineH; }
+            for (const char* line : kHowToPlay) { c.text(line, x, y + 3, small, white); y += kLineH; }
             y += 10;
             for (const auto& crate : kCrates) {
                 crateIcon(c, x, y + (kCrateRowH - kIconBox) / 2, kIconBox, crate.type);
-                c.text(crate.name, x + kIconBox + 14, y + 6, 1.25f, CrateTextureGenerator::iconPaint(crate.type));
-                c.text(crate.effect, x + kIconBox + 14, y + 23, 1.05f, grey);
+                c.text(crate.name, x + kIconBox + 14, y + 5, body, white);
+                c.text(crate.effect, x + kIconBox + 14, y + 22, small, grey);
                 y += kCrateRowH;
             }
             break;
     }
     const Rect& back = f.buttons.back().rect;
-    if (s.page != Page::Root) c.centered("BACK", back.x + back.w / 2, back.y + 17, 1.4f, white);
-    const char* hint = s.page == Page::Root ? "ESC: RESUME   UP/DOWN: FOCUS   ENTER: SELECT   CLICK: SELECT"
-                                            : "ESC: BACK   UP/DOWN: FOCUS   ENTER: SELECT   CLICK: SELECT";
-    c.text(hint, f.panel.x + kPad, f.panel.y + f.panel.h - kFooterH + 10, 1.05f, grey);
+    if (s.page != Page::Root) c.centered("BACK", back.x + back.w / 2, back.y + 18, body, white);
+    const char* hint = s.page == Page::Root ? "ESC  RESUME      UP / DOWN  MOVE      ENTER OR CLICK  SELECT"
+                                            : "ESC  BACK      UP / DOWN  MOVE      ENTER OR CLICK  SELECT";
+    c.text(hint, f.panel.x + kPad, f.panel.y + f.panel.h - kFooterH + 8, small, grey);
 }
 }

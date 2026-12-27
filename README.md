@@ -265,25 +265,28 @@ mode, `Space` both raises the camera and fires because firing remains active.
 
 ## Combat HUD
 
-The battle overlay uses translucent panels with live vehicle speed, travel
-direction, gun elevation, and a hull-relative turret diagram. Speed uses the
-simulation's world units per second. The split reticle follows the existing
-unjittered gun-ray projection; it indicates direction, not a predicted hit or
-penetration chance. An out-of-view notice appears when that point leaves the
-screen. The camera label follows C and identifies fixed inspection views.
+The display along the bottom shows the turret's angle to the hull, speed in km/h
+(taking one world unit as a metre), gun elevation and shot power. In the gun view the
+last two move beside the sight, next to the laser range. The sight follows the
+unjittered gun-ray projection: it shows where the barrel points, not where a shell
+will land. A camera other than the two driving views is named at the top left.
 
 Shells leave the barrel at 4.5 to 45 world units per second depending on shot
 power, and follow a gentle ballistic arc. The reticle marks the barrel direction at 25 units;
 raise the gun to compensate for drop on longer shots.
 
-The top counter tracks destroyed crates, including crates crushed by driving.
-The tactical map shows the full playable boundary, remaining crate objectives,
-the player's hull heading, and the gun direction. North is world +Z and east
-is +X. It is an objective map, without terrain, enemy spotting or line-of-sight
-simulation. Crate markers disappear when those crates are destroyed.
+The map shows the whole playable area from above, with the remaining crates, the
+hull's direction and the gun's. North is world -Z and east is +X, which puts the sun
+in the south; headings grow clockwise. It does not show terrain or the opponent.
+In free play the counter at the top includes crates crushed by driving.
 
-In a match, mirrored panels show each tank's health, fuel and shells. H opens controls; F3 reveals FPS and F8/F9 rendering states.
+In a match, mirrored panels show each tank's hull, fuel and shells, and held power-ups
+appear above the speed. H opens controls; F3 shows the frame rate and rendering states.
 The layout scales with the window, keeping the center clear for aiming.
+
+The lettering is drawn from strokes in `src/render/HudGeometry.cpp`: capitals, digits
+and common punctuation. Colours, sizes and panels shared by every screen are in
+`src/core/HudCanvas.h`.
 
 For a GPU-independent layout preview using the same geometry as the game:
 

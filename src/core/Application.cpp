@@ -5773,8 +5773,7 @@ void Application::drawFrame() {
     hudState.boundaryHalfExtent = boundaryHalfExtent_;
     hudState.targets = boxes_;
     hudState.camera = !referenceView_.empty() ? "INSPECTION" :
-        (cameraMode_ == CameraMode::HullFollow ? "HULL FOLLOW" :
-         cameraMode_ == CameraMode::TurretAim ? "GUN AIM" : "FREE CAMERA");
+        cameraMode_ == CameraMode::Free ? "FREE CAMERA" : "";
     hudState.gunSight = referenceView_.empty() && cameraMode_ == CameraMode::TurretAim &&
                         awayCameraTarget_ == AwayCameraTarget::None && !cameraTransitioning_;
     if (hudState.gunSight) {
@@ -5805,9 +5804,9 @@ void Application::drawFrame() {
         if (matchState_.isGameOver()) {
             turnLabelStorage = matchState_.winner() == CombatantId::Player ? "YOU WIN" : "OPPONENT WINS";
         } else if (matchState_.activeCombatant() == CombatantId::Player) {
-            turnLabelStorage = matchState_.phase() == Phase::Resolving ? "RESOLVING" : "YOUR TURN";
+            turnLabelStorage = matchState_.phase() == Phase::Resolving ? "SHELL IN FLIGHT" : "YOUR TURN";
         } else {
-            turnLabelStorage = matchState_.phase() == Phase::Resolving ? "RESOLVING" : "OPPONENT TURN";
+            turnLabelStorage = matchState_.phase() == Phase::Resolving ? "SHELL IN FLIGHT" : "OPPONENT'S TURN";
         }
         // Big center-screen banner (see PLAN.md's "Match flow and
         // deterministic replay"): briefly at match start/after a restart,
@@ -5828,21 +5827,17 @@ void Application::drawFrame() {
                                         opponentCombatState.shellsRemaining, opponentCombatState.shellsPerTurn};
         }
         static constexpr std::array<std::pair<PowerUpType, const char*>, 3> kArmableLabels = {{
-            {PowerUpType::IncreasedDamage, "DMG"}, {PowerUpType::LargerSplash, "SPL"}, {PowerUpType::AimAssist, "AIM"},
+            {PowerUpType::IncreasedDamage, "MORE DAMAGE"}, {PowerUpType::LargerSplash, "BIGGER BLAST"},
+            {PowerUpType::AimAssist, "AIM ASSIST"},
         }};
         const auto& player = matchState_.combatant(CombatantId::Player);
         for (auto [type, label] : kArmableLabels) {
             int count = player.powerUps[static_cast<size_t>(type)];
             if (count <= 0) continue;
-            if (!inventoryTextStorage.empty()) inventoryTextStorage += ' ';
-            inventoryTextStorage += std::string(label) + ":" + std::to_string(count);
-        }
-        if (player.armedPowerUp) {
-            for (auto [type, label] : kArmableLabels) {
-                if (type != *player.armedPowerUp) continue;
-                inventoryTextStorage += std::string(" [ARMED ") + label + "]";
-                break;
-            }
+            if (!inventoryTextStorage.empty()) inventoryTextStorage += "    ";
+            inventoryTextStorage += label;
+            if (count > 1) inventoryTextStorage += " X" + std::to_string(count);
+            if (player.armedPowerUp == type) inventoryTextStorage += " (ARMED)";
         }
 
         // Predicted ballistic arc while AimAssist is armed -- same

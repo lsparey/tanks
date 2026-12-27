@@ -2,20 +2,21 @@
 #include "core/CombatHud.h"
 #include "core/LoadingScreen.h"
 #include "core/PauseMenu.h"
+#include "core/TerrainMenuScreen.h"
 #include <fstream>
 #include <iostream>
 #include <string>
 #include <vector>
 
 int main(int argc,char** argv) {
-    if (argc<2) { std::cerr<<"Usage: hud_preview output.svg [width height] [help] [start|over|menu|controls|graphics|help-page|loading]\n"; return 1; }
+    if (argc<2) { std::cerr<<"Usage: hud_preview output.svg [width height] [help] [start|over|menu|controls|graphics|help-page|loading|new-game|sight|free]\n"; return 1; }
     float width=argc>2 ? std::stof(argv[2]) : 1280;
     float height=argc>3 ? std::stof(argv[3]) : 720;
     if (width<=0 || height<=0) return 1;
     std::vector<Box> boxes;
     for (int i=0;i<12;++i) {
         Box b;
-        b.position={float(i%4)*38-60,0,float(i/4)*44-40};
+        b.position={float(i%4)*38-60,0,float(i/4)*44-70};
         b.alive=i>3;
         b.size=1;
         boxes.push_back(b);
@@ -24,29 +25,33 @@ int main(int argc,char** argv) {
     state.targets=boxes;
     state.boundaryHalfExtent=100;
     state.speed=4.2f;
+    state.shotPower=.5f;
     state.turretYaw=.4f;
     state.gunElevation=.07f;
-    state.aimDirection={.39f,.07f,.92f};
+    state.forward={.5f,0,-.87f};
+    state.aimDirection={.12f,.07f,-.99f};
     state.aimClip={0,.1f,0,1};
-    state.gunSight=true;
+    state.gunSight=false;
     state.rangeMeters=47;
     state.focalLength=1.73f;  // ~60 degree vertical FOV
     state.stadiaLength=6.5f;
     state.fps=60;
     state.gpuMs=7.3f;
-    state.help=argc>4;
+    state.help=argc>4 && std::string(argv[4])=="help";
     state.diagnostics=state.help;
     // Illustrative --match state (see PLAN.md's "Turn camera and match
     // HUD") so this preview also covers the turn/health/fuel/shells panel.
     state.matchActive=true;
     state.opponentPresent=true;
-    state.turnLabel="OPPONENT TURN";
+    state.turnLabel="OPPONENT'S TURN";
     state.playerCombat={true,2.0f,3.0f,14.0f,20.0f,1,1};
     state.opponentCombat={true,3.0f,3.0f,20.0f,20.0f,1,1};
-    state.inventoryText="SHL:1 DMG:1 SPL:2 AIM:1 [ARMED AIM]";
+    state.inventoryText="MORE DAMAGE    BIGGER BLAST X2    AIM ASSIST (ARMED)";
     std::string banner=argc>5 ? argv[5] : "";
     if (banner=="start") state.showMatchStartBanner=true;
     if (banner=="over") { state.showMatchOverBanner=true; state.matchOverText="YOU WIN"; }
+    if (banner=="sight") state.gunSight=true;
+    if (banner=="free") { state.matchActive=false; state.inventoryText={}; state.camera="FREE CAMERA"; }
     HudGeometry hud;
     if (banner=="loading") {
         LoadingScreen loading;
@@ -55,6 +60,10 @@ int main(int argc,char** argv) {
         loading.update(LoadingScreen::Stage::Terrain,.43f,"SIMULATING RAIN WEARING THE LAND AWAY",.9);
         loading.update(LoadingScreen::Stage::Terrain,.43f,"SIMULATING RAIN WEARING THE LAND AWAY",5.2);
         loading.draw(hud,{width,height});
+    } else if (banner=="new-game") {
+        TerrainMenuScreen::State start;
+        start.seed="7331";
+        TerrainMenuScreen::draw(hud,{width,height},start);
     } else CombatHud::draw(hud,{width,height},state);
     // Pause menu pages overlay the HUD exactly as in game.
     PauseMenu::State menu;

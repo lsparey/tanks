@@ -14,7 +14,7 @@ struct State {
     float shotPower = 0;  // normalized 0..1; see Tank::shotPower/shotSpeed
     float boundaryHalfExtent = 1, fps = 0, gpuMs = 0;
     std::span<const Box> targets;
-    // Pre-formatted by the caller (e.g. "SHL:1 SPL:2 [ARMED DMG]") rather
+    // Pre-formatted by the caller (e.g. "MORE DAMAGE X2 (ARMED)") rather
     // than typed on PowerUpType, so CombatHud stays a dumb renderer of a
     // state struct with no MatchState dependency. Empty when there's
     // nothing to show.
@@ -24,7 +24,7 @@ struct State {
     // unless aim assist is currently armed. Drawn as connected line
     // segments between consecutive points.
     std::span<const glm::vec4> trajectoryClip;
-    std::string_view camera = "HULL FOLLOW";
+    std::string_view camera;  // named only when it is not one of the two driving views
     // Gunner's sight, drawn around aimClip only while the player is
     // actually looking down the gun (GUN AIM camera, no away view) --
     // otherwise no reticle at all. rangeMeters is the laser rangefinder's
@@ -52,8 +52,8 @@ struct State {
     bool matchActive = false;      // hides the whole turn/combat panel outside --match
     bool opponentPresent = false;  // guards the opponent panel independent of matchActive
     CombatantHud playerCombat, opponentCombat;
-    // Pre-formatted by the caller (e.g. "YOUR TURN", "OPPONENT TURN",
-    // "RESOLVING", "YOU WIN"), same reasoning as inventoryText.
+    // Pre-formatted by the caller (e.g. "YOUR TURN", "OPPONENT'S TURN",
+    // "SHELL IN FLIGHT", "YOU WIN"), same reasoning as inventoryText.
     std::string_view turnLabel;
 
     // Big center-screen banner, distinct from the small persistent
@@ -68,9 +68,13 @@ struct State {
     std::string_view matchOverText;
 };
 
-// Full-area map: +Z is north, +X is east. Coordinates outside the boundary
-// clamp to the border, so every marker stays inside the panel.
+// Full-area map seen from above: -Z is north and +X east, which puts the sun in
+// the south. Facing north, east must be on the right as Camera sees it, or the
+// map is a mirror image. Coordinates outside the boundary clamp to the border.
 glm::vec2 mapPosition(glm::vec3 position, float boundaryHalfExtent);
+// Unit direction on the map, x right and y down.
+glm::vec2 mapDirection(glm::vec3 direction);
+// Compass bearing: 0 north, growing clockwise.
 float headingDegrees(glm::vec3 direction);
 void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& state);
 }

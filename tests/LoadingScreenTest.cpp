@@ -45,6 +45,7 @@ int main() {
             HudGeometry hud;
             hud.begin();
             screen.draw(hud, extent);
+            require(hud.missingGlyphs() == 0, "Uses only letters that exist");
             require(!hud.vertices().empty() && hud.vertices().size() < HudGeometry::kMaxVertices, "Fits the buffer");
             float column = 0.55f * std::min(extent.x / 1024, extent.y / 810) * 1024 / extent.x + 0.01f;
             for (const auto& vertex : hud.vertices())

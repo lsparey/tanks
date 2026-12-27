@@ -1,26 +1,25 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <glm/glm.hpp>
 
 #include "../render/HudGeometry.h"
 
-// Shared palette and layout helper for everything drawn through
-// HudGeometry (the combat HUD and the in-game pause menu), so both speak
-// the same visual language. Layout is in logical pixels on a canvas that
-// is never smaller than 1000x700 (see canvasScale), converted here to the
-// renderer's +Y-up NDC.
+// The look shared by everything drawn through HudGeometry: the combat display,
+// both menus and the loading screen. Flat dark panels without borders, off-white
+// lettering in four sizes, and one highlight colour.
 namespace HudStyle {
-inline const glm::vec3 scrim(.03f,.04f,.05f);
-inline const glm::vec3 white(.95f,.96f,.97f), grey(.62f,.66f,.70f);
-inline const glm::vec3 accent(.38f,.79f,.76f), warn(.96f,.56f,.36f);
-// Mid-health amber and a fuel-gauge blue, distinct from accent/warn so the
-// vitals panel's three gauges (health/fuel/ammo) stay visually distinct.
-inline const glm::vec3 amber(.93f,.78f,.30f), fuelBlue(.45f,.70f,.98f);
+inline const glm::vec3 white(.93f,.94f,.90f), grey(.71f,.74f,.69f), dim(.36f,.38f,.35f);
+inline const glm::vec3 accent(.97f,.74f,.26f), warn(.95f,.38f,.27f);
+inline const glm::vec3 panel(.055f,.065f,.055f), raised(.13f,.145f,.13f), hover(.19f,.21f,.19f);
+// Letter heights are seven times these: about 10, 12, 17 and 28 pixels at 720p.
+inline constexpr float small=1.35f, body=1.65f, heading=2.4f, large=3.9f;
 
 // Logical-pixel scale for a viewport: the canvas is vp/scale, which this
 // formula pins to at least 1000x700 for any real viewport (x-bound cases
@@ -36,77 +35,77 @@ inline std::string fixed(float value, int decimals=0) {
     return buffer;
 }
 
-// Width in logical pixels of `characters` glyphs at `pixel` scale -- the
-// bitmap font's 6-cell advance, minus the trailing gap.
-inline float textWidth(size_t characters, float pixel) { return (characters*6-1)*pixel; }
+// Width in logical pixels.
+inline float textWidth(std::string_view text, float pixel) { return HudGeometry::textWidth(text)*pixel; }
 }
 
 struct HudCanvas {
     HudGeometry& hud;
-    glm::vec2 size;
-    glm::vec2 ndc(glm::vec2 p) const { return {2*p.x/size.x-1,1-2*p.y/size.y}; }
+    glm::vec2 viewport, size, origin{0};
+    float scale;
+
+    // Fills the window, for the combat display and pause menu.
+    HudCanvas(HudGeometry& geometry, glm::vec2 viewportPixels)
+        : hud(geometry), viewport(viewportPixels), size(viewportPixels/HudStyle::canvasScale(viewportPixels)),
+          scale(HudStyle::canvasScale(viewportPixels)) { hud.setViewport(viewport); }
+    // A fixed page centred in the window, for the start menu and loading screen.
+    HudCanvas(HudGeometry& geometry, glm::vec2 viewportPixels, glm::vec2 page)
+        : hud(geometry), viewport(viewportPixels), size(page),
+          scale(std::min(viewportPixels.x/page.x,viewportPixels.y/page.y)) {
+        origin=(viewport-size*scale)*.5f;
+        hud.setViewport(viewport);
+    }
+
+    glm::vec2 ndc(glm::vec2 p) const {
+        p=(origin+p*scale)/viewport;
+        return {2*p.x-1,1-2*p.y};
+    }
+    // Edges land on whole pixels, which keeps panels and thin rules crisp.
     void rect(float x, float y, float w, float h, glm::vec3 color, float alpha=1) {
-        hud.addQuad(ndc({x+w/2,y+h/2}),{w/size.x,h/size.y},color,alpha);
+        glm::vec2 a=glm::round(origin+glm::vec2(x,y)*scale), b=glm::round(origin+glm::vec2(x+w,y+h)*scale);
+        glm::vec2 center=(a+b)/viewport;
+        hud.addQuad({center.x-1,1-center.y},(b-a)/viewport,color,alpha);
     }
-    void text(std::string_view value, float x, float y, float pixel=1.5f, glm::vec3 color=HudStyle::white) {
-        hud.addText(value,ndc({x,y}),{2*pixel/size.x,2*pixel/size.y},color);
+    void text(std::string_view value, float x, float y, float pixel=HudStyle::body, glm::vec3 color=HudStyle::white) {
+        hud.addText(value,ndc({x,y}),2.f*pixel*scale/viewport,color);
     }
-    void centered(std::string_view value, float x, float y, float pixel=1.5f, glm::vec3 color=HudStyle::white) {
-        text(value,x-HudStyle::textWidth(value.size(),pixel)/2,y,pixel,color);
+    void centered(std::string_view value, float x, float y, float pixel=HudStyle::body, glm::vec3 color=HudStyle::white) {
+        text(value,x-HudStyle::textWidth(value,pixel)/2,y,pixel,color);
     }
-    void line(glm::vec2 a, glm::vec2 b, float width, glm::vec3 color) {
-        glm::vec2 d=b-a;
-        float length=glm::length(d);
-        if (length<.001f) return;
-        glm::vec2 n=glm::vec2(-d.y,d.x)*(width*.5f/length);
-        hud.addTriangle(ndc(a+n),ndc(a-n),ndc(b-n),color);
-        hud.addTriangle(ndc(a+n),ndc(b-n),ndc(b+n),color);
+    void right(std::string_view value, float x, float y, float pixel=HudStyle::body, glm::vec3 color=HudStyle::white) {
+        text(value,x-HudStyle::textWidth(value,pixel),y,pixel,color);
     }
-    // Borderless translucent backing keeps text legible over bright terrain.
-    void chip(float x,float y,float w,float h,float alpha=.42f) { rect(x,y,w,h,HudStyle::scrim,alpha); }
-    void diamond(glm::vec2 p, float r, glm::vec3 color) {
-        line(p+glm::vec2(0,-r),p+glm::vec2(r,0),1.2f,color);
-        line(p+glm::vec2(r,0),p+glm::vec2(0,r),1.2f,color);
-        line(p+glm::vec2(0,r),p+glm::vec2(-r,0),1.2f,color);
-        line(p+glm::vec2(-r,0),p+glm::vec2(0,-r),1.2f,color);
+    void path(std::vector<glm::vec2> points, bool closed, float width, glm::vec3 color, float alpha=1) {
+        for (glm::vec2& p : points) p=ndc(p);
+        hud.addLine(points,closed,width*scale,color,alpha);
     }
-    // One bar cell: a dim backing plate plus a colored fill anchored to
-    // whichever side keeps it losing charge from that side -- the low edge
-    // for a normal bar, the opposite edge when mirrored (see chunkedBar).
-    void barCell(float x,float y,float w,float h,float fraction,glm::vec3 color,bool mirrored) {
-        rect(x,y,w,h,HudStyle::scrim,.65f);
-        fraction=glm::clamp(fraction,0.f,1.f);
-        if (fraction<=0) return;
-        float fw=w*fraction;
-        rect(mirrored ? x+w-fw : x,y,fw,h,color);
+    void line(glm::vec2 a, glm::vec2 b, float width, glm::vec3 color, float alpha=1) {
+        path({a,b},false,width,color,alpha);
     }
-    // Chunked gauge (health): `segments` equal cells with small gaps, filled
-    // by `fraction` of the whole bar left-to-right, or right-to-left when
-    // mirrored -- mirroring both the cell order and each cell's own fill
-    // anchor so the opponent's bar reads as a true mirror image of the
-    // player's. segments==1 degrades to one continuous bar (used for fuel).
-    void chunkedBar(float x,float y,float w,float h,int segments,float fraction,glm::vec3 color,bool mirrored) {
+    // Translucent backing keeps text legible over bright terrain.
+    void chip(float x,float y,float w,float h,float alpha=.8f) { rect(x,y,w,h,HudStyle::panel,alpha); }
+    // One label and its value, as an instrument shows them.
+    void reading(std::string_view label, std::string_view value, float x, float y, glm::vec3 color=HudStyle::white) {
+        text(label,x,y,HudStyle::small,HudStyle::grey);
+        text(value,x,y+17,HudStyle::heading,color);
+    }
+    // A gauge in `segments` equal cells, filled from the left, or from the right
+    // when mirrored for the opponent.
+    void gauge(float x,float y,float w,float h,int segments,float fraction,glm::vec3 color,bool mirrored=false) {
         segments=std::max(segments,1);
-        float gap=segments>1 ? 2.f : 0.f;
-        float cellW=(w-gap*(segments-1))/segments;
-        float filledUnits=glm::clamp(fraction,0.f,1.f)*segments;
+        const float gap=2, cell=(w-gap*(segments-1))/segments;
+        const float filled=glm::clamp(fraction,0.f,1.f)*segments;
         for (int i=0;i<segments;++i) {
-            int idx=mirrored ? segments-1-i : i;
-            float cellFrac=glm::clamp(filledUnits-float(idx),0.f,1.f);
-            barCell(x+i*(cellW+gap),y,cellW,h,cellFrac,color,mirrored);
+            const float cx=x+i*(cell+gap);
+            const float part=glm::clamp(filled-float(mirrored ? segments-1-i : i),0.f,1.f);
+            rect(cx,y,cell,h,HudStyle::white,.16f);
+            if (part>0) rect(mirrored ? cx+cell*(1-part) : cx,y,cell*part,h,color);
         }
     }
-    // Ammo pips, styled like a car dash's shift-light row: `filled` lit
-    // cells out of `total`, counting down as shells are spent -- mirrored
-    // for the opponent so it lights from the opposite side.
-    void pips(float x,float y,int total,int filled,bool mirrored,glm::vec3 color) {
-        float pw=10,ph=12,gap=3;
-        for (int i=0;i<total;++i) {
-            int idx=mirrored ? total-1-i : i;
-            float px=x+i*(pw+gap);
-            bool lit=idx<filled;
-            rect(px,y,pw,ph,HudStyle::scrim,.65f);
-            rect(px+1.5f,y+1.5f,pw-3,ph-3,lit?color:HudStyle::grey,lit?1.f:.3f);
-        }
+    // A menu choice: a flat plate, lighter under the mouse, with a bar down its
+    // left side when it has the keyboard focus or is the current choice.
+    void button(float x,float y,float w,float h,bool marked,bool hovered) {
+        rect(x,y,w,h,hovered ? HudStyle::hover : HudStyle::raised);
+        if (marked) rect(x,y,3,h,HudStyle::accent);
     }
 };
