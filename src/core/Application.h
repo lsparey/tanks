@@ -743,7 +743,9 @@ private:
     // best nearby spot that has one, if any.
     std::optional<glm::vec2> findTacticalFiringSpot(const Tank& self, const Tank& opponent, CombatantId selfId) const;
     void buildAccelerationStructures();
-    void appendTankRayInstances(const Tank& tank, std::vector<AccelerationStructure::Instance>& instances);
+    glm::mat4 wreckPose(CombatantId id) const;
+    void appendTankRayInstances(const Tank& tank, const glm::mat4& pose,
+                                std::vector<AccelerationStructure::Instance>& instances);
     std::vector<AccelerationStructure::Instance> gatherRayTracingInstances();
     void recreateSwapchainDependentResources();
     // The internal-resolution scene targets and the full-resolution TAA

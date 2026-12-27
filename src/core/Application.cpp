@@ -3608,18 +3608,32 @@ void Application::buildAccelerationStructures() {
               << std::endl;
 }
 
+// A destroyed tank keels over: every part turns together about the hull's own
+// position. Tilting reads as "wrecked" at once, where dulling its highlights
+// could not be seen. Drawing and ray tracing must both use this, or the wreck
+// is shadowed by an upright copy of itself. Identity while the tank is alive.
+glm::mat4 Application::wreckPose(CombatantId id) const {
+    const bool player = id == CombatantId::Player;
+    if (!matchEnabled_ || matchState_.combatant(id).alive || (!player && !hasOpponent_)) return glm::mat4(1.0f);
+    const glm::vec3 pivot = (player ? *tank_ : *opponentTank_).position();
+    return glm::translate(glm::mat4(1.0f), pivot) *
+           glm::rotate(glm::mat4(1.0f), glm::radians(10.0f), glm::vec3(1.0f, 0.0f, 0.3f)) *
+           glm::translate(glm::mat4(1.0f), -pivot);
+}
+
 // Shared by gatherRayTracingInstances() for both the player and opponent
 // tank -- kept as one function rather than duplicated inline so the two
 // call sites can't silently drift (each tank's static BLAS + gear batches
 // contribute the same fixed small instance set).
-void Application::appendTankRayInstances(const Tank& tank, std::vector<AccelerationStructure::Instance>& instances) {
+void Application::appendTankRayInstances(const Tank& tank, const glm::mat4& pose,
+                                         std::vector<AccelerationStructure::Instance>& instances) {
     for (const auto& part : tank.drawParts()) {
-        instances.push_back({part.blasAddress, part.worldMatrix});
+        instances.push_back({part.blasAddress, pose * part.worldMatrix});
     }
     const auto gearTransforms = tank.gearTransforms();
     for (size_t i = 0; i < gearTransforms.size(); ++i)
         for (const auto& transform : gearTransforms[i])
-            instances.push_back({tank.gearBatches()[i].blas->deviceAddress(), transform});
+            instances.push_back({tank.gearBatches()[i].blas->deviceAddress(), pose * transform});
 }
 
 std::vector<AccelerationStructure::Instance> Application::gatherRayTracingInstances() {
@@ -3683,8 +3697,8 @@ std::vector<AccelerationStructure::Instance> Application::gatherRayTracingInstan
         instances.push_back({rockBLAS_[rock.meshVariant]->deviceAddress(), rock.worldMatrix(),
                              RayInstance::kSolidMask, RayInstance::kRock});
     }
-    appendTankRayInstances(*tank_, instances);
-    if (hasOpponent_) appendTankRayInstances(*opponentTank_, instances);
+    appendTankRayInstances(*tank_, wreckPose(CombatantId::Player), instances);
+    if (hasOpponent_) appendTankRayInstances(*opponentTank_, wreckPose(CombatantId::Opponent), instances);
     for (const auto& box : boxes_) {
         if (!box.alive) continue;
         instances.push_back({boxBLAS_->deviceAddress(), box.worldMatrix()});
@@ -4744,24 +4758,8 @@ void Application::drawFrame() {
     std::vector<InstanceBatch> opponentGearBatches;
     if (hasOpponent_) opponentGearBatches = appendGroups(opponentTank_->gearTransforms());
 
-    // Destroyed (see MatchState::combatant(id).alive): tilt the wreck as if
-    // it settled/keeled over -- a rigid world-space rotation about the
-    // hull's own position, applied uniformly to every part (hull/turret/
-    // barrel below in drawTankParts, and the instanced running gear right
-    // here, since gear's actual world transforms are these baked instances,
-    // not anything drawTankParts itself passes as pc.model) so the whole
-    // tank stays visually rigid instead of the hull floating apart from its
-    // own wheels/tracks. A geometry change reads unmistakably as "wrecked"
-    // without needing a new material/shader tint field (PushConstants has
-    // no room for one; a specularStrength-only version was tried first and
-    // confirmed by screenshot to be imperceptible under this scene's mostly
-    // diffuse lighting).
-    auto wreckTilt = [](const Tank& tank) {
-        glm::vec3 pivot = tank.position();
-        return glm::translate(glm::mat4(1.0f), pivot) *
-               glm::rotate(glm::mat4(1.0f), glm::radians(10.0f), glm::vec3(1.0f, 0.0f, 0.3f)) *
-               glm::translate(glm::mat4(1.0f), -pivot);
-    };
+    // The running gear is drawn from baked instances, so a wreck's tilt (see
+    // wreckPose) goes into those; drawTankParts applies it to the rest.
     auto tiltGearInstances = [&](const std::vector<InstanceBatch>& batches, const glm::mat4& tilt) {
         for (const auto& batch : batches)
             for (uint32_t i = batch.first; i < batch.first + batch.count; ++i) {
@@ -4771,8 +4769,7 @@ void Application::drawFrame() {
     };
     bool playerDestroyed = matchEnabled_ && !matchState_.combatant(CombatantId::Player).alive;
     bool opponentDestroyed = matchEnabled_ && !matchState_.combatant(CombatantId::Opponent).alive;
-    glm::mat4 playerTilt = playerDestroyed ? wreckTilt(*tank_) : glm::mat4(1.0f);
-    glm::mat4 opponentTilt = opponentDestroyed && hasOpponent_ ? wreckTilt(*opponentTank_) : glm::mat4(1.0f);
+    const glm::mat4 playerTilt = wreckPose(CombatantId::Player), opponentTilt = wreckPose(CombatantId::Opponent);
     if (playerDestroyed) tiltGearInstances(gearBatches, playerTilt);
     if (opponentDestroyed && hasOpponent_) tiltGearInstances(opponentGearBatches, opponentTilt);
     std::vector<VkDrawIndexedIndirectCommand> foliageDraws;
@@ -5342,8 +5339,7 @@ void Application::drawFrame() {
     auto drawTankParts = [&](const Tank& tank, VkDescriptorSet armourMaterialSet,
                               const std::vector<InstanceBatch>& tankGearBatches, int tankIndex,
                               bool destroyed, const glm::mat4& tilt) {
-        // Destroyed (see MatchState::combatant(id).alive, and wreckTilt
-        // above): tested a pure specularStrength-only "darkened wreck"
+        // Destroyed (see MatchState::combatant(id).alive, and wreckPose): tested a pure specularStrength-only "darkened wreck"
         // first (no shader/material change) and confirmed by direct
         // screenshot comparison that a reduced specular highlight is
         // visually imperceptible under this scene's mostly-diffuse cloudy
@@ -5377,7 +5373,7 @@ void Application::drawFrame() {
             vkCmdBindDescriptorSets(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
                                     pipeline_->layout(), 1, 1, &material, 0, nullptr);
             Pipeline::PushConstants pc{};
-            pc.model = tank.worldToHull(); // instanced tank shading recovers hull-space dust coordinates
+            pc.model = tank.worldToHull() * glm::inverse(tilt); // instanced tank shading recovers hull-space dust coordinates
             pc.isInstanced = 1;
             pc.isDynamicObject = destroyed ? 0.0f : 1.0f + 3.0f * static_cast<float>(tankIndex);
             pc.materialType = static_cast<float>(part.surface);
