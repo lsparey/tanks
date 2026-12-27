@@ -1,61 +1,61 @@
 {
   "measured": "2026-12-27",
-  "revision": "a2f8e24",
+  "revision": "5479797",
   "power": {
     "source": "mains",
     "profile": "balanced"
   },
   "scenes": {
     "trees": {
-      "gpu_ms": 14.76,
+      "gpu_ms": 15.6,
       "stages": {
         "tlas": 0.0,
-        "tree_shadows": 2.4,
-        "terrain_sky": 2.38,
+        "tree_shadows": 2.18,
+        "terrain_sky": 2.39,
         "foreground": 0.78,
-        "scenery": 8.53,
-        "effects": 0.0,
+        "scenery": 9.54,
+        "effects": 0.01,
         "hud_end": 0.65,
-        "scenery_bark": 0.23,
-        "scenery_foliage_depth": 2.29,
-        "scenery_foliage_lighting": 5.25,
-        "scenery_other_props": 0.77
+        "scenery_bark": 0.22,
+        "scenery_foliage_depth": 2.81,
+        "scenery_foliage_lighting": 5.73,
+        "scenery_other_props": 0.78
       },
-      "frame_ms": 16.68,
-      "frame_p99_ms": 19.38,
-      "cpu_recording_ms": 6.63,
-      "cpu_visibility_ms": 3.16,
-      "loading_ms": 35579.8
+      "frame_ms": 16.81,
+      "frame_p99_ms": 26.07,
+      "cpu_recording_ms": 6.42,
+      "cpu_visibility_ms": 3.48,
+      "loading_ms": 36633.3
     },
     "landscape": {
-      "gpu_ms": 15.18,
+      "gpu_ms": 15.49,
       "stages": {
         "tlas": 0.0,
-        "tree_shadows": 2.35,
-        "terrain_sky": 2.71,
-        "foreground": 0.81,
-        "scenery": 8.66,
+        "tree_shadows": 2.1,
+        "terrain_sky": 2.72,
+        "foreground": 0.82,
+        "scenery": 9.22,
         "effects": 0.0,
         "hud_end": 0.64,
-        "scenery_bark": 0.2,
-        "scenery_foliage_depth": 2.28,
-        "scenery_foliage_lighting": 5.45,
-        "scenery_other_props": 0.73
+        "scenery_bark": 0.23,
+        "scenery_foliage_depth": 2.5,
+        "scenery_foliage_lighting": 5.73,
+        "scenery_other_props": 0.76
       },
       "frame_ms": 16.68,
-      "frame_p99_ms": 23.7,
-      "cpu_recording_ms": 6.68,
-      "cpu_visibility_ms": 3.29,
-      "loading_ms": 23999.3
+      "frame_p99_ms": 23.84,
+      "cpu_recording_ms": 6.19,
+      "cpu_visibility_ms": 3.43,
+      "loading_ms": 24967.5
     },
     "water": {
-      "gpu_ms": 10.98,
+      "gpu_ms": 11.25,
       "stages": {
         "tlas": 0.0,
         "tree_shadows": 0.64,
-        "terrain_sky": 4.47,
-        "foreground": 4.89,
-        "scenery": 0.32,
+        "terrain_sky": 4.49,
+        "foreground": 4.9,
+        "scenery": 0.33,
         "effects": 0.0,
         "hud_end": 0.63,
         "scenery_bark": 0.0,
@@ -63,53 +63,53 @@
         "scenery_foliage_lighting": 0.0,
         "scenery_other_props": 0.3
       },
-      "frame_ms": 16.79,
-      "frame_p99_ms": 28.75,
-      "cpu_recording_ms": 5.53,
-      "cpu_visibility_ms": 2.32,
-      "loading_ms": 24090.9
+      "frame_ms": 16.68,
+      "frame_p99_ms": 21.01,
+      "cpu_recording_ms": 4.28,
+      "cpu_visibility_ms": 2.23,
+      "loading_ms": 24794.1
     },
     "match": {
-      "gpu_ms": 11.47,
+      "gpu_ms": 12.55,
       "stages": {
         "tlas": 0.0,
-        "tree_shadows": 2.63,
-        "terrain_sky": 0.97,
-        "foreground": 0.49,
-        "scenery": 6.68,
+        "tree_shadows": 2.43,
+        "terrain_sky": 0.96,
+        "foreground": 0.54,
+        "scenery": 7.98,
         "effects": 0.0,
         "hud_end": 0.64,
-        "scenery_bark": 0.29,
-        "scenery_foliage_depth": 1.74,
-        "scenery_foliage_lighting": 4.14,
-        "scenery_other_props": 0.5
-      },
-      "frame_ms": 16.67,
-      "frame_p99_ms": 19.8,
-      "cpu_recording_ms": 6.97,
-      "cpu_visibility_ms": 3.06,
-      "loading_ms": 23947.3
-    },
-    "drive": {
-      "gpu_ms": 10.09,
-      "stages": {
-        "tlas": 0.19,
-        "tree_shadows": 2.93,
-        "terrain_sky": 1.82,
-        "foreground": 0.82,
-        "scenery": 3.49,
-        "effects": 0.0,
-        "hud_end": 0.71,
-        "scenery_bark": 0.31,
-        "scenery_foliage_depth": 0.71,
-        "scenery_foliage_lighting": 1.85,
-        "scenery_other_props": 0.62
+        "scenery_bark": 0.27,
+        "scenery_foliage_depth": 2.47,
+        "scenery_foliage_lighting": 4.72,
+        "scenery_other_props": 0.52
       },
       "frame_ms": 16.68,
-      "frame_p99_ms": 21.25,
-      "cpu_recording_ms": 6.9,
-      "cpu_visibility_ms": 2.89,
-      "loading_ms": 23957.0
+      "frame_p99_ms": 18.73,
+      "cpu_recording_ms": 6.62,
+      "cpu_visibility_ms": 3.21,
+      "loading_ms": 24904.2
+    },
+    "drive": {
+      "gpu_ms": 9.9,
+      "stages": {
+        "tlas": 0.16,
+        "tree_shadows": 2.27,
+        "terrain_sky": 1.31,
+        "foreground": 0.56,
+        "scenery": 4.53,
+        "effects": 0.0,
+        "hud_end": 0.63,
+        "scenery_bark": 0.26,
+        "scenery_foliage_depth": 1.44,
+        "scenery_foliage_lighting": 2.26,
+        "scenery_other_props": 0.58
+      },
+      "frame_ms": 16.82,
+      "frame_p99_ms": 29.28,
+      "cpu_recording_ms": 6.73,
+      "cpu_visibility_ms": 3.1,
+      "loading_ms": 24657.1
     },
     "trees-rays": {
       "gpu_ms": 28.46,
@@ -157,7 +157,7 @@
   "gpu": "Intel(R) Arc(tm) A370M Graphics (DG2)",
   "driver": "Intel open-source Mesa driver / Mesa 26.2.4-1ubuntu1~26.04.1",
   "shaders": {
-    "spills": 2700,
+    "spills": 2658,
     "spilling_shaders": 10
   }
 }
