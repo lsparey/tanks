@@ -332,6 +332,8 @@ private:
     // kPlainCrateMaterial for free play, where crates hold nothing.
     static constexpr size_t kPlainCrateMaterial = kPowerUpTypeCount;
     std::array<std::unique_ptr<Texture>, kPowerUpTypeCount + 1> crateTextures_;
+    // Relief and finish to go with a colour texture (see SurfaceMap).
+    std::unique_ptr<Texture> crateSurfaceTexture_, armourWearTexture_, metalWearTexture_, noSurfaceTexture_;
     std::unique_ptr<Texture> whiteTexture_;
     std::unique_ptr<Texture> camoTexture_;
     std::unique_ptr<Texture> opponentCamoTexture_;

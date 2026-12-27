@@ -70,6 +70,10 @@ layout(set = 1, binding = 0) uniform sampler2D materialTex;
 // sets bind their regular texture here because their shader paths never read
 // this binding.
 layout(set = 1, binding = 1) uniform sampler2D terrainControlTex;
+// The same slot on other draws: the relief and finish that go with materialTex.
+// Height gradient along U and V (0.5 = flat), roughness, metalness; all zero
+// alpha means there is none. See SurfaceMap.h.
+layout(set = 1, binding = 1) uniform sampler2D surfaceTex;
 // Generated ground classification: R exposed rock,
 // G persistent moisture, B recent sediment/deposition. A is the enable flag:
 // 0 keeps the analytic height rules; 1 enables generated material fields.
@@ -276,6 +280,18 @@ vec4 groundColour(float layer, vec2 uv, vec2 dx, vec2 dy, float scale) {
 vec3 groundSurface(float layer, vec2 uv, vec2 dx, vec2 dy, float scale) {
     vec3 s = textureGrad(groundSurfaceTex, vec3(uv * scale, layer), dx * scale, dy * scale).rgb;
     return vec3(s.xy * 2.0 - 1.0, s.z);
+}
+
+// Turns a height gradient along U and V into one in world space, using the
+// screen to find which way they run. Works for any mapping and any pose.
+vec3 surfaceGradient(vec3 normal, vec2 uv, vec2 slope) {
+    vec3 px = dFdx(fragWorldPos), py = dFdy(fragWorldPos);
+    vec2 ux = dFdx(uv), uy = dFdy(uv);
+    vec3 a = cross(py, normal), b = cross(normal, px);
+    vec3 alongU = a * ux.x + b * uy.x, alongV = a * ux.y + b * uy.y;
+    float turn = dot(px, a) < 0.0 ? -1.0 : 1.0;
+    return turn * (alongU * inversesqrt(max(dot(alongU, alongU), 1e-20)) * slope.x +
+                   alongV * inversesqrt(max(dot(alongV, alongV), 1e-20)) * slope.y);
 }
 
 // Coverage of material b over a: the higher surface wins inside a transition.
@@ -1070,6 +1086,43 @@ void main() {
         rockRoughness = mix(rough, 0.95, rockMoss);
         rockGradient *= mix(1.6, 0.7, rockMoss);
     }
+    // Bark is projected from the sides of the tree, with its furrows running up
+    // the trunk; the mesh's own UVs turn them sideways on half of the faces.
+    vec3 barkGradient = vec3(0.0);  // along the tree's own east, up and south, until the end
+    float barkRoughness = 0.0;
+    if (kSurface == kSurfaceBark) {
+        const float kBarkTile = 0.62;
+        vec3 p = fragModelPos / kBarkTile, px = dFdx(p), py = dFdy(p);
+        // The tree's own axes: it is turned, but stands upright.
+        vec3 east = normalize(vec3(fragTangent.x, 0.0, fragTangent.z)), south = cross(east, vec3(0.0, 1.0, 0.0));
+        vec3 n = normalize(fragNormal);
+        vec3 weight = pow(abs(vec3(dot(n, east), n.y, dot(n, south))), vec3(6.0));
+        weight.y *= 0.4;
+        weight = max(weight / (weight.x + weight.y + weight.z) - 0.12, 0.0);
+        weight /= weight.x + weight.y + weight.z;
+        vec3 bark = vec3(0.0);
+        if (weight.x > 0.0) {
+            bark += textureGrad(materialTex, p.zy, px.zy, py.zy).rgb * weight.x;
+            vec3 s = textureGrad(surfaceTex, p.zy, px.zy, py.zy).rgb;
+            barkGradient.zy += (s.xy * 2.0 - 1.0) * weight.x;
+            barkRoughness += s.z * weight.x;
+        }
+        if (weight.y > 0.0) {
+            bark += textureGrad(materialTex, p.xz, px.xz, py.xz).rgb * weight.y;
+            vec3 s = textureGrad(surfaceTex, p.xz, px.xz, py.xz).rgb;
+            barkGradient.xz += (s.xy * 2.0 - 1.0) * weight.y;
+            barkRoughness += s.z * weight.y;
+        }
+        if (weight.z > 0.0) {
+            vec2 uv = p.xy + vec2(0.37, 0.0);
+            bark += textureGrad(materialTex, uv, px.xy, py.xy).rgb * weight.z;
+            vec3 s = textureGrad(surfaceTex, uv, px.xy, py.xy).rgb;
+            barkGradient.xy += (s.xy * 2.0 - 1.0) * weight.z;
+            barkRoughness += s.z * weight.z;
+        }
+        texColor = bark;
+        barkGradient = east * barkGradient.x + vec3(0.0, barkGradient.y, 0.0) + south * barkGradient.z;
+    }
     // Terrain's UV is world X/Z at a uniform scale, so the stored height
     // gradients perturb the normal directly in world space.
     vec3 terrainBump = vec3(0.0);
@@ -1224,11 +1277,10 @@ void main() {
     }
     // Shared PBR base parameters -- perceptual roughness, metalness, and
     // dielectric normal-incidence reflectance (F0). No per-pixel roughness/
-    // metal texture exists yet (every TextureGenerator is base-colour-only),
-    // so these are per-materialType constants, the same idiom already used
-    // for the per-type specularStrength overrides further below. Tank parts
-    // overwrite these below once wear/dust/soot are known, and water in its
-    // own block.
+    // metal here: these are per-materialType constants, the same idiom already
+    // used for the per-type specularStrength overrides further below. Crates and
+    // tank parts replace them from their surface maps, and water in its own
+    // block.
     float roughness = 0.55;      // generic/crates default
     float metalness = 0.0;
     float f0Dielectric = 0.04;
@@ -1250,7 +1302,7 @@ void main() {
     } else if (rockMaterial) {                             // stone: broad mineral sheen
         roughness = rockRoughness; f0Dielectric = 0.035;
     } else if (barkMaterial) {
-        roughness = 0.8; f0Dielectric = 0.035;
+        roughness = kSurface == kSurfaceBark ? barkRoughness : 0.8; f0Dielectric = 0.035;
     }
     if (thinPlant) {
         roughness = 0.7; f0Dielectric = 0.035;
@@ -1269,6 +1321,19 @@ void main() {
                          * (1.0 - smoothstep(30.0, 45.0, currentViewDist));
         albedo = mix(albedo, albedo * vec3(0.62, 0.58, 0.48), groundDirt);
     }
+    // Crates: relief and finish from their own map.
+    vec3 mapGradient = vec3(0.0);
+    bool mapped = false;
+    if (kSurface == kSurfaceProp) {
+        vec4 surface = texture(surfaceTex, sampleUV);
+        mapped = surface.a > 0.0;
+        if (mapped) {
+            mapGradient = surfaceGradient(normalize(fragNormal), sampleUV, surface.xy * 2.0 - 1.0);
+            roughness = surface.z;
+            metalness = surface.a;
+            metalTint = vec3(0.42, 0.40, 0.38);
+        }
+    }
     float tankWear = 0.0;
     float tankDust = 0.0;
     float tankSoot = 0.0;
@@ -1276,11 +1341,14 @@ void main() {
     if (tankMaterial) {
         bool tracks = materialType > 5.5 && materialType < 6.5;
         bool barrel = materialType > 6.5;
-        // Filter the existing specular map once and share it between
-        // highlight strength and roughness. Unresolved grain becomes the
-        // average finish instead of sparkling at driving-camera distances.
-        float grainFade = 1.0 - smoothstep(0.015, 0.06, length(fwidth(fragUV)));
-        tankGrain = mix(0.5, tankSpecularGrain(fragUV), grainFade);
+        // Relief and wear over the paint and steel (see TankWearMaps). Its mips
+        // average out whatever is too fine to draw at this distance.
+        vec4 wear = vec4(0.5, 0.5, 0.5, 0.0);
+        if (kSurface == kSurfaceTank) wear = texture(surfaceTex, fragUV);
+        tankGrain = 1.0 - wear.z;
+        vec3 flatNormal = normalize(fragNormal);
+        // The hull's own height is y in its model space, so rain runs down it.
+        vec3 px = dFdx(fragWorldPos), py = dFdy(fragWorldPos);
         // Object-space noise stays attached during hull, turret and gun motion.
         float patches = valueNoise2D(fragModelPos.xz * 5.0 + fragModelPos.y * vec2(1.7, 2.3));
         float edgeDistance = min(fragColor.x, min(fragColor.y, fragColor.z));
@@ -1304,9 +1372,50 @@ void main() {
             tankSoot = (1.0 - smoothstep(0.015, 0.16, muzzleDistance)) * mix(0.65, 0.90, patches);
         }
         if (tracks || barrel) albedo = mix(albedo, vec3(0.028, 0.031, 0.034), 0.35);
+        float upward = 0.0, streaks = 0.0, caked = 0.0;
+        if (kSurface == kSurfaceTank) {
+            mapGradient = surfaceGradient(flatNormal, fragUV, wear.xy * 2.0 - 1.0);
+            // Plate edges are rounded over: lean the normal out across the last
+            // few centimetres, which is what catches the light.
+            const float kBevel = 0.035;
+            vec3 a = cross(py, flatNormal), b = cross(flatNormal, px);
+            vec3 inward = (a * dFdx(edgeDistance) + b * dFdy(edgeDistance)) * (dot(px, a) < 0.0 ? -1.0 : 1.0);
+            float width = max(kBevel, edgeAA * 1.2);
+            float bevel = (1.0 - smoothstep(0.0, width, edgeDistance)) * min(1.0, kBevel / edgeAA);
+            if (dot(inward, inward) > 1e-16) mapGradient += normalize(inward) * bevel * (barrel ? 0.0 : 0.75);
+            mapped = true;
+            // Paint is knocked off along edges far more than in open plate.
+            if (!tracks && !barrel) wear.a *= mix(1.0, 0.18, smoothstep(0.02, 0.13, edgeDistance));
+
+            upward = smoothstep(0.55, 0.92, flatNormal.y);
+            if (tracks) {
+                // Rust and dried earth between the rubbed faces.
+                float rust = smoothstep(0.35, 0.75, patches + (0.5 - wear.a) * 0.5);
+                caked = 0.45 + 0.45 * rust;
+                albedo = mix(albedo, mix(vec3(0.088, 0.056, 0.032), vec3(0.150, 0.112, 0.064), patches), caked);
+            } else if (!barrel) {
+                // Rain carries dust down the sides in streaks from every ledge.
+                // Not on the wheels, which turn under it.
+                float side = (1.0 - smoothstep(0.35, 0.65, abs(flatNormal.y))) * (pc.isInstanced > 0.5 ? 0.0 : 1.0);
+                float run = dot(fragModelPos.xz, vec2(1.0, 1.0));
+                float fade = 1.0 - smoothstep(0.02, 0.07, pixelSize);
+                streaks = side * smoothstep(0.50, 0.85, valueNoise2D(vec2(run * 11.0, fragModelPos.y * 1.3 + 4.0)) * 0.65 +
+                                                        valueNoise2D(vec2(run * 31.0, fragModelPos.y * 2.1 + 9.0)) * 0.35) * fade;
+                albedo *= 1.0 - 0.30 * side * fade * smoothstep(0.55, 0.85, valueNoise2D(vec2(run * 17.0 + 40.0, fragModelPos.y * 1.1)));
+                // Paint fades unevenly in the weather.
+                albedo *= mix(0.86, 1.12, wear.z);
+                // Grime gathers a little way in from the edges.
+                float inside = smoothstep(kBevel, kBevel * 2.0, edgeDistance) * (1.0 - smoothstep(kBevel * 2.0, 0.16, edgeDistance));
+                albedo *= 1.0 - 0.22 * inside * scuff;
+                // Chipped to primer, then to steel.
+                albedo = mix(albedo, vec3(0.105, 0.085, 0.070), wear.a * 0.75);
+            }
+        }
         albedo *= mix(0.96, 1.04, patches);
         albedo = mix(albedo, vec3(0.12, 0.13, 0.14), tankWear * (tracks ? 0.65 : 0.38));
-        albedo = mix(albedo, vec3(0.15, 0.125, 0.085), tankDust);
+        tankDust = max(tankDust, barrel ? 0.0 : upward * smoothstep(0.30, 0.75, patches * 0.6 + wear.z * 0.4) * 0.34);
+        tankDust = max(tankDust, streaks * 0.30);
+        albedo = mix(albedo, vec3(0.175, 0.145, 0.098), tankDust);
         albedo = mix(albedo, vec3(0.006, 0.005, 0.004), tankSoot);
         // Base roughness/metalness per part -- painted armour is a
         // dielectric coat over steel, tracks mix worn metal pins with
@@ -1315,16 +1424,19 @@ void main() {
         // the surface in a dielectric layer (rougher, less metallic).
         // Grain varies the highlight width as well as its brightness.
         float tankRoughness = tracks ? 0.70 : (barrel ? 0.38 : 0.56);
-        tankRoughness += (tankGrain - 0.5) * 0.18 + (patches - 0.5) * 0.10;
+        tankRoughness += (wear.z - 0.5) * 0.55 + (patches - 0.5) * 0.10;
         metalness = tracks ? 0.45 : (barrel ? 0.85 : 0.05);
         f0Dielectric = 0.045; // dielectric floor once dust/soot cake the metal below
         // Retain the darker worn/oiled steel tint under the broad sky fill.
         metalTint = tracks ? vec3(0.42, 0.40, 0.38) : vec3(0.32, 0.33, 0.34); // worn/oiled steel
         tankRoughness = mix(tankRoughness, tracks ? 0.42 : 0.30, tankWear);
         metalness = mix(metalness, max(metalness, 0.6), tankWear);
+        tankRoughness = mix(tankRoughness, 0.36, wear.a * 0.6);
+        metalness = mix(metalness, max(metalness, 0.7), wear.a * 0.7);
         tankRoughness = mix(tankRoughness, 0.95, clamp(tankDust + tankSoot, 0.0, 1.0));
         metalness = mix(metalness, 0.0, clamp(tankDust + tankSoot, 0.0, 1.0));
-        roughness = tankRoughness;
+        metalness *= 1.0 - caked;
+        roughness = clamp(mix(tankRoughness, 0.85, caked * 0.6), 0.24, 0.96);
     }
     // Texture alpha times the per-draw opacity (PushConstants::opacity) --
     // both are 1.0 for every opaque draw in the scene, so this only actually
@@ -1785,6 +1897,10 @@ void main() {
         litNormal = normalize(normal - terrainBump);
     } else if (rockMaterial) {
         litNormal = normalize(normal - (rockGradient - normal * dot(rockGradient, normal)));
+    } else if (mapped) {
+        litNormal = normalize(normal - mapGradient);
+    } else if (kSurface == kSurfaceBark) {
+        litNormal = normalize(normal - 0.9 * (barkGradient - normal * dot(barkGradient, normal)));
     } else if (bumpStrength > 0.001) {
         // Track marks: same idea as terrain's bump above (fake heightfield
         // perturbing the normal), but using trackHeightField's procedural
@@ -1807,10 +1923,10 @@ void main() {
         vec2 trackBump = vec2(heightU - heightCenter, heightV - heightCenter) * bumpStrength;
         litNormal = normalize(normal - tangent * trackBump.x - bitangent * trackBump.y);
     }
-    // Opaque foliage and bark still need fine surface relief. Build a
+    // Opaque foliage still needs fine surface relief. Build a
     // derivative tangent frame from their real UV mapping, then treat albedo
     // luminance as a compact height channel.
-    if (isLeaf || barkMaterial) {
+    if (isLeaf || (barkMaterial && kSurface != kSurfaceBark)) {
         vec3 dpdx = dFdx(fragWorldPos), dpdy = dFdy(fragWorldPos);
         vec2 duvdx = dFdx(sampleUV), duvdy = dFdy(sampleUV);
         float det = duvdx.x * duvdy.y - duvdx.y * duvdy.x;
@@ -1969,6 +2085,7 @@ void main() {
     if (rockMaterial) specularStrength = 0.055 * (1.0 - rockMoss);
     else if (barkMaterial) specularStrength = 0.01;
     else if (isLeaf) specularStrength = 0.025;
+    else if (mapped && !tankMaterial) specularStrength = 1.0;
 
     vec3 viewDir = normalize(frame.cameraPos.xyz - fragWorldPos);
 
@@ -1981,7 +2098,7 @@ void main() {
     // obviously repeating single-wave look; cameraPos.w is the same
     // per-frame counter already reused for shadow/AO jitter, just repurposed
     // here as an animation phase.
-    vec3 shadingNormal = normal;
+    vec3 shadingNormal = mapped ? litNormal : normal;
     // Wave-crest foam coverage, accumulated from the interactive wave
     // sources below and applied to the final surface colour/alpha.
     float waterFoam = 0.0, waterUnresolved = 0.0;

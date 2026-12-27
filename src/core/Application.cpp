@@ -39,6 +39,8 @@
 #include "../scene/LeafTextureGenerator.h"
 #include "../scene/TreeGenerator.h"
 #include "../scene/MetalTextureGenerator.h"
+#include "../scene/SurfaceMap.h"
+#include "../scene/TankWearMaps.h"
 #include "../scene/TrackTextureGenerator.h"
 #include "../scene/WaterGenerator.h"
 #include "../scene/TerrainSurround.h"
@@ -544,6 +546,12 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
         return std::move(*selected.accepted);
     }();
     showLoading(Stage::Textures, 0.0f, "PAINTING CLOUDS AND CRATES");
+    // The slowest pictures, painted while the rest goes on.
+    constexpr uint32_t kCrateRes = 512;  // nail heads are nine texels across
+    constexpr int kArmourWearRes = 1024, kMetalWearRes = 512;
+    auto cratePainter = std::async(std::launch::async, [] { return CrateTextureGenerator::generate(kCrateRes); });
+    auto armourPainter = std::async(std::launch::async, [] { return TankWearMaps::armour(kArmourWearRes); });
+    auto metalPainter = std::async(std::launch::async, [] { return TankWearMaps::metal(kMetalWearRes); });
 
     constexpr uint32_t kTerrainControlRes = 512;
     std::vector<uint8_t> terrainControlPixels =
@@ -587,21 +595,22 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     cloudTexture_ = std::make_unique<Texture>(
         Texture::fromPixels(*context_, *commands_, 256, 256, cloudPixels, /*repeat=*/true));
     pipeline_->updateEnvironmentDescriptor(*cloudTexture_);
-    // 256, up from 128: the nail heads/knots the generator now bakes are a
-    // handful of texels each and read as blobs at 128 when a crate fills a
-    // meaningful part of the frame.
-    std::vector<uint8_t> cratePixels = CrateTextureGenerator::generate(256);
+    const CrateTextureGenerator::Maps crateMaps = cratePainter.get();
+    crateSurfaceTexture_ = std::make_unique<Texture>(
+        Texture::fromPixels(*context_, *commands_, kCrateRes, kCrateRes, crateMaps.surface, /*repeat=*/false));
+    noSurfaceTexture_ = std::make_unique<Texture>(
+        Texture::fromPixels(*context_, *commands_, 1, 1, SurfaceMap::kNone, /*repeat=*/false));
     // Mapped exactly once per cube face (see Mesh::cube's UV), not tiled,
     // so CLAMP rather than REPEAT. The wood is generated once and each
     // power-up's icon is stamped onto a copy, so every variant shares the
     // exact same boards -- only the stencil differs.
     for (PowerUpType type : kAllPowerUpTypes) {
         crateTextures_[static_cast<size_t>(type)] = std::make_unique<Texture>(Texture::fromPixels(
-            *context_, *commands_, 256, 256, CrateTextureGenerator::stampIcon(cratePixels, 256, type),
+            *context_, *commands_, kCrateRes, kCrateRes, CrateTextureGenerator::stampIcon(crateMaps.colour, kCrateRes, type),
             /*repeat=*/false));
     }
     crateTextures_[kPlainCrateMaterial] = std::make_unique<Texture>(
-        Texture::fromPixels(*context_, *commands_, 256, 256, cratePixels, /*repeat=*/false));
+        Texture::fromPixels(*context_, *commands_, kCrateRes, kCrateRes, crateMaps.colour, /*repeat=*/false));
     std::vector<uint8_t> whitePixel = {255, 255, 255, 255};
     whiteTexture_ = std::make_unique<Texture>(
         Texture::fromPixels(*context_, *commands_, 1, 1, whitePixel, /*repeat=*/false));
@@ -628,6 +637,10 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     std::vector<uint8_t> opponentCamoPixels = CamoTextureGenerator::generate(1024, opponentPalette);
     opponentCamoTexture_ = std::make_unique<Texture>(
         Texture::fromPixels(*context_, *commands_, 1024, 1024, opponentCamoPixels, /*repeat=*/true));
+    armourWearTexture_ = std::make_unique<Texture>(Texture::fromPixels(
+        *context_, *commands_, kArmourWearRes, kArmourWearRes, armourPainter.get(), /*repeat=*/true));
+    metalWearTexture_ = std::make_unique<Texture>(Texture::fromPixels(
+        *context_, *commands_, kMetalWearRes, kMetalWearRes, metalPainter.get(), /*repeat=*/true));
     std::vector<uint8_t> metalPixels = MetalTextureGenerator::generate(128);
     metalTexture_ = std::make_unique<Texture>(
         Texture::fromPixels(*context_, *commands_, 128, 128, metalPixels, /*repeat=*/true));
@@ -648,21 +661,21 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     // texture of their own.
     terrainMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(*whiteTexture_, terrainControlTexture_.get(),
                                                                     terrainFieldTexture_.get());
-    trackMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(*trackTexture_);
+    trackMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(*trackTexture_, noSurfaceTexture_.get());
     cloudMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(*cloudTexture_);
     // Bark and leaf material sets are allocated per mesh variant instead,
     // alongside their textures -- see the tree mesh construction loop below
     // (barkMaterialSets_/leafMaterialSets_).
     for (size_t i = 0; i < crateTextures_.size(); ++i) {
         const Texture& crate = *crateTextures_[i];
-        crateMaterialSets_[i] = pipeline_->allocateMaterialDescriptorSet(crate);
+        crateMaterialSets_[i] = pipeline_->allocateMaterialDescriptorSet(crate, crateSurfaceTexture_.get());
     }
-    whiteMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(*whiteTexture_);
-    camoMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(*camoTexture_);
-    opponentCamoMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(*opponentCamoTexture_);
-    metalMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(*metalTexture_);
-    boundaryLineMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(*boundaryLineTexture_);
-    boundaryWallMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(*boundaryWallTexture_);
+    whiteMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(*whiteTexture_, noSurfaceTexture_.get());
+    camoMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(*camoTexture_, armourWearTexture_.get());
+    opponentCamoMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(*opponentCamoTexture_, armourWearTexture_.get());
+    metalMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(*metalTexture_, metalWearTexture_.get());
+    boundaryLineMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(*boundaryLineTexture_, noSurfaceTexture_.get());
+    boundaryWallMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(*boundaryWallTexture_, noSurfaceTexture_.get());
     showLoading(Stage::Land, 0.0f, "LAYING OUT THE LAND");
 
     auto terrainStats = terrainBuild.statistics;
@@ -858,6 +871,7 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     // Pine, ash and oak each have two full summer crown variants. Generate
     // each skeleton once so bark, foliage and every LOD share its layout.
     constexpr int kTreeVariantCount = 6;
+    constexpr uint32_t kBarkRes = 256;
     const glm::vec3 barkTint(0.95f, 0.92f, 0.88f);
     const glm::vec3 leafTint(0.92f, 1.0f, 0.88f);
     auto showTrees = [&](int grown) {
@@ -868,6 +882,7 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     };
     showTrees(0);
     struct TreeGeometry {
+        BarkTextureGenerator::Maps barkMaps;
         std::array<Mesh::Geometry,3> bark;
         Mesh::FoliageGeometry foliage;
         Mesh::Geometry proxy, distantBark;
@@ -890,6 +905,7 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
             auto tree = TreeGenerator::generate(static_cast<uint32_t>(i) + 1, species,
                                                 i % 2 == 0 ? .88f : 1.0f);
             TreeGeometry geometry;
+            geometry.barkMaps = BarkTextureGenerator::generate(kBarkRes, species, uint32_t(i) * 131u + 1u);
             for (int lod = 0; lod < 3; ++lod) {
                 geometry.bark[lod] = Mesh::treeBarkGeometry(barkTint, tree, lod);
             }
@@ -914,10 +930,12 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     for (int i = 0; i < workers; ++i) treeJobs[i] = launchTree(i);
     for (int i = 0; i < kTreeVariantCount; ++i) {
         auto species = static_cast<TreeGenerator::Species>(i / 2);
+        BarkTextureGenerator::Maps barkMaps;
         while (treeJobs[i].wait_for(std::chrono::milliseconds(20)) != std::future_status::ready)
             showTrees(i);
         {
             auto geometry = treeJobs[i].get();
+            barkMaps = std::move(geometry.barkMaps);
             glm::vec3 lower(std::numeric_limits<float>::max());
             glm::vec3 upper(std::numeric_limits<float>::lowest());
             auto expandBounds = [&](const Mesh::Geometry& mesh) {
@@ -958,11 +976,11 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
         }
         if (i + workers < kTreeVariantCount) treeJobs[i + workers] = launchTree(i + workers);
 
-        uint32_t barkPalette = species == TreeGenerator::Species::Ash ? 1u : 0u;
-        std::vector<uint8_t> barkPixels = BarkTextureGenerator::generate(128, i * 4u + barkPalette);
-        barkTextures_.push_back(std::make_unique<Texture>(
-            Texture::fromPixels(*context_, *commands_, 128, 128, barkPixels, /*repeat=*/true)));
-        barkMaterialSets_.push_back(pipeline_->allocateMaterialDescriptorSet(*barkTextures_.back()));
+        for (const auto* pixels : {&barkMaps.colour, &barkMaps.surface})
+            barkTextures_.push_back(std::make_unique<Texture>(
+                Texture::fromPixels(*context_, *commands_, kBarkRes, kBarkRes, *pixels, /*repeat=*/true)));
+        barkMaterialSets_.push_back(pipeline_->allocateMaterialDescriptorSet(
+            *barkTextures_[barkTextures_.size() - 2], barkTextures_.back().get()));
 
         uint32_t leafPalette = species == TreeGenerator::Species::Pine ? 2u : 0u;
         std::vector<uint8_t> leafPixels = LeafTextureGenerator::generate(128, i * 4u + leafPalette);
@@ -1250,6 +1268,10 @@ void Application::cleanup() noexcept {
     boundaryWallTexture_.reset();
     boundaryLineTexture_.reset();
     for (auto& texture : crateTextures_) texture.reset();
+    crateSurfaceTexture_.reset();
+    armourWearTexture_.reset();
+    metalWearTexture_.reset();
+    noSurfaceTexture_.reset();
     leafTextures_.clear();
     barkTextures_.clear();
     cloudTexture_.reset();

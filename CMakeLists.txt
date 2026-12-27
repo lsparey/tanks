@@ -201,6 +201,7 @@ add_executable(tanks
     src/scene/LeafTextureGenerator.cpp
     src/scene/CamoTextureGenerator.cpp
     src/scene/MetalTextureGenerator.cpp
+    src/scene/TankWearMaps.cpp
     src/scene/Terrain.cpp
     src/scene/Tank.cpp
     src/scene/RunningGear.cpp
@@ -260,6 +261,11 @@ if(BUILD_TESTING)
     target_include_directories(plant_geometry_test PRIVATE src)
     target_link_libraries(plant_geometry_test PRIVATE glm::glm Vulkan::Vulkan glfw)
     add_test(NAME plant_geometry COMMAND plant_geometry_test)
+    add_executable(surface_texture_test tests/SurfaceTextureTest.cpp src/scene/CrateTextureGenerator.cpp
+        src/scene/BarkTextureGenerator.cpp src/scene/TankWearMaps.cpp)
+    target_include_directories(surface_texture_test PRIVATE src)
+    target_link_libraries(surface_texture_test PRIVATE glm::glm)
+    add_test(NAME surface_texture COMMAND surface_texture_test)
     add_executable(rock_geometry_test tests/RockGeometryTest.cpp src/render/RockGeometry.cpp
         src/render/Mesh.cpp src/render/VoxelSurface.cpp src/render/Buffer.cpp
         src/render/SingleTimeCommands.cpp src/scene/TreeGenerator.cpp)

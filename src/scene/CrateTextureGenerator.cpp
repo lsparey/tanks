@@ -1,5 +1,7 @@
 #include "CrateTextureGenerator.h"
 
+#include "SurfaceMap.h"
+
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -50,126 +52,120 @@ float fbm(float x, float y, int octaves) {
 
 }  // namespace
 
-std::vector<uint8_t> CrateTextureGenerator::generate(uint32_t size) {
-    std::vector<uint8_t> pixels(static_cast<size_t>(size) * size * 4);
+CrateTextureGenerator::Maps CrateTextureGenerator::generate(uint32_t size) {
+    Maps maps;
+    maps.colour.resize(size_t(size) * size * 4);
+    std::vector<SurfaceMap::Texel> surface(size_t(size) * size);
 
-    const glm::vec3 lightWood(0.66f, 0.50f, 0.30f);
-    const glm::vec3 darkWood(0.38f, 0.26f, 0.145f);
-    const glm::vec3 seamColor(0.14f, 0.09f, 0.045f);
-    const glm::vec3 nailColor(0.28f, 0.27f, 0.26f);
+    // Rough-sawn softwood that has stood outside for a while.
+    const glm::vec3 pale(0.50f, 0.345f, 0.185f), dark(0.255f, 0.155f, 0.072f), grey(0.345f, 0.290f, 0.215f);
+    constexpr int kBoards = 4;
+    constexpr float kFrame = 0.105f;       // width of the battens nailed over the ends of the boards
+    constexpr float kFrameHeight = 0.020f;  // all lengths are in widths of the face
+    constexpr float kGap = 0.0055f, kGapDepth = 0.022f;
 
-    // Planks are stacked vertically (along v); grain runs horizontally
-    // (along u) within each plank. Each plank carries its own board tone and
-    // grain phase (real crates are nailed together from whatever boards were
-    // on hand, and identical planks were the old texture's biggest tell),
-    // plus a chance of a knot. A darker perimeter frame with corner nails
-    // reads as the crate's batten framing.
-    constexpr int kPlankCount = 4;
-    constexpr float kSeamHalfWidth = 0.03f;
-    constexpr float kBorderWidth = 0.055f;
+    struct Wood {
+        glm::vec3 colour;
+        float height;
+    };
+    // A sawn length of wood: along runs down its grain, across from edge to edge.
+    auto wood = [&](float along, float across, int id) {
+        const float shift = hash(id, 77) * 40.0f;
+        // Growth lines wander along the board, and part round a knot.
+        float bend = fbm(along * 2.2f + shift, across * 5.0f + shift, 3) * 0.075f;
+        float knot = 0.0f, ring = 0.0f;
+        if (hash(id, 9) > 0.35f) {
+            const glm::vec2 at(0.18f + 0.64f * hash(id, 5), 0.05f + 0.10f * hash(id, 3));
+            const glm::vec2 d((along - at.x) * 0.62f, across - at.y);
+            const float r = glm::length(d) / (0.013f + 0.009f * hash(id, 13));
+            knot = 1.0f - glm::smoothstep(0.75f, 1.15f, r);
+            ring = 0.5f + 0.5f * std::sin(r * 11.0f);
+            bend += 0.030f * std::exp(-r * r * 0.10f) * (d.y > 0.0f ? 1.0f : -1.0f);
+        }
+        const float lines = 0.5f + 0.5f * std::sin((across + bend) * (190.0f + 90.0f * hash(id, 21)));
+        const float growth = lines * lines * lines;
+        const float fibre = fbm(along * 14.0f + shift, across * 420.0f, 2);
+        const float stain = fbm(along * 3.0f + shift, across * 9.0f + 7.0f, 3);
+        glm::vec3 colour = glm::mix(pale, dark, glm::clamp(0.12f + growth * 0.55f + (fibre - 0.5f) * 0.55f, 0.0f, 1.0f));
+        colour = glm::mix(colour, grey, glm::smoothstep(0.42f, 0.72f, stain) * 0.6f);
+        colour *= 0.82f + 0.34f * hash(id, 41);
+        colour = glm::mix(colour, dark * (0.30f + 0.35f * ring), knot);
+        // Soft wood wears away between the growth lines.
+        return Wood{colour, 0.0011f * growth + 0.0012f * fibre + 0.0010f * knot};
+    };
 
     for (uint32_t y = 0; y < size; ++y) {
         for (uint32_t x = 0; x < size; ++x) {
-            float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(size);
-            float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(size);
+            const float u = (x + 0.5f) / size, v = (y + 0.5f) / size;
+            const size_t index = size_t(y) * size + x;
+            const int board = std::min(int(v * kBoards), kBoards - 1);
+            const float edgeU = std::min(u, 1.0f - u), edgeV = std::min(v, 1.0f - v);
+            const bool upright = edgeU < kFrame, rail = !upright && edgeV < kFrame;
+            const float ragged = (fbm(u * 60.0f, v * 60.0f, 2) - 0.5f) * 0.004f;
 
-            int plank = std::min(static_cast<int>(v * kPlankCount), kPlankCount - 1);
-            float vv = v * kPlankCount - static_cast<float>(plank);  // 0..1 within this plank
-
-            // Board-to-board variation: brightness and a slight warm/grey
-            // shift per plank.
-            float plankTone = 0.84f + hash(plank * 17 + 3, 41) * 0.32f;
-            float plankHue = hash(plank * 29 + 7, 91);
-
-            // Grain: long streaks along u, wobbled by a low-frequency warp so
-            // the streak lines waver like real figure instead of running
-            // ruler-straight, plus a finer streak layer for close-up detail.
-            float wobble = fbm(u * 2.0f + static_cast<float>(plank) * 13.7f, vv * 3.0f, 2);
-            float grain = fbm(u * 3.5f + static_cast<float>(plank) * 31.9f,
-                              (vv + wobble * 0.4f) * 9.0f, 3);
-            float streak = fbm(u * 16.0f + static_cast<float>(plank) * 77.1f, vv * 34.0f, 2);
-            float g = glm::clamp(grain * 0.68f + streak * 0.32f, 0.0f, 1.0f);
-            // Sharpen: pushes the blended noise toward distinct light/dark
-            // grain lines rather than a soft brown blur.
-            g = glm::smoothstep(0.24f, 0.78f, g);
-            glm::vec3 color = glm::mix(darkWood, lightWood, g) * plankTone;
-            color = glm::mix(color, color * glm::vec3(1.06f, 0.96f, 0.86f), plankHue * 0.6f);
-
-            // Knots: up to two candidate spots per plank, each present about
-            // half the time -- a dark core with faint growth rings, and the
-            // surrounding grain darkened slightly like wood around a knot.
-            for (int k = 0; k < 2; ++k) {
-                if (hash(plank * 67 + k * 131, 9) > 0.5f) continue;
-                float ku = 0.14f + hash(plank * 53 + k * 101, 5) * 0.72f;
-                float kv = 0.28f + hash(plank * 91 + k * 163, 3) * 0.44f;
-                // u compressed so the knot stays roundish in texel space
-                // despite the plank being 4x wider than tall.
-                float dist =
-                    glm::length(glm::vec2((u - ku) * static_cast<float>(kPlankCount), vv - kv)) /
-                    0.17f;
-                if (dist >= 1.8f) continue;
-                float rings = 0.5f + 0.5f * std::sin(dist * 8.0f + ku * 40.0f);
-                float knotMask = 1.0f - glm::smoothstep(0.55f, 1.15f, dist);
-                glm::vec3 knotColor = glm::mix(darkWood * 0.5f, darkWood * 0.95f, rings);
-                color = glm::mix(color, knotColor, knotMask);
-                color = glm::mix(color, seamColor, 1.0f - glm::smoothstep(0.0f, 0.3f, dist));
-                // Faint halo of compressed grain just outside the knot.
-                float halo = glm::smoothstep(1.0f, 1.25f, dist) *
-                             (1.0f - glm::smoothstep(1.25f, 1.8f, dist));
-                color *= 1.0f - halo * 0.12f;
+            glm::vec3 colour;
+            float height, shade = 1.0f;
+            if (upright || rail) {
+                const Wood w = upright ? wood(v, edgeU, u < 0.5f ? 101 : 102) : wood(u, edgeV, v < 0.5f ? 103 : 104);
+                colour = w.colour * 0.92f;
+                height = kFrameHeight + w.height;
+                // Where a rail meets an upright, and the batten's inner edge.
+                const float joint = upright ? 1.0f : std::abs(edgeU - kFrame);
+                const float inner = kFrame - (upright ? edgeU : edgeV) + ragged;
+                const float seam = 1.0f - glm::smoothstep(0.0015f, 0.0045f, joint);
+                height -= seam * 0.010f + (1.0f - glm::smoothstep(0.0f, 0.006f, inner)) * 0.006f;
+                shade *= 1.0f - 0.65f * seam;
+            } else {
+                const float across = v - float(board) / kBoards;
+                const Wood w = wood(u, across, board);
+                const float toGap = std::min(across, 1.0f / kBoards - across) + ragged;
+                colour = w.colour;
+                height = w.height + 0.0035f * hash(board, 61);  // no two boards lie quite level
+                const float gap = 1.0f - glm::smoothstep(kGap * 0.45f, kGap, toGap);
+                height -= gap * kGapDepth + (1.0f - glm::smoothstep(kGap, kGap + 0.010f, toGap)) * 0.0025f;
+                // Little light gets into the gaps or under the battens.
+                shade *= (1.0f - 0.90f * gap) * glm::mix(0.72f, 1.0f, glm::smoothstep(kGap, kGap + 0.022f, toGap));
+                const float under = std::min(edgeU, edgeV) - kFrame;
+                shade *= glm::mix(0.45f, 1.0f, glm::smoothstep(0.0f, 0.030f, under));
             }
+            // Corners and edges are knocked round and rubbed pale.
+            const float edge = std::min(edgeU, edgeV) + ragged * 1.5f;
+            const float rounded = 1.0f - glm::smoothstep(0.0f, 0.016f, edge);
+            height -= rounded * rounded * 0.010f;
+            colour = glm::mix(colour, pale * 1.12f, rounded * 0.55f);
+            // Splashed and damp towards the bottom.
+            colour *= glm::mix(glm::vec3(1.0f), glm::vec3(0.66f, 0.60f, 0.52f),
+                               glm::smoothstep(0.70f, 1.02f, v + (fbm(u * 7.0f + 3.0f, v * 7.0f, 3) - 0.5f) * 0.35f));
 
-            // Darken toward each plank boundary, with a thin catch-light just
-            // above the seam so the boards read as separate slats with real
-            // thickness instead of painted-on lines.
-            float plankV = v * static_cast<float>(kPlankCount);
-            float distToSeam = std::abs(plankV - std::round(plankV));
-            float seamDarken = 1.0f - glm::smoothstep(0.0f, kSeamHalfWidth, distToSeam);
-            float bevel = glm::smoothstep(kSeamHalfWidth, kSeamHalfWidth * 2.4f, distToSeam) *
-                          (1.0f - glm::smoothstep(kSeamHalfWidth * 2.4f, kSeamHalfWidth * 5.0f,
-                                                  distToSeam));
-            color = glm::mix(color, seamColor, seamDarken);
-            color *= 1.0f + bevel * 0.14f;
-
-            // Perimeter frame: its own slightly darker boards with grain
-            // running around the face (v-major), separated from the field
-            // planks by a shadow line at the inner frame edge.
-            float edgeDist = std::min({u, 1.0f - u, v, 1.0f - v});
-            float frameMask = 1.0f - glm::smoothstep(kBorderWidth * 0.9f, kBorderWidth, edgeDist);
-            float frameGrain = glm::smoothstep(
-                0.2f, 0.8f, fbm(v * 3.2f + 51.7f, u * 24.0f, 3));
-            glm::vec3 frameColor = glm::mix(darkWood, lightWood, frameGrain) * 0.72f;
-            color = glm::mix(color, frameColor, frameMask * 0.9f);
-            float frameLine =
-                1.0f - glm::smoothstep(0.004f, 0.014f, std::abs(edgeDist - kBorderWidth));
-            color = glm::mix(color, seamColor, frameLine * 0.65f);
-
-            // Nail heads pinning the frame: one near each corner and one at
-            // each edge midpoint, a small dark disc with an off-centre
-            // highlight so it reads as a domed head catching the light.
-            const glm::vec2 nailPositions[8] = {
-                {0.028f, 0.028f}, {0.5f, 0.028f}, {0.972f, 0.028f}, {0.028f, 0.5f},
-                {0.972f, 0.5f},   {0.028f, 0.972f}, {0.5f, 0.972f}, {0.972f, 0.972f},
-            };
-            for (const glm::vec2& nail : nailPositions) {
-                glm::vec2 d(u - nail.x, v - nail.y);
-                float dist = glm::length(d);
-                float mask = 1.0f - glm::smoothstep(0.008f, 0.014f, dist);
-                if (mask <= 0.0f) continue;
-                color = glm::mix(color, nailColor, mask);
-                float highlight =
-                    1.0f - glm::smoothstep(0.0f, 0.006f, glm::length(d + glm::vec2(0.004f)));
-                color += glm::vec3(0.22f) * highlight;
-            }
-
-            size_t idx = (static_cast<size_t>(y) * size + x) * 4;
-            pixels[idx + 0] = static_cast<uint8_t>(glm::clamp(color.r, 0.0f, 1.0f) * 255.0f);
-            pixels[idx + 1] = static_cast<uint8_t>(glm::clamp(color.g, 0.0f, 1.0f) * 255.0f);
-            pixels[idx + 2] = static_cast<uint8_t>(glm::clamp(color.b, 0.0f, 1.0f) * 255.0f);
-            pixels[idx + 3] = 255;
+            float roughness = 0.82f, metalness = 0.0f;
+            // Two nails through each upright into every board, and rust below them.
+            for (int side = 0; side < 2; ++side)
+                for (int n = 0; n < kBoards * 2; ++n) {
+                    const glm::vec2 nail((side ? 1.0f - kFrame * 0.5f : kFrame * 0.5f) + (hash(n, side + 31) - 0.5f) * 0.022f,
+                                         (n + 0.5f + (hash(n, side + 53) - 0.5f) * 0.25f) / (kBoards * 2));
+                    const glm::vec2 d(u - nail.x, v - nail.y);
+                    const float r = glm::length(d) / 0.0085f;
+                    if (d.y > 0.0f && d.y < 0.06f && std::abs(d.x) < 0.006f) {
+                        const float run = (1.0f - d.y / 0.06f) * (1.0f - std::abs(d.x) / 0.006f);
+                        colour = glm::mix(colour, glm::vec3(0.16f, 0.065f, 0.025f), run * 0.55f);
+                    }
+                    if (r > 1.7f) continue;
+                    const float head = 1.0f - glm::smoothstep(0.85f, 1.0f, r);
+                    height += head * 0.0035f * std::sqrt(std::max(0.0f, 1.0f - r * r * 0.8f)) -
+                              (1.0f - head) * (1.0f - glm::smoothstep(1.0f, 1.7f, r)) * 0.003f;
+                    colour = glm::mix(colour, glm::vec3(0.20f, 0.185f, 0.17f), head);
+                    shade *= glm::mix(0.55f, 1.0f, std::max(head, glm::smoothstep(1.0f, 1.7f, r)));
+                    roughness = glm::mix(roughness, 0.42f, head);
+                    metalness = std::max(metalness, 0.8f * head);
+                }
+            colour *= shade;
+            for (int c = 0; c < 3; ++c) maps.colour[index * 4 + c] = SurfaceMap::byte(colour[c]);
+            maps.colour[index * 4 + 3] = 255;
+            surface[index] = {height, roughness, metalness};
         }
     }
-    return pixels;
+    maps.surface = SurfaceMap::pack(surface, int(size), /*repeat=*/false);
+    return maps;
 }
 
 namespace {

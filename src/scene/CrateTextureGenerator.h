@@ -7,17 +7,19 @@
 
 #include "PowerUp.h"
 
-// Procedurally generates a wooden-crate RGBA8 texture -- wood grain plus a
-// few dark horizontal plank seams and a darkened border, so a textured cube
-// reads as an actual crate rather than a flat-colored box. Unlike the other
+// Paints a wooden crate: sawn boards with gaps between them, held by battens
+// nailed round the edge, and the relief to match. Unlike the other
 // generators, this one is mapped exactly once per cube face (see
 // Mesh::cube's UV) rather than tiled across a repeating surface, so it
 // doesn't need seamlessly-tileable noise -- CLAMP addressing is used
 // instead of REPEAT.
 class CrateTextureGenerator {
 public:
-    static std::vector<uint8_t> generate(uint32_t size);
-    // Copies `base` (a generate() result of the same `size`) and spray-
+    struct Maps {
+        std::vector<uint8_t> colour, surface;  // RGBA8; see SurfaceMap for the second
+    };
+    static Maps generate(uint32_t size);
+    // Copies `base` (the colour of a generate() result of the same `size`) and spray-
     // stencils the power-up's icon over the middle of it, in that power-up's
     // own paint colour, so a crate shows what it holds before it's collected.
     // Since Mesh::cube maps the texture once per face, the icon lands on

@@ -20,7 +20,7 @@ front armour, six crate power-ups, three AI tiers, replayable matches, menus, HU
 plus free roam. An eroded terrain generator with lakes, material fields and
 playable spawns. PBR shading, linear HDR, TAA with upsampling, ray-traced or
 mapped shadows, and an experimental one-bounce GI module. The Debug build is clean
-and all 39 tests pass. Land and hazy hills continue past the play area
+and all 44 tests pass. Land and hazy hills continue past the play area
 (`TerrainSurround`; drawn only, with no collision or ray tracing). The ground blends
 turf, meadow, mud, soil, gravel and rock by height (`GroundMaterials`), from pictures
 in `assets/ground` made by an image model and prepared by `prepare_ground_textures`. Within
@@ -67,7 +67,7 @@ scale, Arc A370M, 26 December. GPU ms per frame:
 ## Suggested order
 
 1. **P1** - report the driver regression.
-2. **R1-R3** - TAA quality, surface textures and environment light.
+2. **R1, R3** - TAA quality and environment light.
 3. **T4-T7** - landform character, rock, water and scenery.
 4. Everything else, by appetite.
 
@@ -116,7 +116,6 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 | ID | Item | Size | Tier | Source |
 | --- | --- | --- | --- | --- |
 | R1 | **Better TAA upsampling.** Jitter-aware reconstruction, sharper history sampling and variance clipping. Consider FSR if its native Linux path and licence suit. | M | Base | carried |
-| R2 | **Per-pixel surface textures.** Normal, roughness and metal maps for tank, rock, bark and crates instead of one value per material. | M | Base | carried |
 | R3 | **Directional environment light.** Filtered sky reflections by roughness, replacing the flat fill, so metal and wet ground read properly. | M | Base | carried |
 | R4 | **Grounded effects.** Dust, smoke and explosions that soften where they meet the ground, take light and match the surface below. | M | Base | carried |
 | R5 | Restrained bloom and colour grading. Fixed exposure stays the reference. | S | Base | carried |
@@ -216,8 +215,12 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 - **Ray queries in `basic.frag` are expensive even when never executed.** Adding
   one behind a branch doubled fragment cost in September. Measure every addition.
 - **Material slots are nearly full:** 37 of 40 descriptor sets were in use in
-  September. R2 will need the pool enlarged, or shared texture arrays bound once per
-  frame, as the ground materials do.
+  September. More kinds of material will need the pool enlarged, or shared texture arrays
+  bound once per frame, as the ground materials do.
+- **Crates, bark and the tank have surface maps** (`SurfaceMap`: slopes, roughness and
+  metal) in the second texture of their material set. Anything else drawn as a prop
+  must be given `noSurfaceTexture_`, or its colours are read as slopes. The tank's
+  roughness is relative and its last channel is worn paint (`TankWearMaps`).
 - **The HUD stays at native resolution** and readable through renderer changes.
 - Range comes from shot power, not gun elevation. High elevation with high power
   leaves the map by design.
