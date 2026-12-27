@@ -4460,8 +4460,9 @@ void Application::drawFrame() {
     // pixel grid, which is what lets TAA reconstruct output pixels between
     // them when renderScale_ < 1.
     const VkExtent2D sceneExtent = swapchain_->renderExtent();
-    glm::vec2 jitterNDC = (haltonJitter(frameCounter_) - glm::vec2(0.5f)) *
-                          glm::vec2(2.0f / sceneExtent.width, 2.0f / sceneExtent.height);
+    // Without TAA nothing averages the offsets out, so the picture would shake.
+    const glm::vec2 jitter = taaEnabled_ ? haltonJitter(frameCounter_) - glm::vec2(0.5f) : glm::vec2(0.0f);
+    const glm::vec2 jitterNDC = jitter * glm::vec2(2.0f / sceneExtent.width, 2.0f / sceneExtent.height);
     jitteredProj[2][0] += jitterNDC.x;
     jitteredProj[2][1] += jitterNDC.y;
     ubo.proj = jitteredProj;
@@ -5846,7 +5847,8 @@ void Application::drawFrame() {
     vkCmdBeginRendering(frame.commandBuffer, &taaRenderingInfo);
     vkCmdSetViewport(frame.commandBuffer, 0, 1, &taaViewport);
     vkCmdSetScissor(frame.commandBuffer, 0, 1, &scissor);
-    taaBlendPass_->render(frame.commandBuffer, currentFrame_, taaHistoryValid, taaEnabled_);
+    taaBlendPass_->render(frame.commandBuffer, currentFrame_, taaHistoryValid, taaEnabled_,
+                          glm::vec2(-jitter.x, jitter.y));
     vkCmdEndRendering(frame.commandBuffer);
 
     // taaHistory_'s freshly-written slot needs to move from attachment-write

@@ -49,9 +49,8 @@ vec3 acesFilmicTonemap(vec3 x) {
 const float kVelocityDebugScale = 150.0;
 
 // Contrast-adaptive sharpening (AMD CAS-style), applied to the tonemapped
-// result. The TAA blend upstream keeps its own small fixed unsharp mask,
-// but its history resampling still leaves surfaces like the tank's camo
-// noticeably soft. CAS scales its kernel weight by inverse local contrast
+// result. The TAA blend upstream does not sharpen, and averaging leaves
+// surfaces like the tank's camo a little soft. CAS scales its kernel weight by inverse local contrast
 // -- soft, low-contrast regions get the most sharpening while
 // already-contrasty edges get little, which is what avoids the halos a
 // fixed-strength unsharp mask produces at this strength. Runs on

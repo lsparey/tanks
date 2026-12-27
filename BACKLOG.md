@@ -67,9 +67,8 @@ scale, Arc A370M, 26 December. GPU ms per frame:
 ## Suggested order
 
 1. **P1** - report the driver regression.
-2. **R1** - TAA quality.
-3. **T4-T7** - landform character, rock, water and scenery.
-4. Everything else, by appetite.
+2. **T4-T7** - landform character, rock, water and scenery.
+3. Everything else, by appetite.
 
 Material code now goes behind a `kSurface` branch in `basic.frag`, so one material's
 cost no longer lands on the others. Never give a trace its own ray query object.
@@ -115,7 +114,6 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 
 | ID | Item | Size | Tier | Source |
 | --- | --- | --- | --- | --- |
-| R1 | **Better TAA upsampling.** Jitter-aware reconstruction, sharper history sampling and variance clipping. Consider FSR if its native Linux path and licence suit. | M | Base | carried |
 | R4 | **Grounded effects.** Dust, smoke and explosions that soften where they meet the ground, take light and match the surface below. | M | Base | carried |
 | R5 | Restrained bloom and colour grading. Fixed exposure stays the reference. | S | Base | carried |
 | R6 | Tank dirt and mud that build up from the ground driven over. | M | Base | carried |

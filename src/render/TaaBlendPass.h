@@ -2,22 +2,20 @@
 
 #include <array>
 
+#include <glm/vec2.hpp>
+
 #include "CommandContext.h"
 #include "VulkanContext.h"
 
-// Basic temporal anti-aliasing resolve: blends the current frame's linear
-// HDR color (see ResolveTarget/HdrTarget) with a reprojected, neighborhood-
-// clamped sample of last frame's blended result (see HistoryBuffer), using
-// the resolved velocity buffer to find the reprojection UV. Writes this
+// Temporal anti-aliasing and upsampling: blends the current frame's linear
+// HDR color (see ResolveTarget/HdrTarget) into last frame's result (see
+// HistoryBuffer), found through the resolved velocity buffer. Writes this
 // frame's blended result into the *other* ping-pong slot of that same
 // HistoryBuffer, for TonemapPass to read and for next frame's blend to read
-// as history in turn.
+// as history in turn. taa_blend.frag describes the filter itself.
 //
-// Deliberately simple: a fixed history blend weight and a 4-tap (not 3x3)
-// neighborhood clamp, no variance clipping or motion-blurred neighborhoods
-// -- see PLAN.md's "Linear HDR and temporal image stability" for why.
 // Self-contained pipeline/layout, the same shape as TonemapPass, plus a
-// third sampled input (history) and a second push-constant flag.
+// third sampled input (history) and its own push constants.
 class TaaBlendPass {
 public:
     TaaBlendPass(VulkanContext& ctx, VkFormat colorFormat, VkFormat depthFormat);
@@ -42,7 +40,10 @@ public:
     // frame's history *read* slot view.
     void updateHistoryDescriptor(size_t frameIndex, VkImageView historyView,
                                  VkSampler historySampler);
-    void render(VkCommandBuffer cmd, size_t frameIndex, bool historyValid, bool taaEnabled);
+    // jitter: how far this frame's picture is shifted, in rendered pixels,
+    // right and down.
+    void render(VkCommandBuffer cmd, size_t frameIndex, bool historyValid, bool taaEnabled,
+                glm::vec2 jitter);
 
 private:
     VulkanContext& ctx_;

@@ -37,6 +37,7 @@ VkShaderModule loadShaderModule(VkDevice device, const char* relativePath) {
 struct PushConstants {
     float historyValid;
     float taaEnabled;
+    glm::vec2 jitter;
 };
 
 }  // namespace
@@ -238,11 +239,11 @@ void TaaBlendPass::updateHistoryDescriptor(size_t frameIndex, VkImageView histor
 }
 
 void TaaBlendPass::render(VkCommandBuffer cmd, size_t frameIndex, bool historyValid,
-                          bool taaEnabled) {
+                          bool taaEnabled, glm::vec2 jitter) {
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1,
                              &descriptorSets_[frameIndex], 0, nullptr);
-    PushConstants pc{historyValid ? 1.0f : 0.0f, taaEnabled ? 1.0f : 0.0f};
+    PushConstants pc{historyValid ? 1.0f : 0.0f, taaEnabled ? 1.0f : 0.0f, jitter};
     vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), &pc);
     vkCmdDraw(cmd, 3, 1, 0, 0);
     ++DrawStatistics::calls;
