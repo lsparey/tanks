@@ -924,6 +924,14 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
             distantTreeBarkMeshes_.push_back(upload(geometry.distantBark));
             treeFoliageMeshes_.push_back(upload(geometry.foliage.mesh));
             treeFoliageMeshes_.back()->uploadPositions(*context_, *commands_, geometry.foliage.mesh.vertices);
+            LeafVolume& leaves = leafVolumes_.emplace_back();
+            for (const auto& bough : geometry.foliage.groups) {
+                const auto& near = bough.levels[0];
+                const auto& mesh = geometry.foliage.mesh;
+                for (uint32_t j = near.firstIndex; j + 2 < near.firstIndex + near.indexCount; j += 3)
+                    leaves.addTriangle(mesh.vertices[mesh.indices[j]].position, mesh.vertices[mesh.indices[j + 1]].position,
+                                       mesh.vertices[mesh.indices[j + 2]].position);
+            }
             treeFoliageGroups_.push_back(std::move(geometry.foliage.groups));
             treeLeafProxyMeshes_.push_back(upload(geometry.proxy));
             treeLeafShadowMeshes_.push_back(upload(geometry.leafShadow));
@@ -1261,6 +1269,7 @@ void Application::cleanup() noexcept {
     mediumTreeBarkMeshes_.clear();
     treeFoliageMeshes_.clear();
     treeFoliageGroups_.clear();
+    leafVolumes_.clear();
     treeShadowBounds_.clear();
     treeBarkMeshes_.clear();
     shrubMeshes_.clear();
@@ -1689,7 +1698,7 @@ void Application::mainLoop() {
         glm::vec3 rawDesiredEye, rawDesiredFront;
         switch (desiredCameraTarget) {
             case AwayCameraTarget::OpponentTank:
-                camera_.followTarget(opponentTank_->position(), opponentTank_->forward());
+                followTank(*opponentTank_, false, deltaTime);
                 rawDesiredEye = camera_.position();
                 rawDesiredFront = camera_.front();
                 break;
@@ -1700,20 +1709,18 @@ void Application::mainLoop() {
                                                  : opponentTank_->forward();
                 camera_.followTarget(shell.position, travelDirection);
                 rawDesiredEye = camera_.position();
+                rawDesiredEye.y = std::max(rawDesiredEye.y, terrain_->heightAt(rawDesiredEye.x, rawDesiredEye.z) + ChaseCamera::kGroundClearance);
                 rawDesiredFront = camera_.front();
                 break;
             }
             case AwayCameraTarget::None:
                 switch (cameraMode_) {
                     case CameraMode::HullFollow:
-                        camera_.followTarget(tank_->position(), tank_->forward());
+                        followTank(*tank_, false, deltaTime);
                         break;
-                    case CameraMode::TurretAim: {
-                        glm::vec3 aimPoint = tank_->muzzleWorldPosition() +
-                                             tank_->aimDirection() * kAimProjectionDistance;
-                        camera_.followAimTarget(tank_->position(), aimPoint);
+                    case CameraMode::TurretAim:
+                        followTank(*tank_, true, deltaTime);
                         break;
-                    }
                     case CameraMode::Free:
                         if (!cameraTransitioning_ && !pauseMenuOpen_) camera_.update(*input_, deltaTime);
                         break;
@@ -3498,6 +3505,7 @@ void Application::restartMatch() {
     projectiles_.clear();
     boxes_.clear();
     collapses_.clear();
+    chaseCamera_.reset();
     particles_.clear();  // a wreck's smoke would hang over the new match
     spawnBoxes();
     for (auto& hedge : hedges_) hedge.crushed = 0.0f, hedge.crushing = false;
@@ -3562,6 +3570,70 @@ void Application::buildAccelerationStructures() {
     std::cout << "Ray tracing scene ready: " << initialInstances.size()
               << " initial instances (capacity " << SceneAccelerationStructure::kMaxInstances << ")"
               << std::endl;
+}
+
+void Application::followTank(const Tank& tank, bool alongGun, float deltaTime) {
+    const int view = (&tank == tank_.get() ? 0 : 2) + alongGun;
+    if (view != chaseView_) chaseCamera_.reset();
+    chaseView_ = view;
+
+    const glm::vec3 target = tank.position();
+    const glm::vec3 aimPoint = tank.muzzleWorldPosition() + tank.aimDirection() * kAimProjectionDistance;
+    glm::vec3 back = -tank.forward();
+    if (alongGun) back = -glm::normalize(glm::vec3(aimPoint.x - target.x, 0.0f, aimPoint.z - target.z) + glm::vec3(1e-5f, 0, 0));
+    const ChaseCamera::Place usual = alongGun ? ChaseCamera::Place{5.8f, 2.8f} : ChaseCamera::Place{8.0f, 3.5f};
+
+    // Only what is near enough to matter.
+    const float reach = usual.distance + 1.0f;
+    struct NearTree { glm::mat4 toLocal; float scale; const LeafVolume* leaves; };
+    std::vector<NearTree> trees;
+    struct Ball { glm::vec3 centre; float radius; };
+    std::vector<Ball> rocks;
+    std::vector<const TreeInstance*> trunks;
+    std::vector<const Hedgerows::Piece*> hedges;
+    for (const auto& tree : trees_)
+        if (glm::distance(tree.position, target) < reach + LeafVolume::reach() * tree.scale)
+            trees.push_back({glm::inverse(tree.worldMatrix()), tree.scale, &leafVolumes_[tree.meshVariant]}), trunks.push_back(&tree);
+    for (const auto& piece : hedges_)
+        if (glm::distance(piece.position, target) < reach + Hedgerows::kSpacing) hedges.push_back(&piece);
+    for (const auto& rock : rocks_)
+        if (rock.scale > 0.6f && glm::distance(rock.position, target) < reach + rock.scale)
+            rocks.push_back({rock.position + glm::vec3(0.0f, 0.4f * rock.scale, 0.0f), 0.85f * rock.scale});
+    const ChaseCamera::Surroundings world{
+        [&](float x, float z) {
+            const float ground = terrain_->heightAt(x, z);
+            const auto water = waterLevelAt(x, z);
+            return water ? std::max(ground, *water) : ground;
+        },
+        [&](glm::vec3 point) {
+            float leaf = 0;
+            // Scaling a tree spreads the same leaves over more room.
+            for (const auto& tree : trees) leaf += tree.leaves->at(glm::vec3(tree.toLocal * glm::vec4(point, 1))) / tree.scale;
+            for (const auto* piece : hedges) {
+                const glm::vec3 from = point - piece->position;
+                const float along = glm::dot(from, piece->along);
+                if (std::abs(along) < 0.55f * Hedgerows::kSpacing && glm::length(from - piece->along * along - glm::vec3(0, from.y, 0)) < Hedgerows::kHalfWidth &&
+                    from.y < 1.1f * piece->height * (1.0f - piece->crushed))
+                    leaf += 8.0f;
+            }
+            return leaf;
+        },
+        [&](glm::vec3 from, glm::vec3 to) {
+            float hidden = 0.0f;
+            for (const auto& rock : rocks)
+                if (CollisionSystem::segmentIntersectsSphere(from, to, rock.centre, rock.radius)) return 1.0f;
+            for (const auto* tree : trunks) {
+                const glm::vec2 a(from.x, from.z), along = glm::vec2(to.x, to.z) - a, centre(tree->position.x, tree->position.z);
+                const float t = glm::clamp(glm::dot(centre - a, along) / std::max(glm::dot(along, along), 1e-6f), 0.0f, 1.0f);
+                if (glm::distance(a + along * t, centre) < 0.2f * tree->scale + 0.1f && glm::mix(from.y, to.y, t) < tree->position.y + 3.0f * tree->scale) hidden = 0.12f;
+            }
+            for (const auto& box : boxes_)
+                if (box.alive && CollisionSystem::segmentIntersectsAABB(from, to, box.aabbMin(), box.aabbMax())) return 1.0f;
+            return hidden;
+        }};
+    const ChaseCamera::Place place = chaseCamera_.update(world, target, back, usual, alongGun ? 2.2f : 1.2f, deltaTime);
+    if (alongGun) camera_.followAimTarget(target, aimPoint, place.distance, place.height);
+    else camera_.followTarget(target, tank.forward(), place.distance, place.height);
 }
 
 TankWreck::Hull Application::wreckHull(CombatantId id) const {

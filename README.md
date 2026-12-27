@@ -519,6 +519,14 @@ GPU time, with at most two 8-bit colour levels of image difference outside the
 HUD. See [the filter measurements](docs/archive/FOLIAGE_FILTER_PERFORMANCE.md).
 See [the redesign and validation notes](docs/archive/SHADOW_REDESIGN.md).
 
+## Following camera
+
+The camera behind the tank or along its gun (`ChaseCamera`) normally keeps a fixed
+distance and height. When leaves, trunks, rocks, crates, the hedge or rising ground
+are in the way it moves closer, dips under branches or climbs, then eases back.
+`LeafVolume` records roughly where each kind of tree has leaves, for this purpose.
+The gun view never drops low enough for the turret to cover the sight.
+
 ## Automated screenshot capture
 
 Fire, smoke, dust and spray are soft particles (`WeaponEffects` decides what is

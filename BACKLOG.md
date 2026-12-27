@@ -122,7 +122,6 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 | R12 | Ray-traced tree shadows that sway with the trees, and a check for grain in motion. | M | High | carried |
 | R13 | **Full GI mode.** Extend the `--gi` module with denoising and textured hits. Do not strip it. | L | High | carried |
 | R14 | Cached light probes, if indirect light still looks wrong on base hardware. | L | Base | carried |
-| R15 | Camera fixes where new landforms cause clipping. | S | Base | carried |
 | R16 | Time of day, weather and volumetric fog. | L | High | carried |
 
 ## Gameplay and audio

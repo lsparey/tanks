@@ -51,6 +51,8 @@
 #include "../scene/WaterRipple.h"
 #include "../scene/WaterWake.h"
 #include "../scene/TankWreck.h"
+#include "../scene/ChaseCamera.h"
+#include "../scene/LeafVolume.h"
 #include "../scene/CrateCollapse.h"
 #include "../scene/WeaponEffects.h"
 #include "../scene/Tank.h"
@@ -423,6 +425,9 @@ private:
     std::vector<WaterRipple> waterRipples_;
     std::array<WaterWake, 2> wakes_;  // player, opponent
     std::array<TankWreck, 2> wrecks_;
+    ChaseCamera chaseCamera_;
+    int chaseView_ = -1;  // what it last followed; a different view starts afresh
+    std::vector<LeafVolume> leafVolumes_;  // by tree variant
     float wreckFlamesDue_ = 0, wreckSmokeDue_ = 0;
     std::vector<CrateCollapse> collapses_;
     WeaponEffects::Particles particles_;
@@ -755,6 +760,9 @@ private:
     void buildAccelerationStructures();
     TankWreck::Hull wreckHull(CombatantId id) const;
     void updateWrecks(float deltaTime);
+    // Points camera_ at the tank from behind it, or along its gun, from wherever
+    // is clear.
+    void followTank(const Tank& tank, bool alongGun, float deltaTime);
     void appendTankRayInstances(CombatantId id,
                                 std::vector<AccelerationStructure::Instance>& instances);
     std::vector<AccelerationStructure::Instance> gatherRayTracingInstances();

@@ -195,6 +195,7 @@ add_executable(tanks
     src/scene/TrackTextureGenerator.cpp
     src/scene/WaterGenerator.cpp
     src/scene/WeaponEffects.cpp
+    src/scene/ChaseCamera.cpp
     src/scene/BoundaryGenerator.cpp
     src/scene/BoundaryTextureGenerator.cpp
     src/scene/CloudTextureGenerator.cpp
@@ -324,6 +325,10 @@ if(BUILD_TESTING)
     target_compile_definitions(running_gear_test PRIVATE ASSET_ROOT="${CMAKE_SOURCE_DIR}")
     target_link_libraries(running_gear_test PRIVATE glm::glm Vulkan::Vulkan assimp::assimp)
     add_test(NAME running_gear COMMAND running_gear_test)
+    add_executable(chase_camera_test tests/ChaseCameraTest.cpp src/scene/ChaseCamera.cpp)
+    target_include_directories(chase_camera_test PRIVATE src)
+    target_link_libraries(chase_camera_test PRIVATE glm::glm)
+    add_test(NAME chase_camera COMMAND chase_camera_test)
     add_executable(weapon_effects_test tests/WeaponEffectsTest.cpp src/scene/WeaponEffects.cpp)
     target_include_directories(weapon_effects_test PRIVATE src)
     target_link_libraries(weapon_effects_test PRIVATE glm::glm)
