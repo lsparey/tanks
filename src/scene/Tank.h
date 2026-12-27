@@ -114,6 +114,7 @@ public:
 
     glm::vec3 position() const { return position_; }
     glm::vec3 forward() const { return forward_; }
+    glm::vec3 up() const { return up_; }
     // Distance in the XZ plane from a point to the hull's own movement-
     // collision capsule surface -- 0 if the point is inside it (a direct
     // hit), growing outward otherwise. Reuses simulateMovement's exact

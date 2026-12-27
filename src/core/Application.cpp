@@ -1653,19 +1653,7 @@ void Application::mainLoop() {
 
         updateProjectilesAndCollisions(deltaTime);
 
-        // A destroyed tank keeps smoldering -- reuses the existing puff
-        // system rather than a new effect type; throttled to roughly every
-        // 0.6s rather than every frame.
-        if (matchEnabled_ && frameCounter_ % 36 == 0) {
-            // Above the hull deck, not at the tank's ground-reference
-            // position -- spawning at the base put the puff low enough to
-            // read as occluded by the tilted hull itself from most camera
-            // angles.
-            if (!matchState_.combatant(CombatantId::Player).alive)
-                WeaponEffects::wreckSmoke(particles_, tank_->position() + glm::vec3(0.0f, tank_->height() * 0.8f, 0.0f), effectsRng_);
-            if (hasOpponent_ && !matchState_.combatant(CombatantId::Opponent).alive)
-                WeaponEffects::wreckSmoke(particles_, opponentTank_->position() + glm::vec3(0.0f, opponentTank_->height() * 0.8f, 0.0f), effectsRng_);
-        }
+        updateWrecks(deltaTime);
 
         // Turn camera: during the opponent's turn, override cameraMode_'s
         // own view to follow the opponent tank, then its fired shell, and
@@ -3510,6 +3498,7 @@ void Application::restartMatch() {
     projectiles_.clear();
     boxes_.clear();
     collapses_.clear();
+    particles_.clear();  // a wreck's smoke would hang over the new match
     spawnBoxes();
     for (auto& hedge : hedges_) hedge.crushed = 0.0f, hedge.crushing = false;
     matchStartFrame_ = frameCounter_;
@@ -3575,32 +3564,53 @@ void Application::buildAccelerationStructures() {
               << std::endl;
 }
 
-// A destroyed tank keels over: every part turns together about the hull's own
-// position. Tilting reads as "wrecked" at once, where dulling its highlights
-// could not be seen. Drawing and ray tracing must both use this, or the wreck
-// is shadowed by an upright copy of itself. Identity while the tank is alive.
-glm::mat4 Application::wreckPose(CombatantId id) const {
-    const bool player = id == CombatantId::Player;
-    if (!matchEnabled_ || matchState_.combatant(id).alive || (!player && !hasOpponent_)) return glm::mat4(1.0f);
-    const glm::vec3 pivot = (player ? *tank_ : *opponentTank_).position();
-    return glm::translate(glm::mat4(1.0f), pivot) *
-           glm::rotate(glm::mat4(1.0f), glm::radians(10.0f), glm::vec3(1.0f, 0.0f, 0.3f)) *
-           glm::translate(glm::mat4(1.0f), -pivot);
+TankWreck::Hull Application::wreckHull(CombatantId id) const {
+    const Tank& tank = id == CombatantId::Player ? *tank_ : *opponentTank_;
+    return {tank.position(), tank.up(), tank.forward(), {tank.hullWidth(), tank.height(), tank.hullLength()}};
+}
+
+// Only one tank can be destroyed in a match, since that ends it.
+void Application::updateWrecks(float deltaTime) {
+    for (CombatantId id : {CombatantId::Player, CombatantId::Opponent}) {
+        if (id == CombatantId::Opponent && !hasOpponent_) continue;
+        TankWreck& wreck = wrecks_[static_cast<size_t>(id)];
+        const bool blast = wreck.update(!matchEnabled_ || matchState_.combatant(id).alive, deltaTime);
+        if (!wreck.wrecked()) continue;
+        const TankWreck::Hull hull = wreckHull(id);
+        const glm::vec3 ring = wreck.seat(hull, {0.08f, 0.62f, 0.05f}), deck = wreck.seat(hull, {0.0f, 0.62f, -0.30f});
+        if (blast) {
+            spawnExplosion(ring, WeaponEffects::Burst::Hard);
+            WeaponEffects::cookOff(particles_, ring, hull.up, effectsRng_);
+        }
+        const float fire = wreck.fire();
+        const glm::vec3 seats[] = {deck, ring, deck, wreck.seat(hull, {0.42f, 0.35f, 0.12f})};
+        const float sizes[] = {1.0f, 0.9f, 0.8f, 0.6f};
+        for (wreckFlamesDue_ += deltaTime * 44.0f * (0.4f + 0.6f * fire); wreckFlamesDue_ >= 1; wreckFlamesDue_ -= 1) {
+            const int seat = std::uniform_int_distribution<int>(0, 3)(effectsRng_);
+            WeaponEffects::wreckFlame(particles_, seats[seat], sizes[seat] * (0.35f + 0.65f * fire), effectsRng_);
+        }
+        for (wreckSmokeDue_ += deltaTime * 8.0f; wreckSmokeDue_ >= 1; wreckSmokeDue_ -= 1)
+            WeaponEffects::wreckSmoke(particles_, glm::mix(deck, ring, 0.4f) + hull.up * 0.7f, 0.6f + 0.4f * fire, effectsRng_);
+    }
 }
 
 // Shared by gatherRayTracingInstances() for both the player and opponent
 // tank -- kept as one function rather than duplicated inline so the two
 // call sites can't silently drift (each tank's static BLAS + gear batches
 // contribute the same fixed small instance set).
-void Application::appendTankRayInstances(const Tank& tank, const glm::mat4& pose,
-                                         std::vector<AccelerationStructure::Instance>& instances) {
-    for (const auto& part : tank.drawParts()) {
-        instances.push_back({part.blasAddress, pose * part.worldMatrix});
-    }
+void Application::appendTankRayInstances(CombatantId id, std::vector<AccelerationStructure::Instance>& instances) {
+    const Tank& tank = id == CombatantId::Player ? *tank_ : *opponentTank_;
+    // A wreck's parts must be posed here as they are drawn, or it is shadowed by
+    // an intact copy of itself.
+    const TankWreck& wreck = wrecks_[static_cast<size_t>(id)];
+    const TankWreck::Hull place = wreckHull(id);
+    const glm::mat4 hull = wreck.hullPose(place), turret = wreck.turretPose(place);
+    for (const auto& part : tank.drawParts())
+        instances.push_back({part.blasAddress, (part.poseGroup == Tank::PoseGroup::Hull ? hull : turret) * part.worldMatrix});
     const auto gearTransforms = tank.gearTransforms();
     for (size_t i = 0; i < gearTransforms.size(); ++i)
         for (const auto& transform : gearTransforms[i])
-            instances.push_back({tank.gearBatches()[i].blas->deviceAddress(), pose * transform});
+            instances.push_back({tank.gearBatches()[i].blas->deviceAddress(), hull * transform});
 }
 
 std::vector<AccelerationStructure::Instance> Application::gatherRayTracingInstances() {
@@ -3664,8 +3674,8 @@ std::vector<AccelerationStructure::Instance> Application::gatherRayTracingInstan
         instances.push_back({rockBLAS_[rock.meshVariant]->deviceAddress(), rock.worldMatrix(),
                              RayInstance::kSolidMask, RayInstance::kRock});
     }
-    appendTankRayInstances(*tank_, wreckPose(CombatantId::Player), instances);
-    if (hasOpponent_) appendTankRayInstances(*opponentTank_, wreckPose(CombatantId::Opponent), instances);
+    appendTankRayInstances(CombatantId::Player, instances);
+    if (hasOpponent_) appendTankRayInstances(CombatantId::Opponent, instances);
     for (const auto& box : boxes_) {
         if (!box.alive) continue;
         instances.push_back({boxBLAS_->deviceAddress(), box.worldMatrix()});
@@ -4435,6 +4445,13 @@ void Application::drawFrame() {
         ubo.prevTankTurretModel[1] = opponentTank_->prevTurretWorldMatrix();
         ubo.prevTankBarrelModel[1] = opponentTank_->prevBarrelWorldMatrix();
     }
+    for (size_t i = 0; i < wrecks_.size(); ++i) {
+        if (!wrecks_[i].moving()) continue;
+        const TankWreck::Hull place = wreckHull(static_cast<CombatantId>(i));
+        ubo.prevTankHullModel[i] = wrecks_[i].hullPose(place, true) * ubo.prevTankHullModel[i];
+        ubo.prevTankTurretModel[i] = wrecks_[i].turretPose(place, true) * ubo.prevTankTurretModel[i];
+        ubo.prevTankBarrelModel[i] = wrecks_[i].turretPose(place, true) * ubo.prevTankBarrelModel[i];
+    }
     ubo.windTime = glm::vec4(static_cast<float>(windTime_), prevWindTime_,
                              shadowsEnabled_ ? 1.0f : 0.0f, reflectionRaysEnabled_ ? 1.0f : 0.0f);
     ubo.lightDir = glm::vec4(glm::normalize(kSunlight), 0.0f);
@@ -4463,6 +4480,21 @@ void Application::drawFrame() {
         const DynamicLight& light = dynamicLights_[i];
         ubo.dynamicLightPosRadius[i] = glm::vec4(light.position, light.radius);
         ubo.dynamicLightColorIntensity[i] = glm::vec4(light.color, light.currentIntensity());
+    }
+    // A burning wreck's own glow and blackened ground. Added here rather than to
+    // the lists above, where they would expire or be pushed out by newer ones.
+    for (size_t i = 0; i < wrecks_.size(); ++i) {
+        if (!wrecks_[i].wrecked()) continue;
+        const TankWreck::Hull place = wreckHull(static_cast<CombatantId>(i));
+        if (const size_t slot = dynamicLights_.size(); slot < size_t(kMaxDynamicLights)) {
+            ubo.dynamicLightPosRadius[slot] = glm::vec4(wrecks_[i].seat(place, {0.0f, 1.25f, -0.2f}), 9.0f);
+            ubo.dynamicLightColorIntensity[slot] = glm::vec4(1.0f, 0.42f, 0.10f, 3.2f * wrecks_[i].fire() * wrecks_[i].flicker());
+        }
+        if (const size_t slot = scorches_.size(); slot < WeaponEffects::kMaxScorches && !isUnderwater(place.position.x, place.position.z)) {
+            ubo.weaponEffects.x = static_cast<float>(slot + 1);
+            ubo.scorchPositionRadius[slot] = glm::vec4(place.position, place.size.z * 1.45f);
+            ubo.scorchParameters[slot].x = wrecks_[i].scorched();
+        }
     }
     const Tank* wakeTanks[] = {tank_.get(), hasOpponent_ ? opponentTank_.get() : nullptr};
     for (size_t i = 0; i < wakes_.size(); ++i) {
@@ -4734,20 +4766,21 @@ void Application::drawFrame() {
     std::vector<InstanceBatch> opponentGearBatches;
     if (hasOpponent_) opponentGearBatches = appendGroups(opponentTank_->gearTransforms());
 
-    // The running gear is drawn from baked instances, so a wreck's tilt (see
-    // wreckPose) goes into those; drawTankParts applies it to the rest.
-    auto tiltGearInstances = [&](const std::vector<InstanceBatch>& batches, const glm::mat4& tilt) {
+    // The running gear is drawn from baked instances, so a wreck's pose goes into
+    // those; drawTankParts applies it to the rest.
+    auto poseGear = [&](CombatantId id, const std::vector<InstanceBatch>& batches) {
+        const TankWreck& wreck = wrecks_[static_cast<size_t>(id)];
+        if (!wreck.wrecked()) return;
+        const TankWreck::Hull place = wreckHull(id);
+        const glm::mat4 now = wreck.hullPose(place), before = wreck.hullPose(place, true);
         for (const auto& batch : batches)
             for (uint32_t i = batch.first; i < batch.first + batch.count; ++i) {
-                rasterInstances[i].model = tilt * rasterInstances[i].model;
-                rasterInstances[i].previousModel = tilt * rasterInstances[i].previousModel;
+                rasterInstances[i].model = now * rasterInstances[i].model;
+                rasterInstances[i].previousModel = before * rasterInstances[i].previousModel;
             }
     };
-    bool playerDestroyed = matchEnabled_ && !matchState_.combatant(CombatantId::Player).alive;
-    bool opponentDestroyed = matchEnabled_ && !matchState_.combatant(CombatantId::Opponent).alive;
-    const glm::mat4 playerTilt = wreckPose(CombatantId::Player), opponentTilt = wreckPose(CombatantId::Opponent);
-    if (playerDestroyed) tiltGearInstances(gearBatches, playerTilt);
-    if (opponentDestroyed && hasOpponent_) tiltGearInstances(opponentGearBatches, opponentTilt);
+    poseGear(CombatantId::Player, gearBatches);
+    if (hasOpponent_) poseGear(CombatantId::Opponent, opponentGearBatches);
     std::vector<VkDrawIndexedIndirectCommand> foliageDraws;
     std::vector<InstanceBatch> foliageBatches(treeVariantCount);
     // The close leaves come first in each batch; this many draws of them.
@@ -5326,35 +5359,31 @@ void Application::drawFrame() {
     // unconditionally "dynamic" now that item 7 gives the opponent real
     // AI-driven movement too (the player already was, even while parked --
     // see basic.frag's isTank comment for why that's the right tradeoff for
-    // a genuinely controllable rigid body) -- except a destroyed tank,
-    // which reverts to isDynamicObject 0: it's stationary again, and
+    // a genuinely controllable rigid body) -- except a wreck once it
+    // has come to rest, which reverts to isDynamicObject 0: it's stationary, and
     // basic.frag's smoothed temporal shadow path is strictly better
     // quality for something that provably never moves.
-    auto drawTankParts = [&](const Tank& tank, VkDescriptorSet armourMaterialSet,
-                              const std::vector<InstanceBatch>& tankGearBatches, int tankIndex,
-                              bool destroyed, const glm::mat4& tilt) {
-        // Destroyed (see MatchState::combatant(id).alive, and wreckPose): tested a pure specularStrength-only "darkened wreck"
-        // first (no shader/material change) and confirmed by direct
-        // screenshot comparison that a reduced specular highlight is
-        // visually imperceptible under this scene's mostly-diffuse cloudy
-        // lighting -- there's usually no strong highlight on the hull to
-        // dim in the first place. `tilt` (identity when not destroyed) is
-        // the geometry change that reads unmistakably instead; also lowers
-        // specularStrength (cheap, harmless, helps in the lighting angles
-        // where it does register). Combined with periodic wreck smoke (see
-        // mainLoop) and the matching gear tilt above, not a new texture.
-        float specularStrength = destroyed ? 0.15f : 1.0f;
+    auto drawTankParts = [&](CombatantId id, VkDescriptorSet armourMaterialSet,
+                              const std::vector<InstanceBatch>& tankGearBatches) {
+        const int tankIndex = static_cast<int>(id);
+        const Tank& tank = id == CombatantId::Player ? *tank_ : *opponentTank_;
+        const TankWreck& wreck = wrecks_[tankIndex];
+        const TankWreck::Hull place = wreckHull(id);
+        const glm::mat4 hullPose = wreck.hullPose(place), turretPose = wreck.turretPose(place);
+        const bool still = wreck.wrecked() && !wreck.moving();
+        const float specularStrength = 1.0f;
         for (const auto& part : tank.drawParts()) {
             VkDescriptorSet materialSet = part.surface == Tank::Surface::Armour ? armourMaterialSet : metalMaterialSet_;
             vkCmdBindDescriptorSets(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_->layout(),
                                      1, 1, &materialSet, 0, nullptr);
             Pipeline::PushConstants tankPc{};
-            tankPc.model = tilt * part.worldMatrix;
+            tankPc.model = (part.poseGroup == Tank::PoseGroup::Hull ? hullPose : turretPose) * part.worldMatrix;
+            tankPc.heightBlend = wreck.burnt(); // read as such only by the tank's pipeline
             tankPc.specularStrength = specularStrength;
             tankPc.materialType = static_cast<float>(part.surface);
             tankPc.tankSurface = tank.surfaceBounds();
             tankPc.reflectivity = 0.0f;
-            tankPc.isDynamicObject = destroyed ? 0.0f
+            tankPc.isDynamicObject = still ? 0.0f
                 : 1.0f + static_cast<float>(part.poseGroup) + 3.0f * static_cast<float>(tankIndex);
             vkCmdPushConstants(frame.commandBuffer, pipeline_->layout(),
                                 VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
@@ -5367,9 +5396,10 @@ void Application::drawFrame() {
             vkCmdBindDescriptorSets(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
                                     pipeline_->layout(), 1, 1, &material, 0, nullptr);
             Pipeline::PushConstants pc{};
-            pc.model = tank.worldToHull() * glm::inverse(tilt); // instanced tank shading recovers hull-space dust coordinates
+            pc.model = tank.worldToHull() * glm::inverse(hullPose); // instanced tank shading recovers hull-space dust coordinates
             pc.isInstanced = 1;
-            pc.isDynamicObject = destroyed ? 0.0f : 1.0f + 3.0f * static_cast<float>(tankIndex);
+            pc.heightBlend = wreck.burnt();
+            pc.isDynamicObject = still ? 0.0f : 1.0f + 3.0f * static_cast<float>(tankIndex);
             pc.materialType = static_cast<float>(part.surface);
             pc.specularStrength = specularStrength;
             pc.tankSurface = tank.surfaceBounds();
@@ -5379,10 +5409,8 @@ void Application::drawFrame() {
         }
     };
     bindSurface(Pipeline::Surface::Tank);
-    drawTankParts(*tank_, camoMaterialSet_, gearBatches, /*tankIndex=*/0, playerDestroyed, playerTilt);
-    if (hasOpponent_)
-        drawTankParts(*opponentTank_, opponentCamoMaterialSet_, opponentGearBatches, /*tankIndex=*/1,
-                      opponentDestroyed, opponentTilt);
+    drawTankParts(CombatantId::Player, camoMaterialSet_, gearBatches);
+    if (hasOpponent_) drawTankParts(CombatantId::Opponent, opponentCamoMaterialSet_, opponentGearBatches);
 
     // Each crate binds the material carrying its own power-up icon under
     // --match; free play's crates hold nothing and stay plain.

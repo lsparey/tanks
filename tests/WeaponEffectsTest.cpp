@@ -1,5 +1,6 @@
 #include "scene/CrateCollapse.h"
 #include "scene/Projectile.h"
+#include "scene/TankWreck.h"
 #include "scene/WaterWake.h"
 #include "scene/WeaponEffects.h"
 #include <stdexcept>
@@ -30,10 +31,10 @@ int main() {
         Particles particles;
         emit(particles);
         require(!particles.empty() && particles.size() <= 80, name);
-        for (float t = 0; t < 5; t += .05f) {
+        for (float t = 0; t < 8; t += .05f) {
             for (const auto& p : particles) {
                 require(std::isfinite(p.position.x + p.position.y + p.position.z + p.size() + p.glow()), name);
-                require(p.size() > 0 && p.size() < 3 && p.opacity() >= 0 && p.opacity() <= 1 && p.glow() >= 0, name);
+                require(p.size() > 0 && p.size() < 3.5f && p.opacity() >= 0 && p.opacity() <= 1 && p.glow() >= 0, name);
             }
             update(particles, .05f);
         }
@@ -48,7 +49,9 @@ int main() {
     check("shell trail", [&](Particles& p) { shellTrail(p, {}, {0, 0, 1}, rng); });
     check("wading", [&](Particles& p) { wadeSpray(p, {}, {1, 0, 0}, 1, rng); });
     check("crushed crate", [&](Particles& p) { crushDust(p, {}, dry, rng); });
-    check("wreck", [&](Particles& p) { wreckSmoke(p, {}, rng); });
+    check("wreck smoke", [&](Particles& p) { wreckSmoke(p, {}, 1, rng); });
+    check("wreck flame", [&](Particles& p) { wreckFlame(p, {}, 1, rng); });
+    check("ammunition", [&](Particles& p) { cookOff(p, {}, {0, 1, 0}, rng); });
 
     // An explosion is fire at first and smoke afterwards.
     Particles blast;
@@ -139,4 +142,32 @@ int main() {
     require(bounds.z > 6 && bounds.y < points[0].y, "Its bounds reach back along the path");
     for (int i = 0; i < 360; ++i) wake.update(1.f / 60, {0, 19.2f}, 0);
     require(wake.bounds(1).z == 0, "A stopped tank's wake fades out");
+
+    // A wreck: nothing while alive, one blast, then at rest near the hull it came from.
+    TankWreck wreck;
+    TankWreck::Hull hull{{3, 1, -2}, glm::normalize(glm::vec3(.1f, 1, 0)), {}, {2, 1.5f, 4}};
+    hull.forward = glm::normalize(glm::cross(glm::vec3(1, 0, 0), hull.up));
+    auto same = [](const glm::mat4& a, const glm::mat4& b) {
+        for (int i = 0; i < 4; ++i) if (glm::distance(a[i], b[i]) > 1e-3f) return false;
+        return true;
+    };
+    wreck.update(true, .1f);
+    require(!wreck.wrecked() && wreck.burnt() == 0 && wreck.fire() == 0, "A live tank does not burn");
+    require(same(wreck.hullPose(hull), glm::mat4(1)) && same(wreck.turretPose(hull), glm::mat4(1)), "A live tank is not moved");
+    int blasts = 0;
+    glm::mat4 before(1);
+    for (int i = 0; i < 180; ++i) {
+        blasts += wreck.update(false, 1.f / 60);
+        require(same(wreck.turretPose(hull, true), before), "Motion follows on from the last frame");
+        before = wreck.turretPose(hull);
+    }
+    require(blasts == 1, "The ammunition goes up once");
+    require(!wreck.moving(), "The turret comes to rest");
+    const glm::vec4 turret = hull.frame() * glm::vec4(0, 1, 0, 1);
+    const float moved = glm::distance(glm::vec3(wreck.turretPose(hull) * turret), glm::vec3(turret));
+    require(moved > .2f && moved < 1.2f, "The turret lands off its ring, on the hull");
+    wreck.update(false, 100);
+    require(wreck.fire() > .3f && wreck.burnt() > .99f, "It is still burning later");
+    wreck.update(true, .1f);
+    require(!wreck.wrecked(), "A new match clears it");
 }

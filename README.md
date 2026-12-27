@@ -533,6 +533,10 @@ A tank in water leaves a wake (`WaterWake`): `basic.frag` draws the bow wave, th
 spreading arms and the churned strip from the path the tank took. Crates fall apart
 into planks when driven into (`CrateCollapse`), and explode when shot.
 
+A destroyed tank (`TankWreck`) slumps, its ammunition throws the turret off its
+ring a moment later, and it burns until the next match, charring itself and the
+ground around it. The same poses go to the ray-traced scene, for its shadow.
+
 To inspect the effects without keyboard/mouse automation, use the app-local preview:
 
 ```bash

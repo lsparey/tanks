@@ -75,7 +75,10 @@ void wadeSpray(Particles&, glm::vec3 position, glm::vec3 velocity, float amount,
 void crushDust(Particles&, glm::vec3 position, const Ground&, std::mt19937&);
 void trackDust(Particles&, glm::vec3 position, glm::vec3 velocity, const Ground&, float amount, std::mt19937&);
 void shellTrail(Particles&, glm::vec3 position, glm::vec3 direction, std::mt19937&);
-void wreckSmoke(Particles&, glm::vec3 position, std::mt19937&);
+// A burning tank: ammunition going up, then one flame and one roll of smoke at a time.
+void cookOff(Particles&, glm::vec3 position, glm::vec3 up, std::mt19937&);
+void wreckFlame(Particles&, glm::vec3 position, float strength, std::mt19937&);
+void wreckSmoke(Particles&, glm::vec3 position, float strength, std::mt19937&);
 
 struct Scorch {
     glm::vec3 position{0};

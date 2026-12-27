@@ -50,6 +50,7 @@
 #include "../render/Hedgerows.h"
 #include "../scene/WaterRipple.h"
 #include "../scene/WaterWake.h"
+#include "../scene/TankWreck.h"
 #include "../scene/CrateCollapse.h"
 #include "../scene/WeaponEffects.h"
 #include "../scene/Tank.h"
@@ -421,6 +422,8 @@ private:
     std::vector<DynamicLight> dynamicLights_;
     std::vector<WaterRipple> waterRipples_;
     std::array<WaterWake, 2> wakes_;  // player, opponent
+    std::array<TankWreck, 2> wrecks_;
+    float wreckFlamesDue_ = 0, wreckSmokeDue_ = 0;
     std::vector<CrateCollapse> collapses_;
     WeaponEffects::Particles particles_;
     std::mt19937 effectsRng_{1};  // looks only, so it can be the same every run
@@ -750,8 +753,9 @@ private:
     // best nearby spot that has one, if any.
     std::optional<glm::vec2> findTacticalFiringSpot(const Tank& self, const Tank& opponent, CombatantId selfId) const;
     void buildAccelerationStructures();
-    glm::mat4 wreckPose(CombatantId id) const;
-    void appendTankRayInstances(const Tank& tank, const glm::mat4& pose,
+    TankWreck::Hull wreckHull(CombatantId id) const;
+    void updateWrecks(float deltaTime);
+    void appendTankRayInstances(CombatantId id,
                                 std::vector<AccelerationStructure::Instance>& instances);
     std::vector<AccelerationStructure::Instance> gatherRayTracingInstances();
     void recreateSwapchainDependentResources();

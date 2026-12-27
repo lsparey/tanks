@@ -53,7 +53,7 @@ void vitals(HudCanvas& c, float x, bool mirrored, std::string_view name, const S
     };
     const float hull=tank.healthMax>0 ? tank.health/tank.healthMax : 0;
     const float fuel=tank.fuelCapacity>0 ? tank.fuelRemaining/tank.fuelCapacity : 0;
-    glm::vec3 color=line("HULL",fixed(std::ceil(hull*100-.01f))+"%",hull<.34f);
+    glm::vec3 color=line("HULL",fixed(std::max(0.f,std::ceil(hull*100-.01f)))+"%",hull<.34f);
     c.gauge(barX,row-kRow,bar,9,std::max(1,int(std::round(tank.healthMax))),hull,color,mirrored);
     color=line("FUEL",fixed(tank.fuelRemaining),fuel<=.25f);
     c.gauge(barX,row-kRow,bar,9,1,fuel,color,mirrored);

@@ -1425,6 +1425,22 @@ void main() {
         metalness = mix(metalness, 0.0, clamp(tankDust + tankSoot, 0.0, 1.0));
         metalness *= 1.0 - caked;
         roughness = clamp(mix(tankRoughness, 0.85, caked * 0.6), 0.24, 0.96);
+        // A destroyed tank (see TankWreck): heightBlend, which a tank does not
+        // otherwise use, is how burnt it is.
+        if (kSurface == kSurfaceTank && pc.heightBlend > 0.0) {
+            vec2 across = fragModelPos.xz + fragModelPos.y * vec2(0.7, 1.3);
+            float broad = valueNoise2D(across * 1.6 + 17.0), fine = valueNoise2D(across * 7.0 + 5.0);
+            // The fire works down from the top, and leaves some paint low on the hull.
+            float burnt = smoothstep(0.30, 0.62, pc.heightBlend * 1.15 + height * 0.30 - broad * 0.50 - fine * 0.14);
+            // Bare steel rusts and ash settles where the heat was greatest; soot lies between.
+            float bare = smoothstep(0.48, 0.74, broad * 0.65 + fine * 0.35);
+            vec3 charred = mix(vec3(0.017, 0.016, 0.015), mix(vec3(0.115, 0.052, 0.026), vec3(0.150, 0.100, 0.070), fine), bare * 0.6);
+            charred = mix(charred, vec3(0.13, 0.125, 0.12), upward * smoothstep(0.35, 0.85, fine * 0.5 + valueNoise2D(across * 23.0) * 0.5) * 0.5);
+            albedo = mix(albedo, charred, burnt);
+            roughness = mix(roughness, 0.93, burnt);
+            metalness *= 1.0 - burnt;
+            tankWear *= 1.0 - burnt;
+        }
     }
     // Texture alpha times the per-draw opacity (PushConstants::opacity) --
     // both are 1.0 for every opaque draw in the scene, so this only actually
@@ -1442,8 +1458,8 @@ void main() {
             vec2 q = delta.xz/mark.w;
             if (dot(q,q)>1.3 || abs(delta.y)>mark.w*2.0) continue;
             float noise = valueNoise2D(q*5.0 + mark.xz);
-            float edge = length(q) + (noise-.5)*.24;
-            float mask = (1.0-smoothstep(.3,1.0,edge))*mix(.7,1.0,noise);
+            float edge = length(q) + (noise-.5)*.36;
+            float mask = (1.0-smoothstep(.4,1.0,edge))*mix(.7,1.0,noise);
             burn = max(burn,mask*frame.scorchParameters[i].x);
         }
         albedo *= mix(vec3(1),vec3(.12,.095,.07),burn);

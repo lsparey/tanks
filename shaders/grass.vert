@@ -161,7 +161,10 @@ void main() {
     float grass = 1.0 - smoothstep(0.15, 0.75, cover.rockiness);
     // Scorched ground has lost its grass.
     for (int i = 0; i < int(frame.weaponEffects.x); ++i) {
-        float r = distance(frame.scorchPositionRadius[i].xz, xz) / max(frame.scorchPositionRadius[i].w, 0.01);
+        vec2 q = (xz - frame.scorchPositionRadius[i].xz) / max(frame.scorchPositionRadius[i].w, 0.01);
+        if (dot(q, q) > 1.5) continue;
+        // The same ragged edge as the mark on the ground beneath (see basic.frag).
+        float r = length(q) + (valueNoise2D(q * 5.0 + frame.scorchPositionRadius[i].xz) - 0.5) * 0.36;
         grass *= mix(1.0, smoothstep(0.55, 1.0, r), frame.scorchParameters[i].x);
     }
     if (grass <= 0.02) { hide(); return; }

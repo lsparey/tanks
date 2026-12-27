@@ -245,18 +245,65 @@ void shellTrail(Particles& particles, glm::vec3 position, glm::vec3 direction, s
     add(particles, p, .7f, rng);
 }
 
-void wreckSmoke(Particles& particles, glm::vec3 position, std::mt19937& rng) {
+void cookOff(Particles& particles, glm::vec3 position, glm::vec3 up, std::mt19937& rng) {
+    // A jet of burning propellant out of the turret ring.
+    for (int i = 0; i < 16; ++i) {
+        const float along = float(i) / 15;
+        Particle p;
+        p.position = position + up * (.2f + along * .8f);
+        p.velocity = up * (3 + along * 13) + around(rng, 0, .5f + along);
+        p.colour = kSoot;
+        p.startSize = .3f + .2f * along;
+        p.endSize = between(rng, .8f, 1.5f);
+        p.density = .95f;
+        p.heat = between(rng, 1.0f, 1.3f);
+        p.cooling = 3;
+        p.drag = 3.5f;
+        p.rise = 2;
+        add(particles, p, between(rng, .6f, 1.1f), rng);
+    }
+    sparks(particles, position, 30, 14, rng);
+}
+
+void wreckFlame(Particles& particles, glm::vec3 position, float strength, std::mt19937& rng) {
     Particle p;
-    p.position = position + around(rng, 0, .3f);
-    p.velocity = {0, 1.4f, 0};
-    p.colour = kSoot * 1.5f;
-    p.startSize = .3f;
-    p.endSize = between(rng, 1.3f, 1.9f);
-    p.density = .6f;
-    p.heat = .4f;
-    p.cooling = 14;
-    p.drag = 1;
-    p.rise = 1.1f;
-    add(particles, p, between(rng, 3, 4.5f), rng);
+    p.position = position + around(rng, 0, .28f * strength);
+    p.velocity = around(rng, between(rng, .8f, 2.2f), .3f);
+    p.colour = kSoot;
+    p.startSize = between(rng, .22f, .38f) * strength;
+    p.endSize = between(rng, .45f, .75f) * strength;
+    p.density = .85f;
+    p.appear = .08f;
+    p.heat = between(rng, .85f, 1.15f);
+    p.cooling = 2.3f;
+    p.drag = 1.5f;
+    p.rise = 2.6f;
+    add(particles, p, between(rng, .45f, .85f), rng);
+    if (between(rng, 0, 1) > .12f) return;
+    // Now and then an ember goes up with it.
+    p.velocity = around(rng, between(rng, 2, 4), .8f);
+    p.startSize = between(rng, .015f, .03f);
+    p.endSize = .01f;
+    p.density = 1;
+    p.heat = .9f;
+    p.cooling = 1;
+    p.drag = .8f;
+    p.stretch = .03f;
+    p.look = Look::Spark;
+    add(particles, p, between(rng, .9f, 1.8f), rng);
+}
+
+void wreckSmoke(Particles& particles, glm::vec3 position, float strength, std::mt19937& rng) {
+    Particle p;
+    p.position = position + around(rng, .2f, .3f);
+    p.velocity = around(rng, 2, .3f);
+    p.colour = kSoot * between(rng, .6f, 1.2f);
+    p.startSize = .4f * strength;
+    p.endSize = between(rng, 2.0f, 3.2f) * strength;
+    p.density = .72f;
+    p.appear = .5f;  // out of the top of the flames
+    p.drag = .9f;
+    p.rise = between(rng, 1.9f, 2.5f);
+    add(particles, p, between(rng, 5, 7.5f), rng);
 }
 }  // namespace WeaponEffects

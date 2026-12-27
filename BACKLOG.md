@@ -117,7 +117,6 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 | R6 | Tank dirt and mud that build up from the ground driven over. | M | Base | carried |
 | R7 | Wheel and track motion vectors, so moving running gear does not smear. | S | Base | carried |
 | R8 | Wheels that follow the ground, visually only, with track sag and wheelspin as extras. No handling change. | M | Base | carried |
-| R9 | Destruction: scorched, burning wreck. It is currently only tilted, under a column of smoke. | M | Base | new |
 | R10 | Impact marks on trees, rocks and crates. | S | Base | carried |
 | R11 | Smoke, dust and cloud drift aligned with the wind; smoke now leans a fixed way (leaves near the camera already flutter). | S | Base | carried |
 | R12 | Ray-traced tree shadows that sway with the trees, and a check for grain in motion. | M | High | carried |
@@ -246,6 +245,7 @@ Do not re-propose without new evidence.
 | Synthesised track clatter | Sounded like wind chimes, twice |
 | Recoil camera movement | Read as a zoom |
 | Specular-only wreck darkening | Invisible in play; needs geometry or colour |
+| Glowing seams on a burning wreck | Looked like scribbles, or lava when broader |
 
 ## Accepting visual or performance changes
 
