@@ -66,6 +66,7 @@ public:
     // CPU-only, independent builds. Upload the returned arrays using the
     // Mesh constructor on the render thread that owns the command pool.
     static Geometry treeBarkGeometry(glm::vec3 tint, const TreeGenerator::Tree& tree, int lod = 0);
+    static constexpr int kCloseLeaves = 4; // lod 0 with rounder leaves
     static Geometry treeLeafGeometry(glm::vec3 tint, const TreeGenerator::Tree& tree, int lod = 0);
     // Low-cost visible LOD 2. Original geometry above remains available to
     // shadow maps/ray proxies and to the matched benchmark baseline.
@@ -79,6 +80,8 @@ public:
         float cullRadius = 0; // includes the cheaper far mesh; radius retains the LOD policy
         uint32_t seed = 0;
         std::array<VkDrawIndexedIndirectCommand, 3> levels{};
+        // levels[0] within a few metres: its vertices, with rounder leaves.
+        VkDrawIndexedIndirectCommand close{};
         // The near leaves, each side once: shadows cull neither side, so both
         // would be drawn twice over. Shares its vertices with levels[0].
         VkDrawIndexedIndirectCommand shadowNear{};

@@ -133,8 +133,19 @@ int main() {
                 }
                 nextIndex+=range.indexCount;
                 if (lod != 2) continue;
-                // Then the near leaves' shadow: the same surface, each side once.
                 const auto& near=group.levels[0];
+                // Then close leaves: rounder ones from the near level's own vertices.
+                auto closeMesh=Mesh::treeLeafGeometry(glm::vec3(1),boughs.at(group.seed),Mesh::kCloseLeaves);
+                require(group.close.firstIndex==nextIndex && group.close.indexCount==closeMesh.indices.size() &&
+                        group.close.indexCount>near.indexCount, "Incomplete close leaves");
+                for (uint32_t j=0;j<group.close.indexCount;++j) {
+                    const auto& vertex=grouped.mesh.vertices.at(grouped.mesh.indices.at(group.close.firstIndex+j));
+                    require(vertex.position==closeMesh.vertices[closeMesh.indices[j]].position,
+                            "Close leaves differ from the near level's vertices");
+                    require(glm::length(vertex.position-group.center) <= group.radius+1e-5f, "Close leaf outside bough");
+                }
+                nextIndex+=group.close.indexCount;
+                // Then the near leaves' shadow: the same surface, each side once.
                 const auto& shadow=group.shadowNear;
                 require(shadow.firstIndex==nextIndex && shadow.indexCount<near.indexCount*7/10,
                         "Near shadow draws leaves twice");

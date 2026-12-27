@@ -121,7 +121,7 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 | R8 | Wheels that follow the ground, visually only, with track sag and wheelspin as extras. No handling change. | M | Base | carried |
 | R9 | Destruction: scorched wreck, fire and smoke. The wreck is currently only tilted. | M | Base | new |
 | R10 | Impact marks on trees, rocks and crates. | S | Base | carried |
-| R11 | Independent leaf flutter; dust and cloud drift aligned with the wind. | S | Base | carried |
+| R11 | Dust and cloud drift aligned with the wind (leaves near the camera already flutter). | S | Base | carried |
 | R12 | Ray-traced tree shadows that sway with the trees, and a check for grain in motion. | M | High | carried |
 | R13 | **Full GI mode.** Extend the `--gi` module with denoising and textured hits. Do not strip it. | L | High | carried |
 | R14 | Cached light probes, if indirect light still looks wrong on base hardware. | L | Base | carried |
@@ -173,7 +173,8 @@ cost no longer lands on the others. Never give a trace its own ray query object.
   blades weak: more turns distant grass grey when seen from low down.
 - **Trees close up are single leaves** (`appendLeafCluster` in `Mesh.cpp`): leaves around a
   small dark core, for each spray. Coarser levels stay smooth hulls, so leaf brightness is
-  set per species to match them at the switch. Leaves are wound both ways for the main
+  set per species to match them at the switch. Veins, sunlight through leaves and
+  their flutter fade in nearer than that; `close` draws rounder leaves within 6 m. Leaves are wound both ways for the main
   pass; `shadowNear` holds each side once, or shadows cost twice as much.
 - **Leaf geometry is limited by vertex work.** `VoxelSurface` orders its triangles so
   the GPU reuses vertices, and the leaf depth and shadow passes read positions only.

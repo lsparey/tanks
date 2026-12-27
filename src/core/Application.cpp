@@ -4600,7 +4600,7 @@ void Application::drawFrame() {
     auto& foliageGroups = foliageInstanceGroups_;
     foliageGroups.resize(treeVariantCount);
     for (size_t variant=0;variant<treeVariantCount;++variant) {
-        foliageGroups[variant].resize(treeFoliageGroups_[variant].size()*3);
+        foliageGroups[variant].resize(treeFoliageGroups_[variant].size()*4);
         for (auto& group : foliageGroups[variant]) group.clear();
     }
     std::vector<std::vector<glm::mat4>> rockGroups(rockVariantCount * kLodCount);
@@ -4655,9 +4655,19 @@ void Application::drawFrame() {
                 : std::min(FoliageLod::coverageChange(selection,previous)*4.f,1.f);
             tree.foliageLods[j] = selection;
             auto instance = placement;
-            instance.foliageFade = glm::vec4(1.f,selection.fine == 0 ? 1.f : 0.f,
+            // Leaf detail fades in from about 30 m to 10 m, so nothing
+            // jumps where the near level starts. Rounder leaves show within 6 m.
+            const float closeness = glm::clamp((pixelsPerUnit - 20.f) / 40.f, 0.f, 1.f);
+            const bool close = selection.fine == 0 && pixelsPerUnit > 110.f && treeLodMode_ != TreeLodMode::Previous;
+            // Further than about 17 m, flutter moves a leaf by less than a pixel.
+            const float flutter = glm::clamp((pixelsPerUnit - 35.f) / 40.f, 0.f, 1.f);
+            if (selection.fine == 0 && flutter > 0.f) {
+                instance.wind.w = leafFlutter(boughCenter,ubo.windTime.x,flutter);
+                instance.previousWind.w = leafFlutter(boughCenter,ubo.windTime.y,flutter);
+            }
+            instance.foliageFade = glm::vec4(1.f,selection.fine == 0 ? 1.f + closeness : 0.f,
                 bough.seed + static_cast<uint32_t>(&tree-trees_.data())*127u,reactive);
-            foliageGroups[tree.meshVariant][j*3+selection.fine].push_back(instance);
+            foliageGroups[tree.meshVariant][j*4+(close ? 3 : selection.fine)].push_back(instance);
         }
     }
     for (RockInstance& rock : rocks_) {
@@ -4780,10 +4790,10 @@ void Application::drawFrame() {
         auto batches=appendGroups(foliageGroups[variant]);
         for (size_t j=0;j<batches.size();++j) {
             if (!batches[j].count) continue;
-            const auto& bough = treeFoliageGroups_[variant][j/3];
-            auto draw = bough.levels[j%3];
-            if (treeLodMode_ == TreeLodMode::Previous && j%3 != 0)
-                draw = j%3 == 1 ? bough.shadowMedium : bough.shadowFar;
+            const auto& bough = treeFoliageGroups_[variant][j/4];
+            auto draw = j%4 == 3 ? bough.close : bough.levels[j%4];
+            if (treeLodMode_ == TreeLodMode::Previous && j%4 != 0)
+                draw = j%4 == 1 ? bough.shadowMedium : bough.shadowFar;
             draw.instanceCount=batches[j].count;
             draw.firstInstance=batches[j].first;
             foliageDraws.push_back(draw);

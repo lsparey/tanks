@@ -384,7 +384,8 @@ void appendOakLeaf(std::vector<Vertex>& vertices, std::vector<uint32_t>& indices
 // that keeps the crown as dense as the coarser levels. The leaves stay close to
 // the spray's own outline, so the tree keeps its shape.
 void appendLeafCluster(std::vector<Vertex>& vertices, std::vector<uint32_t>& indices,
-                       const TreeGenerator::Spray& spray, TreeGenerator::Species species, glm::vec3 tint) {
+                       const TreeGenerator::Spray& spray, TreeGenerator::Species species, glm::vec3 tint,
+                       bool close, std::vector<Vertex>& outline, uint32_t outlineBase) {
     using TreeGenerator::Species;
     uint32_t state = spray.seed | 1u;
     auto between = [&](float low, float high) {
@@ -395,8 +396,10 @@ void appendLeafCluster(std::vector<Vertex>& vertices, std::vector<uint32_t>& ind
     // Leaning every face away from the trunk lets light flow over the crown.
     const glm::vec3 outward = glm::normalize(
         glm::vec3(spray.center.x, (spray.center.y - 2.0f) * 0.6f, spray.center.z) + glm::vec3(0.0f, 0.3f, 0.0f));
-    // One colour sample for each leaf: blotches within one would show.
-    auto uvAt = [](glm::vec3 p) { return glm::vec2(p.x + p.y * 0.7f, p.z - p.y * 0.6f) * 1.4f; };
+    // UVs tell basic.frag where on a leaf it is: across it from -1 to 1, plus 4, 8
+    // or 12 for the species, and along it from 0 to 1. The core has one sample.
+    const float kind = species == Species::Ash ? 4.0f : species == Species::Oak ? 8.0f : 12.0f;
+    const glm::vec2 coreUv = glm::fract(glm::vec2(spray.center.x + spray.center.y, spray.center.z));
 
     if (species == Species::Oak) {
         constexpr glm::vec3 kOffsets[] = {{-.43f, -.35f, -.3f}, {.0f, .42f, .3f}, {.43f, -.3f, 0}};
@@ -404,7 +407,9 @@ void appendLeafCluster(std::vector<Vertex>& vertices, std::vector<uint32_t>& ind
             auto core = spray;
             core.center += spray.axes * (offset * radii);
             core.radii *= glm::vec3(.33f, .42f, .7f);
+            const size_t first = vertices.size();
             appendOakLamina(vertices, indices, core, tint * kLeafCoreShade, 2);
+            for (size_t i = first; i < vertices.size(); ++i) vertices[i].uv = coreUv;
         }
     } else {
         const uint32_t base = static_cast<uint32_t>(vertices.size());
@@ -412,7 +417,7 @@ void appendLeafCluster(std::vector<Vertex>& vertices, std::vector<uint32_t>& ind
         constexpr uint32_t kFaces[] = {4, 0, 2, 4, 2, 1, 4, 1, 3, 4, 3, 0, 5, 2, 0, 5, 1, 2, 5, 3, 1, 5, 0, 3};
         for (const glm::vec3& tip : kTips)
             vertices.push_back({spray.center + spray.axes * (tip * radii * 0.8f),
-                                glm::normalize(spray.axes * (tip / radii)), tint * kLeafCoreShade, uvAt(spray.center)});
+                                glm::normalize(spray.axes * (tip / radii)), tint * kLeafCoreShade, coreUv});
         for (uint32_t index : kFaces) indices.push_back(base + index);
     }
 
@@ -446,17 +451,39 @@ void appendLeafCluster(std::vector<Vertex>& vertices, std::vector<uint32_t>& ind
         const float reach = length * size * between(.8f, 1.2f), half = reach * width * 0.5f;
         const glm::vec3 root = spray.center + u * (radii.x * (1.7f * along - 0.95f)) +
                                w * (radii.z * between(-.6f, .6f));
-        const glm::vec3 middle = root + grows * reach * 0.45f + face * half * 0.35f;
+        // Oak leaves are widest towards the tip, ash nearer the stalk.
+        const float widest = species == Species::Oak ? .60f : .40f, other = species == Species::Oak ? .28f : .72f;
+        const float narrower = species == Species::Oak ? .62f : .66f;
+        const glm::vec3 middle = root + grows * reach * widest + face * half * 0.35f;
+        const glm::vec3 second = root + grows * reach * other + face * half * 0.35f;
+        const glm::vec3 rib = root + grows * reach * 0.5f + face * reach * 0.06f;
         const glm::vec3 color = tint * between(.78f, 1.22f) * glm::vec3(between(.92f, 1.12f), 1.0f, .95f) * shade;
-        const glm::vec2 uv = uvAt(middle);
         const uint32_t base = static_cast<uint32_t>(vertices.size());
         const glm::vec3 lean = outward * 0.8f;
-        vertices.push_back({root, glm::normalize(face + lean), color * 0.80f, uv});
-        vertices.push_back({middle - across * half, glm::normalize(face - across * 0.35f + lean), color, uv});
-        vertices.push_back({middle + across * half, glm::normalize(face + across * 0.35f + lean), color, uv});
-        vertices.push_back({root + grows * reach, glm::normalize(face + lean), color * 1.15f, uv});
+        vertices.push_back({root, glm::normalize(face + lean), color * 0.80f, {kind, 0.0f}});
+        const glm::vec3 left = glm::normalize(face - across * 0.35f + lean), right = glm::normalize(face + across * 0.35f + lean);
+        vertices.push_back({middle - across * half, left, color, {kind - 1.0f, widest}});
+        vertices.push_back({middle + across * half, right, color, {kind + 1.0f, widest}});
+        vertices.push_back({root + grows * reach, glm::normalize(face + lean), color * 1.15f, {kind, 1.0f}});
+        // The rest of the outline, and a bend in the midrib: only close leaves use these,
+        // so they go after everything else and the near level stays compact.
+        const uint32_t extra = static_cast<uint32_t>(outline.size());
+        outline.push_back({second - across * half * narrower, left, color, {kind - narrower, other}});
+        outline.push_back({second + across * half * narrower, right, color, {kind + narrower, other}});
+        outline.push_back({rib, glm::normalize(face + lean), color, {kind, 0.5f}});
         // Wound both ways: back faces are culled, and a leaf has two sides.
-        for (uint32_t index : {0, 2, 3, 0, 3, 2, 0, 3, 1, 0, 1, 3}) indices.push_back(base + index);
+        if (!close) {
+            for (uint32_t index : {0, 2, 3, 0, 3, 2, 0, 3, 1, 0, 1, 3}) indices.push_back(base + index);
+            continue;
+        }
+        const bool tipward = other > widest;
+        const uint32_t left2 = outlineBase + extra, right2 = left2 + 1;
+        const uint32_t edge[] = {base, tipward ? base + 2 : right2, tipward ? right2 : base + 2, base + 3,
+                                 tipward ? left2 : base + 1, tipward ? base + 1 : left2};
+        for (int k = 0; k < 6; ++k) {
+            const uint32_t a = edge[k], b = edge[(k + 1) % 6], c = left2 + 2;
+            for (uint32_t index : {a, b, c, a, c, b}) indices.push_back(index);
+        }
     }
 }
 
@@ -835,11 +862,22 @@ Mesh::Geometry Mesh::treeBarkGeometry(glm::vec3 tint,
 
 Mesh::Geometry Mesh::treeLeafGeometry(glm::vec3 tint,
                       const TreeGenerator::Tree& tree, int lod) {
-    lod = std::clamp(lod, 0, 3);
+    lod = std::clamp(lod, 0, kCloseLeaves);
     std::vector<Vertex> vertices;
     std::vector<uint32_t> indices;
-    if (lod == 0) {
-        for (const auto& spray : tree.sprays) appendLeafCluster(vertices, indices, spray, tree.species, tint);
+    if (lod == 0 || lod == kCloseLeaves) {
+        std::vector<Vertex> outline;
+        auto build = [&](uint32_t outlineBase) {
+            for (const auto& spray : tree.sprays)
+                appendLeafCluster(vertices, indices, spray, tree.species, tint, lod == kCloseLeaves, outline, outlineBase);
+        };
+        build(0);
+        if (lod == kCloseLeaves) { // now that it is known where the outline goes
+            const uint32_t outlineBase = static_cast<uint32_t>(vertices.size());
+            vertices.clear(); indices.clear(); outline.clear();
+            build(outlineBase);
+        }
+        vertices.insert(vertices.end(), outline.begin(), outline.end());
     } else if (tree.species == TreeGenerator::Species::Oak) {
         for (const auto& leaf : tree.sprays) appendOakLeaf(vertices, indices, leaf, tint, lod);
     } else if (lod == 3) {
@@ -878,6 +916,7 @@ Mesh::FoliageGeometry Mesh::treeFoliageGeometry(glm::vec3 tint, const TreeGenera
         group.center = (lo+hi)*.5f;
         group.radius = glm::length(hi-lo)*.5f;
         group.cullRadius = group.radius;
+        const uint32_t nearBase = static_cast<uint32_t>(result.mesh.vertices.size());
         for (int lod=0;lod<3;++lod) {
             auto mesh = treeLeafGeometry(tint,bough,lod);
             auto& range=group.levels[lod];
@@ -887,6 +926,11 @@ Mesh::FoliageGeometry Mesh::treeFoliageGeometry(glm::vec3 tint, const TreeGenera
             for (uint32_t index:mesh.indices) result.mesh.indices.push_back(base+index);
             result.mesh.vertices.insert(result.mesh.vertices.end(),mesh.vertices.begin(),mesh.vertices.end());
         }
+        // The same vertices in the same order, joined up into more triangles.
+        group.close.firstIndex = static_cast<uint32_t>(result.mesh.indices.size());
+        for (uint32_t index : treeLeafGeometry(tint, bough, kCloseLeaves).indices)
+            result.mesh.indices.push_back(nearBase + index);
+        group.close.indexCount = static_cast<uint32_t>(result.mesh.indices.size()) - group.close.firstIndex;
         group.shadowNear.firstIndex = static_cast<uint32_t>(result.mesh.indices.size());
         const auto& near = group.levels[0];
         for (uint32_t i = near.firstIndex; i < near.firstIndex + near.indexCount; i += 3) {

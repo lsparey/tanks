@@ -23,7 +23,9 @@ invariant gl_Position;
 
 void main() {
     mat4 model = instanceData.instances[gl_InstanceIndex].model;
-    vec3 bend = instanceData.instances[gl_InstanceIndex].wind.xyz;
-    vec4 renderPos = model * vec4(bendTreePosition(inPosition, bend), 1.0);
+    vec4 wind = instanceData.instances[gl_InstanceIndex].wind;
+    vec3 position = bendTreePosition(inPosition, wind.xyz);
+    position += leafFlutter(inPosition, frame.windTime.x, wind.w);
+    vec4 renderPos = model * vec4(position, 1.0);
     gl_Position = frame.proj * frame.view * renderPos;
 }

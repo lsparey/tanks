@@ -1065,7 +1065,17 @@ void main() {
     // Implicit derivatives need uniform control flow; heightBlend is a push
     // constant, so this branch is.
     vec4 texSample = vec4(1.0);
-    if (heightBlend <= 0.5) texSample = texture(materialTex, sampleUV);
+    // Trees close by have separate leaves (Mesh's appendLeafCluster), whose UVs
+    // say where on the leaf this is. Each takes the texture's average colour.
+    const bool leafSheet = kSurface == kSurfaceTreeFoliage && fragFoliageFade.y > 0.5 && fragUV.x > 2.0;
+    const float leafClose = leafSheet ? clamp(fragFoliageFade.y - 1.0, 0.0, 1.0) : 0.0;
+    vec2 leafDetail = vec2(0.0); // how well the midrib and the veins resolve
+    if (kSurface == kSurfaceTreeFoliage) {
+        vec2 uvDx = dFdx(sampleUV), uvDy = dFdy(sampleUV);
+        vec2 footprint = abs(uvDx) + abs(uvDy);
+        leafDetail = 1.0 - smoothstep(vec2(0.12, 0.03), vec2(0.5, 0.12), footprint);
+        texSample = leafSheet ? textureLod(materialTex, vec2(0.5), 16.0) : textureGrad(materialTex, sampleUV, uvDx, uvDy);
+    } else if (heightBlend <= 0.5) texSample = texture(materialTex, sampleUV);
     vec3 texColor = texSample.rgb;
     // Boulders and loose stones (RockGeometry): the ground's rock picture,
     // projected along the world axes so it neither stretches nor shows a seam,
@@ -1517,6 +1527,26 @@ void main() {
     // the side that is seen.
     if (kSurface == kSurfaceTreeFoliage && fragFoliageFade.y > 0.5 &&
         dot(normal, frame.cameraPos.xyz - fragWorldPos) < 0.0) normal = -normal;
+    if (kSurface == kSurfaceTreeFoliage) {
+        // Closer still, each leaf catches the light at its own angle.
+        vec3 face = normalize(cross(dFdx(fragWorldPos), dFdy(fragWorldPos)));
+        if (dot(face, frame.cameraPos.xyz - fragWorldPos) < 0.0) face = -face;
+        if (leafClose > 0.0) {
+            normal = normalize(mix(normal, face, 0.55 * leafClose));
+            float across = abs(mod(fragUV.x + 2.0, 4.0) - 2.0), along = fragUV.y;
+            if (fragUV.x > 10.0) {
+                // Pine: a blade is a few needles side by side.
+                float needles = 0.5 + 0.5 * cos(across * 9.4);
+                albedo *= mix(1.0, 0.62 + 0.62 * needles, leafClose * leafDetail.x);
+            } else {
+                float rib = 1.0 - smoothstep(0.03, 0.14, across);
+                float vein = abs(fract(along * 6.0 - across * 1.3) - 0.5) * 2.0;
+                vein = smoothstep(0.72, 0.98, vein) * (1.0 - 0.6 * across);
+                albedo *= mix(vec3(1.0), vec3(0.93) + rib * vec3(0.55, 0.42, 0.30) * leafDetail.x
+                                         + vein * vec3(0.24, 0.20, 0.10) * leafDetail.y, leafClose);
+            }
+        }
+    }
     vec3 toLight = normalize(-frame.lightDir.xyz);
 
     // Offset the ray origin along the normal to avoid self-shadowing
@@ -1965,7 +1995,7 @@ void main() {
     // Opaque foliage still needs fine surface relief. Build a
     // derivative tangent frame from their real UV mapping, then treat albedo
     // luminance as a compact height channel.
-    if (isLeaf || (barkMaterial && kSurface != kSurfaceBark)) {
+    if ((isLeaf && !leafSheet) || (barkMaterial && kSurface != kSurfaceBark)) {
         vec3 dpdx = dFdx(fragWorldPos), dpdy = dFdy(fragWorldPos);
         vec2 duvdx = dFdx(sampleUV), duvdy = dFdy(sampleUV);
         float det = duvdx.x * duvdy.y - duvdx.y * duvdy.x;
@@ -2004,6 +2034,10 @@ void main() {
         lighting = ambientFill +
                    frame.sunColor.rgb * frame.sunColor.w * (0.85 * wrappedDiffuse + 0.22 * transmission);
         albedo *= mix(vec3(0.88, 0.98, 0.82), vec3(1.08, 1.16, 0.72), transmission);
+        // Seen against the sun, a thin leaf glows yellow-green.
+        if (leafClose > 0.0)
+            lighting += leafClose * 0.42 * frame.sunColor.rgb * frame.sunColor.w * shadowFactor *
+                        max(dot(-litNormal, toLight), 0.0) * vec3(1.38, 1.38, 0.45);
     }
 
     // Blades of grass: thin, waxy and translucent. Each is lit on its own
@@ -2123,7 +2157,7 @@ void main() {
     // sheen. Both remain much rougher than painted metal.
     if (rockMaterial) specularStrength = 0.055 * (1.0 - rockMoss);
     else if (barkMaterial) specularStrength = 0.01;
-    else if (isLeaf) specularStrength = 0.025;
+    else if (isLeaf) specularStrength = mix(0.025, 0.10, leafClose);
     else if (mapped && !tankMaterial) specularStrength = 1.0;
 
     vec3 viewDir = normalize(frame.cameraPos.xyz - fragWorldPos);
@@ -2232,7 +2266,7 @@ void main() {
     if (isLeaf) {
         vec3 halfDir = normalize(toLight + viewDir);
         float specAngle = max(dot(shadingNormal, halfDir), 0.0);
-        specular = vec3(pow(specAngle, 20.0) * specularStrength * 0.6 * shadowFactor);
+        specular = mix(vec3(1.0), vec3(0.8, 1.0, 0.5), leafClose) * (pow(specAngle, 20.0) * specularStrength * 0.6 * shadowFactor);
         // Fresnel/rim term: surfaces brighten at grazing view angles, a
         // cheap but very characteristic cue for metal. Kept subtle and
         // tinted toward neutral gray rather than white so it doesn't bleach

@@ -101,10 +101,15 @@ void main() {
         // The lower trunk stays stiff; displacement grows smoothly toward
         // the crown instead of saturating into a sideways translation.
         float height = max(inPosition.y, 0.0);
-        vec3 bend = instanceData.instances[gl_InstanceIndex].wind.xyz;
-        vec3 previousBend = instanceData.instances[gl_InstanceIndex].previousWind.xyz;
-        renderPos = model * vec4(bendTreePosition(inPosition, bend), 1.0);
-        previousPos = previousModel * vec4(bendTreePosition(inPosition, previousBend), 1.0);
+        vec4 wind = instanceData.instances[gl_InstanceIndex].wind;
+        vec4 previousWind = instanceData.instances[gl_InstanceIndex].previousWind;
+        vec3 bend = wind.xyz;
+        vec3 position = bendTreePosition(inPosition, bend);
+        vec3 previousPosition = bendTreePosition(inPosition, previousWind.xyz);
+        position += leafFlutter(inPosition, frame.windTime.x, wind.w);
+        previousPosition += leafFlutter(inPosition, frame.windTime.y, previousWind.w);
+        renderPos = model * vec4(position, 1.0);
+        previousPos = previousModel * vec4(previousPosition, 1.0);
         // Inverse transpose of the bend Jacobian, before the rigid model
         // transform. This keeps illumination attached to the bent surface.
         renderNormal.y -= 2.0 * height * dot(bend, inNormal);

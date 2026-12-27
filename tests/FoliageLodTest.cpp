@@ -53,6 +53,11 @@ int main() {
                 "Scale changed bend strength");
         require(glm::length(treeWind(translated,time+128)-wind) < 1e-6f,
                 "Wind discontinuity at clock wrap");
+        const glm::vec3 bough(12,4,-7);
+        const float flutter = leafFlutter(bough,time,1.f);
+        require(std::abs(leafFlutter(bough,time+128,1.f)-flutter) < 1e-6f, "Flutter discontinuity at clock wrap");
+        require(flutter > 0.f && flutter < .02f && leafFlutter(bough,time,0.f) == 0.f,
+                "Flutter outside the culling and shadow margins");
         auto instance = windInstance(scaled,time,.1f);
         require(glm::vec3(instance.wind)==treeWind(scaled,time) &&
                 glm::vec3(instance.previousWind)==treeWind(scaled,.1f), "Incorrect wind history");

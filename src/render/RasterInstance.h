@@ -16,9 +16,11 @@ struct RasterInstance {
     // per-shoe/per-wheel rotation isn't snapshotted yet, so fast spin motion
     // is under-represented until that's added.
     glm::mat4 previousModel{1};
+    // xyz: bend; w: how far leaves flutter, in model units (see tree_wind.glsl).
     glm::vec4 wind{0};
     glm::vec4 previousWind{0};
-    // x: fine coverage; y: 1 where leaves are single sheets (the near level);
+    // x: fine coverage; y: 1 where leaves are single sheets (the near level),
+    // rising to 2 close up;
     // z: stable group seed; w: history reactivity.
     glm::vec4 foliageFade{0};
 };
@@ -43,4 +45,10 @@ inline glm::vec3 treeWind(const glm::mat4& model, float seconds) {
 inline RasterInstance windInstance(const glm::mat4& model, float current, float previous) {
     return {model, model, glm::vec4(treeWind(model,current),0), glm::vec4(treeWind(model,previous),0),
             glm::vec4(0)};
+}
+
+// How far a bough's leaves flutter. They are never still, and gusts cross the tree.
+inline float leafFlutter(glm::vec3 bough, float seconds, float closeness) {
+    constexpr float omega = 6.28318530718f / 128.f;
+    return .013f * closeness * (.6f + .4f * std::sin(seconds*omega*21.f + glm::dot(bough, glm::vec3(.9f,.4f,.7f))));
 }
