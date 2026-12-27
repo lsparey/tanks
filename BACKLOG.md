@@ -67,7 +67,7 @@ scale, Arc A370M, 26 December. GPU ms per frame:
 ## Suggested order
 
 1. **P1** - report the driver regression.
-2. **R1, R3** - TAA quality and environment light.
+2. **R1** - TAA quality.
 3. **T4-T7** - landform character, rock, water and scenery.
 4. Everything else, by appetite.
 
@@ -116,7 +116,6 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 | ID | Item | Size | Tier | Source |
 | --- | --- | --- | --- | --- |
 | R1 | **Better TAA upsampling.** Jitter-aware reconstruction, sharper history sampling and variance clipping. Consider FSR if its native Linux path and licence suit. | M | Base | carried |
-| R3 | **Directional environment light.** Filtered sky reflections by roughness, replacing the flat fill, so metal and wet ground read properly. | M | Base | carried |
 | R4 | **Grounded effects.** Dust, smoke and explosions that soften where they meet the ground, take light and match the surface below. | M | Base | carried |
 | R5 | Restrained bloom and colour grading. Fixed exposure stays the reference. | S | Base | carried |
 | R6 | Tank dirt and mud that build up from the ground driven over. | M | Base | carried |
@@ -127,7 +126,7 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 | R11 | Independent leaf flutter; dust and cloud drift aligned with the wind. | S | Base | carried |
 | R12 | Ray-traced tree shadows that sway with the trees, and a check for grain in motion. | M | High | carried |
 | R13 | **Full GI mode.** Extend the `--gi` module with denoising and textured hits. Do not strip it. | L | High | carried |
-| R14 | Cached light probes, if indirect light still looks wrong on base hardware after R3. | L | Base | carried |
+| R14 | Cached light probes, if indirect light still looks wrong on base hardware. | L | Base | carried |
 | R15 | Camera fixes where new landforms cause clipping. | S | Base | carried |
 | R16 | Time of day, weather and volumetric fog. | L | High | carried |
 

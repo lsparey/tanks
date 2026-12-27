@@ -2115,6 +2115,25 @@ void Application::applyReferenceCamera() {
             }
         target = glm::vec3(wet.x + out.x * 8.0f, terrain_->heightAt(wet.x, wet.y) + 1.5f, wet.y + out.y * 8.0f);
         offset = glm::vec3(-out.x * 22.0f, 5.5f, -out.y * 22.0f);
+    } else if (referenceView_ == "bank") {
+        // Low over the wet ground at the water's edge nearest the tank.
+        const glm::vec3 from = tank_->position();
+        const float edge = boundaryHalfExtent_ - 2.0f;
+        auto wet = [&](glm::vec2 p) {
+            const auto level = waterLevelAt(p.x, p.y);
+            return level && *level > terrain_->heightAt(p.x, p.y);
+        };
+        glm::vec2 shore(from.x, from.z), out(1.0f, 0.0f);
+        bool found = false;
+        for (float reach = 1.0f; reach < 2.0f * edge && !found; reach += 0.5f)
+            for (int turn = 0; turn < 64 && !found; ++turn) {
+                const float angle = float(turn) * 6.2831853f / 64.0f;
+                const glm::vec2 way(std::cos(angle), std::sin(angle)), p = glm::vec2(from.x, from.z) + way * reach;
+                if (std::max(std::abs(p.x), std::abs(p.y)) > edge || !wet(p)) continue;
+                shore = p, out = way, found = true;
+            }
+        target = glm::vec3(shore.x, terrain_->heightAt(shore.x, shore.y), shore.y);
+        offset = glm::vec3(-out.x * 3.2f, 1.3f, -out.y * 3.2f);
     } else if (referenceView_ == "horizon") {
         // Out over the surrounding land, from just inside the boundary.
         float x = boundaryHalfExtent_ - 2.0f;

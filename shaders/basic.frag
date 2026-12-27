@@ -369,6 +369,31 @@ vec3 skyColor(vec3 dir) {
     return mix(color, cloudLight, cloudAlpha);
 }
 
+// What a surface reflects: skyColor above and sunlit grass below, blurred to
+// suit its roughness. The sky is a formula, so the blur is one too. The sun is
+// left out, as evaluateGGX adds its highlight.
+vec3 environmentLight(vec3 dir, float roughness) {
+    float blur = roughness * roughness;
+    // A rough surface sees a band of heights rather than one.
+    float height = pow(mix(clamp(dir.y, 0.0, 1.0), 0.5, blur * 0.6), 0.42);
+    vec3 sky = mix(frame.skyHorizon.rgb, frame.skyZenith.rgb, height);
+    vec2 uv = dir.xz / max(dir.y, 0.08) * frame.atmosphere.z - frame.windTime.x * kCloudDrift;
+    float density = textureLod(environmentClouds, uv, 1.0 + 5.0 * roughness).a;
+    float soft = 0.15 * roughness;
+    const float kMeanCover = 0.20;  // of CloudTextureGenerator at this threshold
+    float cover = mix(smoothstep(frame.cloudColor.w - soft, frame.cloudColor.w + 0.19 + soft, density), kMeanCover, blur) *
+                  smoothstep(0.08 - blur * 0.4, 0.18 + blur * 0.4, dir.y);
+    // Part way to grey, as skyAmbientTint is, or bare steel turns navy blue.
+    sky = mix(vec3(dot(sky, vec3(0.299, 0.587, 0.114))) * vec3(1.06, 1.0, 0.94), sky, 0.6);
+    sky = mix(sky, frame.cloudColor.rgb * 0.85, cover);
+    float sunHeight = max(normalize(-frame.lightDir.xyz).y, 0.0);
+    // Much of what lies below is in the object's own shade, or is the object.
+    vec3 grass = 0.7 * mix(vec3(0.095), indirectHitAlbedo(1u), 0.7) * (frame.sunColor.rgb * frame.sunColor.w * sunHeight +
+                                          frame.ambientColor.rgb * frame.ambientColor.w);
+    // Trees and hills stand a little above the horizon.
+    return mix(grass, sky, smoothstep(-0.04 - blur, 0.10 + blur, dir.y));
+}
+
 // Cloud shadows: project the shaded point along the sun direction onto a
 // virtual cloud layer and sample the same cloud texture/coverage threshold
 // the sky dome draws with. One textureLod of the already-bound cloud
@@ -1018,6 +1043,7 @@ void main() {
     }
     vec4 terrainControl = vec4(0.0);
     vec4 terrainFields = vec4(0.0);
+    float bareGround = 0.0;
     float fieldsOn = 0.0;
     if (heightBlend > 0.5) {
         // Rock, damp and sediment belong to real ground features, so past the
@@ -1231,6 +1257,7 @@ void main() {
         // Under standing blades the ground sees little of the sky or sun.
         grassColor *= mix(0.66, 0.88, smoothstep(6.0, 38.0, currentViewDist));
         texColor = mix(grassColor, bare.rgb * mix(0.90, 1.10, gravelPatch), rockiness);
+        bareGround = rockiness;
         // Soaked earth darkens at the waterline and under the lake.
         texColor *= mix(1.0, 0.58, smoothstep(0.84, 0.99, terrainFields.g) * fieldsOn);
 
@@ -1281,6 +1308,7 @@ void main() {
     // used for the per-type specularStrength overrides further below. Crates and
     // tank parts replace them from their surface maps, and water in its own
     // block.
+    float wetFilm = 0.0;
     float roughness = 0.55;      // generic/crates default
     float metalness = 0.0;
     float f0Dielectric = 0.04;
@@ -1297,6 +1325,13 @@ void main() {
         float wetGround = smoothstep(0.5, 1.0, terrainFields.g) * fieldsOn;
         roughness = mix(roughness, min(roughness, 0.46), wetGround);
         f0Dielectric = mix(f0Dielectric, 0.05, wetGround);
+        // At the water's edge a film of it lies over the mud. Moisture is 1
+        // under the water, which has a surface of its own to reflect from.
+        wetFilm = smoothstep(0.78, 0.90, terrainFields.g) * (1.0 - smoothstep(0.95, 0.99, terrainFields.g)) *
+                  smoothstep(0.5, 0.9, bareGround) * fieldsOn;
+        // It gathers in hollows rather than lying evenly.
+        if (wetFilm > 0.0) wetFilm *= smoothstep(0.30, 0.62, valueNoise2D(fragWorldPos.xz * 2.6 + 31.0) * 0.7 + valueNoise2D(fragWorldPos.xz * 7.0) * 0.3);
+        roughness = mix(roughness, 0.26, wetFilm);
     } else if (isLeaf) {                                   // foliage: waxy leaf sheen
         roughness = 0.55; f0Dielectric = 0.02;
     } else if (rockMaterial) {                             // stone: broad mineral sheen
@@ -2186,8 +2221,7 @@ void main() {
     // this, a high-metalness surface (diffuseWeight collapses toward 0) is
     // only ever lit by the sun's tight GGX highlight, reading as near-black
     // everywhere else. Most materials use a broad normal-based sky fill;
-    // the tank adds a view-dependent sky/ground approximation below. A real
-    // prefiltered environment/irradiance pass remains later roadmap work.
+    // the tank, crates and wet ground reflect environmentLight below.
     // F0 tints this by the steel colour for metals and by the small
     // dielectric reflectance otherwise. Leaves keep their existing model.
     vec3 ambientSpecular = vec3(0.0);
@@ -2229,19 +2263,15 @@ void main() {
             ambientSpecular = skyAmbientTint(sheenNormal) * frame.ambientColor.w * aoFactor * tip *
                               (0.02 + 0.05 * grazing * max(fragUV.y, 0.0)) * vec3(0.8, 1.0, 0.6);
         }
-        if (tankMaterial) {
-            // A broad sky/ground reflection gives armour a moving sheen
-            // even away from the direct sun highlight. Approximate the
-            // rough environment analytically, without extra reflection rays.
-            vec3 reflected = reflect(-viewDir, shadingNormal);
-            vec3 groundFill = frame.ambientColor.rgb * vec3(0.32, 0.29, 0.23);
-            vec3 environment = mix(groundFill, skyGradient(reflected),
-                                   smoothstep(-0.25, 0.35, reflected.y));
-            environment = mix(environment, skyAmbientTint(shadingNormal), roughness * roughness);
+        if (tankMaterial || (kSurface == kSurfaceProp && mapped) || wetFilm > 0.0) {
+            // The sky and ground around it, by the way it faces. Needs no rays.
+            vec3 environment = environmentLight(reflect(-viewDir, shadingNormal), roughness);
             float grazing = pow(1.0 - max(dot(shadingNormal, viewDir), 0.0), 5.0);
             vec3 envFresnel = f0 + (max(vec3(1.0 - roughness), f0) - f0) * grazing;
-            ambientSpecular = environment * frame.ambientColor.w * aoFactor *
-                              envFresnel * mix(1.0, 0.5, roughness);
+            vec3 reflected = environment * aoFactor * envFresnel * mix(1.15, 0.85, roughness);
+            // The bank and its reeds hide much of the low sky from the mud, which
+            // would otherwise look like pale sand from a distance.
+            ambientSpecular = isTerrain ? mix(ambientSpecular, reflected, wetFilm * 0.4) : reflected;
         }
     }
 
