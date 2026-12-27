@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 
 float ChaseCamera::obstruction(const Surroundings& world, glm::vec3 target, glm::vec3 eye) {
     const glm::vec3 look = target + glm::vec3(0, 1.3f, 0);
@@ -46,29 +47,39 @@ ChaseCamera::Place ChaseCamera::update(const Surroundings& world, glm::vec3 targ
         const float far = current_ ? 0.04f * glm::length(glm::vec2(place.distance - chosen_.distance, place.height - chosen_.height)) : 0;
         return obstruction(world, target, eye(target, back, place)) + moved + far;
     };
-    Place found = usual;
     // Nearly always clear, and then there is nothing to search for.
-    if (obstruction(world, target, eye(target, back, usual)) > 0.02f) {
-        float best = cost(usual);
-        for (float share : {1.0f, 0.85f, 0.7f, 0.58f})
-            for (float height : {1.2f, 1.5f, 1.9f, 2.3f, 2.8f, 3.5f, 4.3f, 5.2f, 6.5f}) {
-                if (height < lowest) continue;
-                const Place place{std::max(usual.distance * share, 3.6f), height};
-                if (const float c = cost(place); c < best) best = c, found = place;
+    if (obstruction(world, target, eye(target, back, usual)) <= 0.02f) {
+        chosen_ = usual;
+        next_ = 0;
+    } else {
+        constexpr float kShares[] = {1.0f, 0.85f, 0.7f, 0.58f};
+        constexpr float kHeights[] = {1.2f, 1.5f, 1.9f, 2.3f, 2.8f, 3.5f, 4.3f, 5.2f, 6.5f};
+        constexpr size_t kPlaces = std::size(kShares) * std::size(kHeights), kEachFrame = 4;
+        // With nothing on screen to ease from, all of them now.
+        for (size_t tried = 0; tried < (current_ ? kEachFrame : kPlaces);) {
+            if (next_ == 0) best_ = current_ ? chosen_ : usual, bestCost_ = cost(best_);
+            const Place place{std::max(usual.distance * kShares[next_ / std::size(kHeights)], 3.6f), kHeights[next_ % std::size(kHeights)]};
+            next_ = (next_ + 1) % kPlaces;
+            if (place.height >= lowest) {
+                ++tried;
+                if (const float c = cost(place); c < bestCost_) bestCost_ = c, best_ = place;
             }
-        // Two places about as good as each other must not swap back and forth.
-        if (current_ && cost(chosen_) < best + 0.15f) found = chosen_;
+            if (next_ == 0) {
+                // Two places about as good as each other must not swap back and forth.
+                if (!current_ || bestCost_ + 0.15f < cost(chosen_)) chosen_ = best_;
+                break;
+            }
+        }
     }
-    chosen_ = found;
-    if (!current_) current_ = found, speed_ = {0, 0};
+    if (!current_) current_ = chosen_, speed_ = {0, 0};
     // A spring that never overshoots: it sets off and arrives gently.
     constexpr float kPull = 5.0f;
     auto ease = [step = std::min(dt, 0.05f)](float& at, float& speed, float goal) {
         speed += (kPull * kPull * (goal - at) - 2 * kPull * speed) * step;
         at += speed * step;
     };
-    ease(current_->distance, speed_.distance, found.distance);
-    ease(current_->height, speed_.height, found.height);
+    ease(current_->distance, speed_.distance, chosen_.distance);
+    ease(current_->height, speed_.height, chosen_.height);
     // Never through the ground, however quickly it rises.
     const glm::vec3 at = eye(target, back, *current_);
     if (const float buried = world.ground(at.x, at.z) + kGroundClearance - at.y; buried > 0) {

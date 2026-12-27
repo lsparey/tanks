@@ -8,7 +8,8 @@
 // Decides how far behind and above the tank its camera can go. Normally that is
 // the view's own distance and height; where leaves, rock or rising ground are in
 // the way it moves closer, dips under the branches or climbs, whichever loses least,
-// and eases back once the usual place is clear.
+// and eases back once the usual place is clear. The search is spread over a few
+// frames, since each place takes many samples.
 class ChaseCamera {
 public:
     struct Place {
@@ -24,7 +25,7 @@ public:
     static constexpr float kGroundClearance = 0.7f;
 
     // The next frame starts afresh instead of easing: a new match, or another tank.
-    void reset() { current_.reset(); }
+    void reset() { current_.reset(), next_ = 0; }
 
     // target: the tank's position. back: unit vector to the camera from it. lowest:
     // the least height that is any use, such as one that sees over the turret.
@@ -40,4 +41,7 @@ public:
 private:
     std::optional<Place> current_;
     Place chosen_, speed_;
+    size_t next_ = 0;  // place to try next, and the best so far
+    Place best_;
+    float bestCost_ = 0;
 };

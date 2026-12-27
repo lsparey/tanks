@@ -1,7 +1,7 @@
 #pragma once
 
-#include <array>
-#include <cstdint>
+#include <algorithm>
+#include <cmath>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -14,14 +14,15 @@ public:
         const glm::ivec3 cell = cellOf((a + b + c) / 3.0f);
         if (!inside(cell)) return;
         if (cells_.empty()) cells_.resize(size_t(kSize.x) * kSize.y * kSize.z);
+        reach_ = std::max(reach_, std::hypot(std::abs(float(cell.x - kSize.x / 2) + 0.5f) + 0.5f, std::abs(float(cell.z - kSize.z / 2) + 0.5f) + 0.5f) * kCell);
         cells_[index(cell)] += 0.5f * glm::length(glm::cross(b - a, c - a)) / (kCell * kCell * kCell);
     }
     float at(glm::vec3 point) const {
         const glm::ivec3 cell = cellOf(point);
         return cells_.empty() || !inside(cell) ? 0.0f : cells_[index(cell)];
     }
-    // Leaves never reach further than this from the trunk.
-    static constexpr float reach() { return kCell * float(kSize.x) * 0.7072f; }
+    // No leaves are further than this from the trunk.
+    float reach() const { return reach_; }
 
 private:
     static constexpr float kCell = 0.25f;
@@ -34,4 +35,5 @@ private:
     }
     static size_t index(glm::ivec3 c) { return (size_t(c.y) * kSize.z + c.z) * kSize.x + c.x; }
     std::vector<float> cells_;
+    float reach_ = 0;
 };

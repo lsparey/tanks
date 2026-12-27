@@ -3585,15 +3585,17 @@ void Application::followTank(const Tank& tank, bool alongGun, float deltaTime) {
 
     // Only what is near enough to matter.
     const float reach = usual.distance + 1.0f;
-    struct NearTree { glm::mat4 toLocal; float scale; const LeafVolume* leaves; };
+    struct NearTree { glm::mat4 toLocal; float x, z, scale, reachSquared; const LeafVolume* leaves; };
     std::vector<NearTree> trees;
     struct Ball { glm::vec3 centre; float radius; };
     std::vector<Ball> rocks;
     std::vector<const TreeInstance*> trunks;
     std::vector<const Hedgerows::Piece*> hedges;
     for (const auto& tree : trees_)
-        if (glm::distance(tree.position, target) < reach + LeafVolume::reach() * tree.scale)
-            trees.push_back({glm::inverse(tree.worldMatrix()), tree.scale, &leafVolumes_[tree.meshVariant]}), trunks.push_back(&tree);
+        if (const float leafy = leafVolumes_[tree.meshVariant].reach() * tree.scale; glm::distance(tree.position, target) < reach + leafy) {
+            trees.push_back({glm::inverse(tree.worldMatrix()), tree.position.x, tree.position.z, tree.scale, leafy * leafy, &leafVolumes_[tree.meshVariant]});
+            trunks.push_back(&tree);
+        }
     for (const auto& piece : hedges_)
         if (glm::distance(piece.position, target) < reach + Hedgerows::kSpacing) hedges.push_back(&piece);
     for (const auto& rock : rocks_)
@@ -3608,7 +3610,10 @@ void Application::followTank(const Tank& tank, bool alongGun, float deltaTime) {
         [&](glm::vec3 point) {
             float leaf = 0;
             // Scaling a tree spreads the same leaves over more room.
-            for (const auto& tree : trees) leaf += tree.leaves->at(glm::vec3(tree.toLocal * glm::vec4(point, 1))) / tree.scale;
+            for (const auto& tree : trees) {
+                const float x = point.x - tree.x, z = point.z - tree.z;
+                if (x * x + z * z < tree.reachSquared) leaf += tree.leaves->at(glm::vec3(tree.toLocal * glm::vec4(point, 1))) / tree.scale;
+            }
             for (const auto* piece : hedges) {
                 const glm::vec3 from = point - piece->position;
                 const float along = glm::dot(from, piece->along);
