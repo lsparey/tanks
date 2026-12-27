@@ -32,6 +32,19 @@ vec2 terrainMapUV(vec2 xz) {
     return 1.0 - abs(1.0 - mod(uv, 2.0));
 }
 
+// How thickly dead leaves lie here, 0 to 1, from the field map's alpha: above
+// 0.75 under broad-leaved trees, below it under pines, whose needles these are
+// instead. They gather in drifts, so the edge is never a ring round the tree.
+float leafLitter(float fieldAlpha, vec2 xz, out bool needles) {
+    float signedAmount = (fieldAlpha - 0.75) * 4.0;
+    needles = signedAmount < 0.0;
+    float amount = abs(signedAmount);
+    if (fieldAlpha < 0.25 || amount < 0.03) return 0.0;
+    float drift = valueNoise2D(xz * 1.3 + vec2(17.3, 41.9)) * 0.65 + valueNoise2D(xz * 3.7 + vec2(5.1, 77.3)) * 0.35;
+    return clamp(amount * 1.5 - (1.0 - drift) * 0.75, 0.0, 1.0);
+}
+const vec3 kLeafLitter = vec3(0.088, 0.058, 0.030), kNeedleLitter = vec3(0.092, 0.050, 0.025);
+
 struct GroundCover {
     float bankMud;        // trodden wet earth at a waterline
     float sedimentBar;    // bare deposits beside water

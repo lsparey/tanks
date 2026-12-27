@@ -85,7 +85,7 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 | P7 | Batch track marks (up to 256 draws) and short-lived effects, keeping smoke sorted. | S | Base | carried |
 | P8 | Reuse per-frame CPU storage for instances, foliage draws and ray instances. Low value now: visibility and recording take under 2 ms. | S | Base | carried |
 | P9 | Terrain chunk culling and LOD. Needed before T4 adds much geometry. | M | Base | carried |
-| P10 | GPU-driven culling and indirect draws, if P9 or T8 makes CPU selection a limit. | L | Base | carried |
+| P10 | GPU-driven culling and indirect draws, if P9 or more plants make CPU selection a limit. | L | Base | carried |
 | P11 | Automatic dynamic resolution on top of the existing fixed render scale. | S | Base | carried |
 | P12 | Set and enforce a memory cap. Last observed GPU allocation was about 462 MiB, before terrain refinement. | S | Base | carried |
 | P13 | Uncapped present mode for benchmarking, so vsync does not hide gains. | S | Base | carried |
@@ -98,8 +98,7 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 | T4 | **Finish the landforms.** Knolls, scarps, hollows and breaks of slope at tank scale are done on both kinds of map (`GroundRelief`). Left: sunken lanes and ditches, which belong with T10, and scree slopes. | S | Base | new |
 | T5 | **Finish the rock faces.** Broken ledges, side-projected stone and fallen blocks are done. Left: cliffs tall enough to be landmarks, which needs the ground itself to change, and rock faces on the hills outside the play area. | M | Base | new |
 | T6 | **Finish the water.** Colour, clarity, ripples, reflections and wet banks are done. Left: sunlight patterns on the bed, a bed that looks bent through the surface, and floating plants. | S | Base | new + carried |
-| T7 | **More kinds of plant**, such as bracken, to join the bushes, reeds (`PlantGeometry`) and boulders (`RockGeometry`), which are done. | M | Base | new |
-| T8 | **Finish the plants among the grass.** Buttercups, daisies, clover and seed heads are done. Left: leaf litter under the trees, and taller plants such as docks and thistles. Must not cost noticeable frame time. | S | Base | new + carried |
+| T7 | **More kinds of plant**, such as cow parsley, foxgloves and brambles, to join the bushes, reeds, nettles, thistles, docks and ferns (`PlantGeometry`), which are done. | M | Base | new |
 | T9 | **Streams on advanced maps.** Basic maps have a real river now. Advanced maps still have only lakes: their streams were disabled for looking too narrow and appearing from nowhere, so a course from edge to edge like the basic one is the way in. | M | Base | carried |
 | T10 | **Man-made features on the map.** One hedge crosses each map (`Hedgerows`). More looked wrong: a pattern of fields needs something to explain it. Anything further, such as a track with its gate and walls, should be placed together as one believable group. | M | Base | new |
 | T11 | Dropped: the orange boundary stripe stays as it is, by choice (December 2026). | - | - | - |
@@ -213,6 +212,11 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 - **Bushes and reeds** (`PlantGeometry`) use no texture: their vertices carry the final
   colour and how open to the light each point is. They are not in the ray-traced scene;
   their shadows come from the tree shadow map, so the ray-traced shadow modes show none.
+- **Weeds** (`PlantGeometry::weed`, `spawnWeeds`) are placed by habitat and shrink away
+  between 34 and 48 m. Only the nearest shadow cascade draws them.
+- **Fallen leaves** are blades of grass that `grass.vert` lays flat, so they add no
+  geometry. The field map's alpha says what fell where: 0.75 is none, above it broad
+  leaves, below it pine needles. `leafLitter` in `ground_cover.glsl` reads it for both shaders.
 - **Grass is drawn before the ground** and shares its material rules through
   `ground_cover.glsl`; change those there, never in one shader alone. The density rule
   is written twice, in `GrassTiles::density` and `grass.vert`, and must match.

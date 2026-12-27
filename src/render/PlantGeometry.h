@@ -27,4 +27,9 @@ constexpr int kHedgeVariants = 4, kHedgeLodCount = 5;
 Mesh::Geometry hedge(int variant, int lod);
 // A clump of waterside reeds with bulrush heads, just over a unit tall.
 Mesh::Geometry reeds(int variant, int lod);
+// Taller weeds, two variants of each kind: a clump of nettles, a thistle in
+// flower, a dock gone to seed, and a fern for under the trees.
+enum class Weed { Nettle, Thistle, Dock, Fern };
+constexpr int kWeedVariants = 8;
+Mesh::Geometry weed(int variant, int lod);
 }  // namespace PlantGeometry

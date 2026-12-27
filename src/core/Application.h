@@ -411,6 +411,7 @@ private:
     std::vector<std::unique_ptr<Mesh>> hedgeMeshes_;  // likewise
     std::vector<std::unique_ptr<Mesh>> shrubMeshes_;  // by level of detail, then variant
     std::vector<std::unique_ptr<Mesh>> reedMeshes_;
+    std::vector<std::unique_ptr<Mesh>> weedMeshes_;
     std::unique_ptr<Mesh> cloudDomeMesh_;
     std::vector<Box> boxes_;
     std::vector<Projectile> projectiles_;
@@ -577,6 +578,8 @@ private:
     std::vector<RockInstance> smallRocks_;
     // Waterside reeds along generated shorelines; see spawnReeds.
     std::vector<ReedInstance> reeds_;
+    // Patches of taller weeds, and ferns under the trees; see spawnWeeds.
+    std::vector<WeedInstance> weeds_;
     // Static collision circles for trees/rocks, built once after spawning
     // both -- see Tank::update.
     std::vector<CollisionSystem::CircleObstacle> obstacles_;
@@ -659,10 +662,14 @@ private:
     // Rock faces and what has fallen from them. Runs after all other scenery,
     // so nothing else moves.
     void buildCrags();
+    // The map of rock, damp, sediment and fallen leaves that ground shading and
+    // grass share. Needs the trees in place.
+    void buildGroundFields();
     void spawnShrubs();
     void plantHedges();
     void spawnSmallRocks();
     void spawnReeds();
+    void spawnWeeds();
     void spawnExplosion(glm::vec3 position);
     void spawnDynamicLight(glm::vec3 position, glm::vec3 color, float radius, float intensity,
                             float lifetime);

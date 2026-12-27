@@ -333,3 +333,198 @@ Mesh::Geometry PlantGeometry::reeds(int variant, int lod) {
     }
     return b.mesh;
 }
+
+namespace {
+// Each level of detail keeps one in this many leaves, widened to match.
+constexpr int kWeedKeep[] = {1, 2, 4};
+constexpr float kWeedWiden[] = {1.0f, 1.55f, 2.3f};
+
+// A long leaf that arches over, folded along its middle: docks and thistles.
+void archingLeaf(Builder& b, glm::vec3 base, glm::vec3 out, float rise, float length, float width, float droop,
+                 int segments, glm::vec3 color, float open) {
+    const glm::vec3 side = glm::normalize(glm::cross(out, kUp));
+    uint32_t last[3] = {};
+    for (int s = 0; s <= segments; ++s) {
+        const float t = float(s) / segments;
+        const glm::vec3 p = base + length * (out * (t * std::cos(rise)) + kUp * (t * std::sin(rise) - droop * t * t));
+        const glm::vec3 slope = glm::normalize(out * std::cos(rise) + kUp * (std::sin(rise) - 2.0f * droop * t));
+        const glm::vec3 face = glm::normalize(glm::cross(side, slope));
+        const float half = width * 0.5f * std::pow(std::max(std::sin(kPi * (0.10f + 0.90f * t)), 0.0f), 0.7f);
+        const glm::vec3 fold = face * half * 0.35f, shade = color * glm::mix(0.8f, 1.12f, t);
+        const float light = open * glm::mix(0.55f, 1.0f, t);
+        const uint32_t now[3] = {b.add(p - side * half + fold, face + side * 0.35f, shade, light, 1.0f),
+                                 b.add(p, face, shade * 1.15f, light, 1.0f),
+                                 b.add(p + side * half + fold, face - side * 0.35f, shade, light, 1.0f)};
+        if (s > 0)
+            for (int i = 0; i < 2; ++i) {
+                b.sheet(last[i], last[i + 1], now[i]);
+                b.sheet(last[i + 1], now[i + 1], now[i]);
+            }
+        std::copy(now, now + 3, last);
+    }
+}
+
+glm::vec3 around(float angle) { return {std::cos(angle), 0.0f, std::sin(angle)}; }
+
+void nettle(Builder& b, std::mt19937& rng, int lod) {
+    const glm::vec3 green(0.056f, 0.106f, 0.018f);
+    constexpr int kStems = 9, kPairs = 8;
+    for (int i = 0; i < kStems; ++i) {
+        const float angle = i * 2.39996f, out = 0.19f * std::sqrt((i + 0.3f) / kStems);
+        const glm::vec3 base = around(angle) * out;
+        const float tall = between(rng, 0.38f, 0.54f) * (1.0f - out), lean = between(rng, 0.02f, 0.10f);
+        const glm::vec3 top = base + around(angle + between(rng, -0.8f, 0.8f)) * lean + kUp * tall;
+        const float shade = between(rng, 0.82f, 1.2f), turn = between(rng, 0.0f, kPi);
+        rod<2>(b, base, top, {{{0.0f, 0.0045f}, {1.0f, 0.0020f}}}, 3, green * 0.9f, 0.2f, 0.8f);
+        for (int j = 0; j < kPairs; ++j) {
+            // Pairs of toothed leaves, each at right angles to the last and
+            // smaller towards the top, hanging a little.
+            const float up = (j + 1.0f) / kPairs, size = glm::mix(0.115f, 0.040f, up * up) * between(rng, 0.85f, 1.15f);
+            const float wander = between(rng, -0.25f, 0.25f);
+            if ((j + i + 1) % kWeedKeep[lod] != 0 && j + 1 != kPairs) continue;
+            for (int k = 0; k < 2; ++k) {
+                const glm::vec3 spoke = around(turn + j * 0.5f * kPi + k * kPi + wander);
+                const float grown = size * (lod == 0 ? 1.0f : lod == 1 ? 1.30f : 1.65f);
+                leaf(b, glm::mix(base, top, up), spoke + kUp * glm::mix(-0.22f, 0.45f, up), kUp + spoke * 0.3f, kUp * 0.3f,
+                     grown, grown * 0.60f, green * shade * glm::mix(0.8f, 1.35f, up), 0.30f + 0.70f * up);
+            }
+        }
+    }
+}
+
+void thistleHead(Builder& b, std::mt19937& rng, glm::vec3 at, glm::vec3 up, float size, int lod) {
+    const int sides = lod == 0 ? 6 : lod == 1 ? 4 : 3;
+    rod<4>(b, at, at + up * size, {{{0.0f, size * 0.12f}, {0.30f, size * 0.42f}, {0.70f, size * 0.38f}, {1.0f, size * 0.24f}}},
+           sides, {0.105f, 0.150f, 0.062f}, 0.8f, 1.0f);
+    // The purple brush on top.
+    const int tufts = lod == 0 ? 9 : lod == 1 ? 5 : 3;
+    const glm::vec3 x = perpendicular(up), z = glm::cross(up, x);
+    const float turn = between(rng, 0.0f, 6.0f);
+    for (int i = 0; i < tufts; ++i) {
+        const float angle = turn + 2.0f * kPi * i / tufts;
+        const glm::vec3 spoke = x * std::cos(angle) + z * std::sin(angle);
+        leaf(b, at + up * size * 0.92f, up + spoke * 0.55f, spoke * -1.0f + up, up * 0.6f, size * 0.95f,
+             size * 3.4f / tufts, {0.235f, 0.075f, 0.200f}, 1.0f);
+    }
+}
+
+void thistle(Builder& b, std::mt19937& rng, int lod) {
+    const glm::vec3 green(0.076f, 0.112f, 0.046f);  // greyer than the grass
+    const float tall = between(rng, 0.50f, 0.62f);
+    const glm::vec3 top = around(between(rng, 0.0f, 6.28f)) * 0.04f + kUp * tall;
+    auto spiny = [&](glm::vec3 base, glm::vec3 out, float rise, float length, float open) {
+        const float width = length * 0.17f;
+        const int segments = lod == 0 ? 3 : 2;
+        archingLeaf(b, base, out, rise, length, width * (lod == 0 ? 1.0f : lod == 1 ? 1.7f : 2.6f), 0.55f, segments, green, open);
+        // Cut into spreading, pointed lobes along both sides.
+        if (lod > 0) return;
+        const glm::vec3 side = glm::normalize(glm::cross(out, kUp));
+        for (int i = 0; i < 4; ++i)
+            for (float s : {-1.0f, 1.0f}) {
+                const float t = 0.22f + 0.17f * i;
+                const glm::vec3 p = base + length * (out * (t * std::cos(rise)) + kUp * (t * std::sin(rise) - 0.55f * t * t));
+                leaf(b, p, side * s + out * 0.55f + kUp * 0.35f, kUp, kUp * 0.4f, length * (0.21f - 0.025f * i), length * 0.075f,
+                     green * 1.15f, open * 0.95f);
+            }
+    };
+    rod<2>(b, {0.0f, 0.0f, 0.0f}, top, {{{0.0f, 0.0090f}, {1.0f, 0.0045f}}}, lod == 0 ? 5 : 3, green * 1.7f, 0.6f, 1.0f);
+    for (int i = 0; i < 8; ++i) {  // a rosette on the ground
+        const float angle = i * 2.39996f + between(rng, -0.2f, 0.2f), length = between(rng, 0.19f, 0.27f), rise = between(rng, 0.40f, 0.75f);
+        if (lod < 2 || i % 2 == 0) spiny(kUp * 0.01f, around(angle), rise, length, 0.75f);
+    }
+    for (int i = 0; i < 10; ++i) {  // and up the stem
+        const float up = 0.16f + 0.072f * i, angle = i * 2.39996f + 1.0f, length = glm::mix(0.19f, 0.07f, up) * between(rng, 0.9f, 1.1f);
+        if (lod < 2 || i % 2 == 0) spiny(top * up, around(angle), 0.75f, length, 0.55f + 0.45f * up);
+    }
+    thistleHead(b, rng, top, glm::normalize(top + kUp), 0.052f, lod);
+    for (int i = 0; i < 5; ++i) {
+        const float up = between(rng, 0.60f, 0.84f), angle = i * 2.39996f + 0.4f, reach = between(rng, 0.09f, 0.15f);
+        const glm::vec3 from = top * up, to = from + around(angle) * reach + kUp * reach * between(rng, 0.9f, 1.5f);
+        const glm::vec3 end = {to.x, std::min(to.y, tall + 0.01f), to.z};
+        rod<2>(b, from, end, {{{0.0f, 0.0045f}, {1.0f, 0.0030f}}}, 3, green * 1.7f, 0.8f, 1.0f);
+        thistleHead(b, rng, end, glm::normalize(end - from + kUp * 0.1f), between(rng, 0.036f, 0.048f), lod);
+    }
+}
+
+void dock(Builder& b, std::mt19937& rng, int lod) {
+    const glm::vec3 green(0.062f, 0.122f, 0.022f), rust(0.128f, 0.058f, 0.025f);
+    const int segments = lod == 0 ? 4 : lod == 1 ? 3 : 2;
+    for (int i = 0; i < 10; ++i) {
+        const float angle = i * 2.39996f + between(rng, -0.25f, 0.25f), inner = 1.0f - i / 10.0f;
+        const float length = between(rng, 0.24f, 0.33f), rise = glm::mix(0.55f, 1.15f, inner);
+        // Older leaves turn red at the edges.
+        const glm::vec3 color = glm::mix(green, rust, between(rng, 0.0f, 1.0f) < 0.18f ? 0.55f : 0.0f) * between(rng, 0.85f, 1.2f);
+        const float droop = between(rng, 0.45f, 0.75f);
+        if (lod == 2 && i % 2) continue;
+        archingLeaf(b, around(angle) * 0.02f, around(angle), rise, length, length * 0.30f * (lod == 2 ? 1.7f : 1.0f), droop,
+                    segments, color, 0.80f);
+    }
+    const int spikes = 2;
+    for (int i = 0; i < spikes; ++i) {
+        const float tall = between(rng, 0.52f, 0.64f) * (i ? 0.82f : 1.0f);
+        const glm::vec3 base = around(i * 2.6f) * 0.025f, top = base * 3.5f + kUp * tall;
+        rod<2>(b, base, top, {{{0.0f, 0.0065f}, {1.0f, 0.0022f}}}, lod == 0 ? 5 : 3, glm::mix(green, rust, 0.45f), 0.3f, 1.0f);
+        // Whorls of rusty seed, close together up the top half.
+        constexpr int kSeeds = 60;
+        for (int j = 0; j < kSeeds; ++j) {
+            const float up = glm::mix(0.40f, 1.0f, (j + 0.5f) / kSeeds), angle = j * 2.39996f;
+            const float size = glm::mix(0.050f, 0.020f, up) * between(rng, 0.75f, 1.2f), shade = between(rng, 0.75f, 1.25f);
+            if (j % kWeedKeep[lod] != 0 && j + 1 != kSeeds) continue;
+            leaf(b, glm::mix(base, top, up), around(angle) + kUp * 1.1f, around(angle) + kUp * 0.5f, around(angle) * 0.6f,
+                 size * (lod == 0 ? 1.0f : lod == 1 ? 1.2f : 1.4f), size * 0.62f * kWeedWiden[lod], rust * shade, 0.60f + 0.40f * up);
+        }
+    }
+}
+
+void fern(Builder& b, std::mt19937& rng, int lod) {
+    const glm::vec3 green(0.058f, 0.122f, 0.022f);
+    constexpr int kFronds = 11, kLeaflets = 15;
+    for (int i = 0; i < kFronds; ++i) {
+        const float angle = i * 2.39996f, inner = 1.0f - float(i) / kFronds;
+        const float length = between(rng, 0.44f, 0.58f), rise = glm::mix(0.70f, 1.25f, inner), droop = between(rng, 0.45f, 0.62f);
+        const float shade = between(rng, 0.82f, 1.18f);
+        const glm::vec3 out = around(angle + between(rng, -0.2f, 0.2f)), side = glm::normalize(glm::cross(out, kUp));
+        auto at = [&](float t) {
+            return out * 0.015f + length * (out * (t * std::cos(rise)) + kUp * (t * std::sin(rise) - droop * t * t));
+        };
+        // The stalk, then leaflets along both sides, longest low down.
+        uint32_t last[2] = {};
+        const int joints = lod == 0 ? 5 : lod == 1 ? 3 : 2;
+        for (int s = 0; s <= joints; ++s) {
+            const float t = float(s) / joints, half = 0.0045f * (1.0f - 0.8f * t);
+            const uint32_t now[2] = {b.add(at(t) - side * half, kUp, green * 0.8f, 0.4f + 0.5f * t, 1.0f),
+                                     b.add(at(t) + side * half, kUp, green * 0.8f, 0.4f + 0.5f * t, 1.0f)};
+            if (s > 0) {
+                b.sheet(last[0], last[1], now[0]);
+                b.sheet(last[1], now[1], now[0]);
+            }
+            std::copy(now, now + 2, last);
+        }
+        for (int j = 0; j < kLeaflets; ++j) {
+            const float t = 0.16f + 0.82f * j / (kLeaflets - 1);
+            const float grown = length * 0.30f * std::pow(1.0f - t, 0.75f) * std::min(1.0f, 0.55f + 1.6f * (t - 0.16f)) + 0.012f;
+            if ((j + i) % kWeedKeep[lod] != 0) continue;
+            const glm::vec3 slope = glm::normalize(out * std::cos(rise) + kUp * (std::sin(rise) - 2.0f * droop * t));
+            const glm::vec3 face = glm::normalize(glm::cross(side, slope));
+            for (float s : {-1.0f, 1.0f})
+                leaf(b, at(t), side * s + slope * 0.35f - face * 0.12f, face, face * 0.4f, grown,
+                     length * 0.062f * (0.6f + 0.6f * (1.0f - t)) * (lod == 0 ? 1.0f : lod == 1 ? 2.0f : 3.9f),
+                     green * shade * glm::mix(0.88f, 1.25f, t), (0.35f + 0.65f * t) * glm::mix(0.8f, 1.0f, inner));
+        }
+    }
+}
+}  // namespace
+
+Mesh::Geometry PlantGeometry::weed(int variant, int lod) {
+    std::mt19937 rng(static_cast<uint32_t>(variant) * 5881u + 211u);
+    Builder b;
+    switch (static_cast<Weed>(variant / 2)) {
+        case Weed::Nettle: nettle(b, rng, lod); break;
+        case Weed::Thistle: thistle(b, rng, lod); break;
+        case Weed::Dock: dock(b, rng, lod); break;
+        case Weed::Fern: fern(b, rng, lod); break;
+    }
+    // Drooping tips rest on the ground.
+    for (Vertex& v : b.mesh.vertices) v.position.y = std::max(v.position.y, 0.0f);
+    return b.mesh;
+}

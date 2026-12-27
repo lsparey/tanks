@@ -19,3 +19,7 @@ struct ReedInstance {
         return glm::scale(m, glm::vec3(scale));
     }
 };
+
+// Nettles, thistles, docks and ferns (PlantGeometry::weed), placed and drawn
+// the same way.
+using WeedInstance = ReedInstance;

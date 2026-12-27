@@ -559,33 +559,6 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     terrainControlTexture_ = std::make_unique<Texture>(Texture::fromPixels(
         *context_, *commands_, kTerrainControlRes, kTerrainControlRes, terrainControlPixels,
         /*repeat=*/false));
-    // Generated rock/moisture/sediment classification. Alpha 1 enables it. A
-    // map without any binds one zero texel, which leaves basic.frag's analytic
-    // height/slope rules in charge.
-    std::vector<uint8_t> terrainFieldPixels(4, 0);
-    uint32_t terrainFieldRes = 1;
-    if (terrainBuild.materials) {
-        const auto& fields = *terrainBuild.materials;
-        terrainFieldRes = kTerrainControlRes;
-        terrainFieldPixels.assign(size_t(terrainFieldRes) * terrainFieldRes * 4, 0);
-        auto encodeField = [](float value) {
-            return static_cast<uint8_t>(std::lround(glm::clamp(value, 0.0f, 1.0f) * 255.0f));
-        };
-        for (uint32_t y = 0; y < terrainFieldRes; ++y) {
-            float worldZ = (static_cast<float>(y) / (terrainFieldRes - 1) - 0.5f) * fields.worldSize;
-            for (uint32_t x = 0; x < terrainFieldRes; ++x) {
-                float worldX = (static_cast<float>(x) / (terrainFieldRes - 1) - 0.5f) * fields.worldSize;
-                size_t offset = (static_cast<size_t>(y) * terrainFieldRes + x) * 4;
-                terrainFieldPixels[offset] = encodeField(fields.rockAt(worldX, worldZ));
-                terrainFieldPixels[offset + 1] = encodeField(fields.moistureAt(worldX, worldZ));
-                terrainFieldPixels[offset + 2] = encodeField(fields.sedimentAt(worldX, worldZ));
-                terrainFieldPixels[offset + 3] = 255;
-            }
-        }
-    }
-    terrainFieldTexture_ = std::make_unique<Texture>(Texture::fromPixels(
-        *context_, *commands_, terrainFieldRes, terrainFieldRes, terrainFieldPixels,
-        /*repeat=*/false));
     std::vector<uint8_t> trackPixels = TrackTextureGenerator::generate(128);
     trackTexture_ = std::make_unique<Texture>(
         Texture::fromPixels(*context_, *commands_, 128, 128, trackPixels, /*repeat=*/false));
@@ -657,10 +630,6 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     // as a thin bright line along the top of the wall.
     boundaryWallTexture_ = std::make_unique<Texture>(Texture::fromPixels(
         *context_, *commands_, 128, 128, boundaryWallPixels, /*repeat=*/true, /*repeatV=*/false));
-    // Terrain draws read their materials from the ground arrays instead of a
-    // texture of their own.
-    terrainMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(*whiteTexture_, terrainControlTexture_.get(),
-                                                                    terrainFieldTexture_.get());
     trackMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(*trackTexture_, noSurfaceTexture_.get());
     cloudMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(*cloudTexture_);
     // Bark and leaf material sets are allocated per mesh variant instead,
@@ -997,6 +966,8 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
             shrubMeshes_.push_back(upload(PlantGeometry::shrub(i, lod)));
         for (int i = 0; i < PlantGeometry::kReedVariants; ++i)
             reedMeshes_.push_back(upload(PlantGeometry::reeds(i, lod)));
+        for (int i = 0; i < PlantGeometry::kWeedVariants; ++i)
+            weedMeshes_.push_back(upload(PlantGeometry::weed(i, lod)));
     }
     for (int lod = 0; lod < PlantGeometry::kHedgeLodCount; ++lod)
         for (int i = 0; i < PlantGeometry::kHedgeVariants; ++i) {
@@ -1027,12 +998,14 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     auto placementStart = std::chrono::steady_clock::now();
     spawnBoxes();
     spawnTrees();
+    buildGroundFields();
     spawnRocks();
     spawnShrubs();
     spawnSmallRocks();
     buildCrags();
     spawnReeds();
-    plantHedges();  // last, so that they give way to everything else
+    plantHedges();  // after the rest, so that they give way to it
+    spawnWeeds();
     showLoading(Stage::Ground, 0.6f, "SOWING GRASS");
     grassField_ = std::make_unique<GrassField>(*context_, *commands_, *terrain_,
                                                [this](float x, float z) { return isUnderwater(x, z); });
@@ -1305,6 +1278,7 @@ void Application::cleanup() noexcept {
     shrubMeshes_.clear();
     hedgeMeshes_.clear();
     reedMeshes_.clear();
+    weedMeshes_.clear();
     trackMarkMesh_.reset();
     debrisEmberMesh_.reset();
     debrisChunkMeshes_.clear();
@@ -2415,6 +2389,53 @@ void Application::spawnTrees() {
     }
 }
 
+void Application::buildGroundFields() {
+    // Generated rock/moisture/sediment classification in RGB. A map without
+    // any binds one zero texel, which leaves basic.frag's analytic
+    // height/slope rules in charge.
+    std::vector<uint8_t> pixels(4, 0);
+    uint32_t size = 1;
+    if (const auto& fields = terrain_->state().materials) {
+        size = 512;
+        pixels.assign(size_t(size) * size * 4, 0);
+        // What has fallen from the trees: broad leaves, and pine needles.
+        std::vector<glm::vec2> bare(size_t(size) * size, glm::vec2(1.0f));
+        const float cell = fields->worldSize / (size - 1);
+        for (const auto& tree : trees_) {
+            const bool pine = tree.meshVariant / 2 == static_cast<int>(TreeGenerator::Species::Pine);
+            const float reach = (pine ? 2.8f : 3.6f) * tree.scale;
+            const glm::vec2 centre = glm::vec2(tree.position.x, tree.position.z) / cell + (size - 1) * 0.5f;
+            const int cells = static_cast<int>(std::ceil(reach / cell)), last = static_cast<int>(size) - 1;
+            for (int y = std::max(int(centre.y) - cells, 0); y <= std::min(int(centre.y) + cells + 1, last); ++y)
+                for (int x = std::max(int(centre.x) - cells, 0); x <= std::min(int(centre.x) + cells + 1, last); ++x) {
+                    const float away = glm::distance(glm::vec2(x, y), centre) * cell / reach;
+                    bare[size_t(y) * size + x][pine] *= 1.0f - 0.80f * (1.0f - glm::smoothstep(0.20f, 1.0f, away));
+                }
+        }
+        auto encode = [](float value) {
+            return static_cast<uint8_t>(std::lround(glm::clamp(value, 0.0f, 1.0f) * 255.0f));
+        };
+        for (uint32_t y = 0; y < size; ++y)
+            for (uint32_t x = 0; x < size; ++x) {
+                const float worldX = (static_cast<float>(x) / (size - 1) - 0.5f) * fields->worldSize;
+                const float worldZ = (static_cast<float>(y) / (size - 1) - 0.5f) * fields->worldSize;
+                uint8_t* pixel = &pixels[(size_t(y) * size + x) * 4];
+                pixel[0] = encode(fields->rockAt(worldX, worldZ));
+                pixel[1] = encode(fields->moistureAt(worldX, worldZ));
+                pixel[2] = encode(fields->sedimentAt(worldX, worldZ));
+                // 0.75 is none; see leafLitter in ground_cover.glsl.
+                const glm::vec2 fallen = 1.0f - bare[size_t(y) * size + x];
+                pixel[3] = encode(0.75f + 0.25f * (fallen.x - fallen.y));
+            }
+    }
+    terrainFieldTexture_ = std::make_unique<Texture>(
+        Texture::fromPixels(*context_, *commands_, size, size, pixels, /*repeat=*/false));
+    // Terrain draws read their materials from the ground arrays instead of a
+    // texture of their own.
+    terrainMaterialSet_ = pipeline_->allocateMaterialDescriptorSet(*whiteTexture_, terrainControlTexture_.get(),
+                                                                    terrainFieldTexture_.get());
+}
+
 void Application::spawnRocks() {
     // Cluster/rock counts kept in check against the scene's TLAS instance
     // capacity (SceneAccelerationStructure::kMaxInstances = 576): worst case
@@ -2770,6 +2791,64 @@ void Application::spawnReeds() {
         if (!allowsScenery(pos, 0)) continue;
         reeds_.push_back(reed);
     }
+}
+
+void Application::spawnWeeds() {
+    // Each kind where it would really grow, a patch at a time: ferns in the
+    // shade of trees, nettles at the edge of it and along the hedge, thistles
+    // out in the open grass, and docks wherever the ground is damper. All are
+    // driven straight through.
+    std::mt19937 rng(worldSeed_ ^ 0x8d3u);
+    std::uniform_real_distribution<float> unit(0.0f, 1.0f);
+    const float half = terrain_->worldSize() * 0.5f - 2.0f;
+    auto range = [&](float low, float high) { return low + (high - low) * unit(rng); };
+    auto away = [&](glm::vec2 from, float low, float high) {
+        const float angle = range(0.0f, 6.2831853f);
+        return from + range(low, high) * glm::vec2(std::cos(angle), std::sin(angle));
+    };
+    auto near = [](glm::vec2 p, glm::vec3 other, float distance) {
+        return glm::distance(p, glm::vec2(other.x, other.z)) < distance;
+    };
+    auto treeWithin = [&](glm::vec2 p, float distance) {
+        return std::any_of(trees_.begin(), trees_.end(), [&](const auto& tree) { return near(p, tree.position, distance * tree.scale); });
+    };
+    auto plant = [&](PlantGeometry::Weed kind, glm::vec2 centre, int count, float spread) {
+        for (int i = 0; i < count; ++i) {
+            const glm::vec2 p = away(centre, 0.0f, spread);
+            const float scale = range(0.78f, 1.22f), yaw = range(0.0f, 6.2831853f);
+            const int variant = static_cast<int>(kind) * 2 + (unit(rng) < 0.5f ? 0 : 1);
+            if (std::max(std::abs(p.x), std::abs(p.y)) > half || near(p, {spawnXZ_.x, 0.0f, spawnXZ_.y}, 4.0f) ||
+                (hasOpponent_ && near(p, {opponentSpawnXZ_.x, 0.0f, opponentSpawnXZ_.y}, 4.0f))) continue;
+            if (isUnderwater(p.x, p.y) || terrainGravelAmount(*terrain_, p.x, p.y) > 0.35f || !allowsScenery(p, 0.0f) ||
+                terrain_->normalAt(p.x, p.y).y < 0.84f) continue;
+            auto blocked = [&](const auto& things, float distance) {
+                return std::any_of(things.begin(), things.end(), [&](const auto& t) { return near(p, t.position, distance * t.scale); });
+            };
+            if (treeWithin(p, 0.30f) || blocked(rocks_, 0.55f) || blocked(shrubs_, 0.50f) || blocked(weeds_, 0.26f) ||
+                std::any_of(boxes_.begin(), boxes_.end(), [&](const auto& box) { return near(p, box.position, 0.8f * box.size); }) ||
+                std::any_of(hedges_.begin(), hedges_.end(), [&](const auto& hedge) { return near(p, hedge.position, 0.75f); })) continue;
+            weeds_.push_back({glm::vec3(p.x, terrain_->heightAt(p.x, p.y) - 0.01f, p.y), yaw, scale, variant});
+        }
+    };
+    using PlantGeometry::Weed;
+    for (const auto& tree : trees_) {
+        const glm::vec2 trunk(tree.position.x, tree.position.z);
+        if (unit(rng) < 0.55f) plant(Weed::Fern, away(trunk, 0.5f, 1.5f), 1 + int(range(0.0f, 3.0f)), 0.9f);
+        if (unit(rng) < 0.22f) plant(Weed::Nettle, away(trunk, 1.5f, 2.6f), 3 + int(range(0.0f, 4.0f)), 0.8f);
+    }
+    for (const auto& hedge : hedges_)
+        if (unit(rng) < 0.16f) plant(Weed::Nettle, away({hedge.position.x, hedge.position.z}, 0.8f, 1.2f), 2 + int(range(0.0f, 3.0f)), 0.6f);
+    const auto& materials = terrain_->state().materials;
+    for (int i = 0; i < 70; ++i) {
+        const glm::vec2 centre(range(-half, half), range(-half, half));
+        const float damp = materials ? materials->moistureAt(centre.x, centre.y) : 0.3f;
+        if (treeWithin(centre, 2.2f)) continue;
+        if (unit(rng) < 0.42f + damp) plant(Weed::Dock, centre, 1 + int(range(0.0f, 4.0f)), 1.3f);
+        else plant(Weed::Thistle, centre, 2 + int(range(0.0f, 5.0f)), 1.6f);
+    }
+    std::array<int, PlantGeometry::kWeedVariants / 2> counts{};
+    for (const auto& weed : weeds_) ++counts[weed.meshVariant / 2];
+    std::cout << "Weeds: " << counts[0] << " nettles, " << counts[1] << " thistles, " << counts[2] << " docks, " << counts[3] << " ferns\n";
 }
 
 void Application::spawnDynamicLight(glm::vec3 position, glm::vec3 color, float radius,
@@ -4607,6 +4686,7 @@ void Application::drawFrame() {
     std::vector<std::vector<glm::mat4>> smallRockGroups(smallRockMeshes_.size());
     std::vector<std::vector<glm::mat4>> shrubGroups(shrubMeshes_.size());
     std::vector<std::vector<glm::mat4>> reedGroups(reedMeshes_.size());
+    std::vector<std::vector<glm::mat4>> weedGroups(weedMeshes_.size());
     std::vector<std::vector<glm::mat4>> hedgeGroups(hedgeMeshes_.size());
     // Projected sizes in *rendered* pixels: below full render scale, detail
     // finer than an internal pixel is lost before TAA ever upsamples it, so
@@ -4725,6 +4805,22 @@ void Application::drawFrame() {
             /*nearThreshold=*/52.0f, /*farThreshold=*/24.0f);
         reedGroups[reed.lod * PlantGeometry::kReedVariants + reed.meshVariant].push_back(reed.worldMatrix());
     }
+    for (WeedInstance& weed : weeds_) {
+        // They shrink into the grass before they go, or they would pop up all
+        // over the open ground.
+        constexpr float kWeedFadeDistance = 34.0f, kWeedDrawDistance = 48.0f;
+        const float distance = glm::distance(camera_.position(), weed.position);
+        if (distance > kWeedDrawDistance) continue;
+        const glm::vec3 center = weed.position + glm::vec3(0.0f, 0.28f * weed.scale, 0.0f);
+        const float radius = 0.60f * weed.scale;
+        if (!sphereIntersectsFrustum(planes, center, radius)) continue;
+        weed.lod = selectLodWithHysteresis(
+            weed.lod, projectedRadiusPixels(ubo.view, ubo.proj, viewportHeight, center, radius),
+            /*nearThreshold=*/70.0f, /*farThreshold=*/28.0f);
+        const float shown = 1.0f - glm::smoothstep(kWeedFadeDistance, kWeedDrawDistance, distance);
+        weedGroups[weed.lod * PlantGeometry::kWeedVariants + weed.meshVariant].push_back(
+            glm::scale(weed.worldMatrix(), glm::vec3(shown)));
+    }
     struct InstanceBatch {
         uint32_t first = 0;
         uint32_t count = 0;
@@ -4762,6 +4858,7 @@ void Application::drawFrame() {
     std::vector<InstanceBatch> smallRockBatches = appendGroups(smallRockGroups);
     std::vector<InstanceBatch> shrubBatches = appendGroups(shrubGroups, true);
     std::vector<InstanceBatch> reedBatches = appendGroups(reedGroups, true);
+    std::vector<InstanceBatch> weedBatches = appendGroups(weedGroups, true);
     std::vector<InstanceBatch> hedgeBatches = appendGroups(hedgeGroups, true);
     performanceSample_.visibleProps = static_cast<double>(rasterInstances.size());
     auto gearBatches = appendGroups(tank_->gearTransforms());
@@ -4848,7 +4945,7 @@ void Application::drawFrame() {
     }
     // Bushes and reeds near enough for their shadows to show.
     std::array<std::vector<InstanceBatch>, TreeShadowCascades::kCount> shadowShrubBatches, shadowReedBatches,
-        shadowHedgeBatches;
+        shadowHedgeBatches, shadowWeedBatches;
     if (shadowsEnabled_ && treeShadowMode_ != 0) {
         for (uint32_t cascade = 0; cascade < TreeShadowCascades::kCount; ++cascade) {
             if (!cascadeUpdates[cascade]) continue;
@@ -4868,6 +4965,7 @@ void Application::drawFrame() {
                     hedges[hedge.meshVariant].push_back(hedge.worldMatrix());
             shadowHedgeBatches[cascade] = appendGroups(hedges, true);
             if (cascade < 2) shadowReedBatches[cascade] = casters(reeds_, PlantGeometry::kReedVariants, 1.0f);
+            if (cascade < 1) shadowWeedBatches[cascade] = casters(weeds_, PlantGeometry::kWeedVariants, 0.6f);
         }
     }
     pipeline_->updateInstances(currentFrame_, rasterInstances);
@@ -4972,6 +5070,7 @@ void Application::drawFrame() {
                 const int lod = cascade == 0 ? 1 : 2;
                 drawPlants(shadowShrubBatches[cascade], shrubMeshes_, lod);
                 drawPlants(shadowReedBatches[cascade], reedMeshes_, lod);
+                drawPlants(shadowWeedBatches[cascade], weedMeshes_, lod);
                 drawPlants(shadowHedgeBatches[cascade], hedgeMeshes_, cascade == 0 ? 2 : 4);
             }
             vkCmdEndRendering(frame.commandBuffer);
@@ -5539,6 +5638,9 @@ void Application::drawFrame() {
     for (size_t i = 0; i < reedBatches.size(); ++i)
         if (reedBatches[i].count)
             reedMeshes_[i]->bindAndDrawInstanced(frame.commandBuffer, reedBatches[i].count, reedBatches[i].first);
+    for (size_t i = 0; i < weedBatches.size(); ++i)
+        if (weedBatches[i].count)
+            weedMeshes_[i]->bindAndDrawInstanced(frame.commandBuffer, weedBatches[i].count, weedBatches[i].first);
     vkCmdWriteTimestamp2(frame.commandBuffer, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                          gpuTimestampPool_, timestampBase + 4);
 

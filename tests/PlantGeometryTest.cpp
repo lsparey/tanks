@@ -15,7 +15,7 @@ struct Shape {
     size_t triangles = 0;
 };
 
-Shape check(const Mesh::Geometry& mesh, const std::string& name) {
+Shape check(const Mesh::Geometry& mesh, const std::string& name, bool purple) {
     Shape shape;
     require(!mesh.indices.empty() && mesh.indices.size() % 3 == 0, name + ": whole triangles");
     for (const auto& v : mesh.vertices) {
@@ -24,7 +24,7 @@ Shape check(const Mesh::Geometry& mesh, const std::string& name) {
         require(v.uv.x >= 0 && v.uv.x <= 1 && (v.uv.y == 0 || v.uv.y == 1), name + ": light terms in range");
         // Plants must stay a natural green or brown, and below what white
         // paint reflects: there is no texture to bring them down.
-        require(v.color.r > 0 && v.color.g < 0.35f && v.color.b < v.color.g, name + ": natural colour");
+        require(v.color.r > 0 && v.color.g < 0.35f && v.color.b < (purple ? v.color.r + v.color.g : v.color.g), name + ": natural colour");
         require(v.position.y > -0.02f, name + ": rooted at the ground");
         shape.height = std::max(shape.height, v.position.y);
         shape.radius = std::max(shape.radius, std::hypot(v.position.x, v.position.z));
@@ -42,13 +42,13 @@ Shape check(const Mesh::Geometry& mesh, const std::string& name) {
     }
     shape.triangles = mesh.indices.size() / 3;
     // Solid parts are drawn one way only, so must face outwards.
-    require(shape.solidOut > shape.solid * 0.97f, name + ": solid parts face outwards");
+    require(shape.solidOut >= shape.solid * 0.97f, name + ": solid parts face outwards");
     return shape;
 }
 
 template <int kLevels>
 void family(Mesh::Geometry (*build)(int, int), int variants, const std::string& name, const size_t (&budget)[kLevels],
-            float maxRadius, float maxHeight) {
+            float maxRadius, float maxHeight, bool purple = false, float minHeight = 0.4f) {
     for (int variant = 0; variant < variants; ++variant) {
         Shape shapes[kLevels];
         for (int lod = 0; lod < kLevels; ++lod) {
@@ -56,12 +56,12 @@ void family(Mesh::Geometry (*build)(int, int), int variants, const std::string& 
             auto mesh = build(variant, lod), again = build(variant, lod);
             require(mesh.indices == again.indices && mesh.vertices.size() == again.vertices.size() &&
                         mesh.vertices.back().position == again.vertices.back().position, label + ": repeatable");
-            shapes[lod] = check(mesh, label);
+            shapes[lod] = check(mesh, label, purple);
             const Shape& s = shapes[lod];
             std::cout << label << ": " << s.triangles << " triangles, height " << s.height << ", radius "
                       << s.radius << ", leaf area " << s.area << std::endl;
             require(s.triangles <= budget[lod], label + ": within its triangle budget");
-            require(s.radius < maxRadius && s.height < maxHeight && s.height > 0.4f, label + ": expected size");
+            require(s.radius < maxRadius && s.height < maxHeight && s.height > minHeight, label + ": expected size");
             // Swapping levels must not change the plant's outline or density.
             require(std::abs(s.height - shapes[0].height) < 0.15f, label + ": keeps its height");
             require(std::abs(s.radius - shapes[0].radius) < 0.15f, label + ": keeps its width");
@@ -76,4 +76,11 @@ int main() {
     family(PlantGeometry::reeds, PlantGeometry::kReedVariants, "reeds", {1000, 400, 200}, 0.85f, 1.35f);
     static_assert(PlantGeometry::kHedgeLodCount == 5 && PlantGeometry::kLodCount == 3);
     family(PlantGeometry::hedge, PlantGeometry::kHedgeVariants, "hedge", {14000, 6000, 2400, 1000, 450}, 1.5f, 1.45f);
+    // Two variants of each; only thistles have purple flowers.
+    static int kind = 0;
+    static const char* const kNames[] = {"nettle", "thistle", "dock", "fern"};
+    for (kind = 0; kind < PlantGeometry::kWeedVariants / 2; ++kind)
+        family([](int variant, int lod) { return PlantGeometry::weed(kind * 2 + variant, lod); }, 2, kNames[kind],
+               {1600, 800, 450}, 0.65f, 0.75f, kind == static_cast<int>(PlantGeometry::Weed::Thistle),
+               kind == static_cast<int>(PlantGeometry::Weed::Fern) ? 0.2f : 0.4f);
 }

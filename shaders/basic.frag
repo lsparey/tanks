@@ -76,8 +76,9 @@ layout(set = 1, binding = 1) uniform sampler2D terrainControlTex;
 // alpha means there is none. See SurfaceMap.h.
 layout(set = 1, binding = 1) uniform sampler2D surfaceTex;
 // Generated ground classification: R exposed rock,
-// G persistent moisture, B recent sediment/deposition. A is the enable flag:
-// 0 keeps the analytic height rules; 1 enables generated material fields.
+// G persistent moisture, B recent sediment/deposition. A: 0 keeps the analytic
+// height rules, 0.5 or more enables these fields and says what has fallen from
+// the trees (see leafLitter in ground_cover.glsl).
 layout(set = 1, binding = 2) uniform sampler2D terrainFieldTex;
 layout(set = 2, binding = 0) uniform accelerationStructureEXT sceneTLAS;
 layout(set = 3, binding = 0) uniform sampler2D historyShadow;
@@ -1267,6 +1268,17 @@ void main() {
         }
         // Under standing blades the ground sees little of the sky or sun.
         grassColor *= mix(0.66, 0.88, smoothstep(6.0, 38.0, currentViewDist));
+        // Dead leaves and earth show between the thin grass under trees.
+        if (outsideMap < 0.0) {
+            bool needles;
+            float litter = leafLitter(terrainFields.a, fragWorldPos.xz, needles);
+            if (litter > 0.0) {
+                float close = 1.0 - smoothstep(10.0, 30.0, currentViewDist);
+                float leaves = valueNoise2D(fragWorldPos.xz * 19.0) * 0.55 + valueNoise2D(fragWorldPos.zx * 41.0) * 0.45;
+                vec3 brown = (needles ? kNeedleLitter : kLeafLitter) * mix(1.0, 0.30 + 1.2 * leaves, close);
+                grassColor = mix(grassColor, brown, litter * mix(0.62, 0.85, close));
+            }
+        }
         texColor = mix(grassColor, bare.rgb * mix(0.90, 1.10, gravelPatch), rockiness);
         bareGround = rockiness;
         // Soaked earth darkens at the waterline and under the lake.
@@ -2083,7 +2095,8 @@ void main() {
     }
     if (kSurface == kSurfaceGrass) {
         // Above 1 it is a flower head, not a blade; see grass.vert.
-        const bool petals = fragUV.x > 1.5;
+        const bool dead = fragUV.x > 6.0;  // a fallen leaf or twig
+        const bool petals = fragUV.x > 1.5 && !dead;
         float up = min(fragUV.x, 1.0), nearBlades = fragUV.y;
         bladeNormal = normalize(cross(fragModelPos, fragTangent));
         if (dot(bladeNormal, frame.cameraPos.xyz - fragWorldPos) < 0.0) bladeNormal = -bladeNormal;
@@ -2094,6 +2107,10 @@ void main() {
         float through = 0.75 * max(-facingSun, 0.0) * nearBlades;
         vec3 sun = frame.sunColor.rgb * frame.sunColor.w * shadowFactor * bladeOpen;
         lighting = ambientFill * mix(bladeOpen, 1.0, 0.35) + sun * (reflected + through * vec3(1.38, 1.38, 0.45));
+        if (dead) {
+            // Lying among the grass, and too dry to let light through.
+            lighting = ambientFill * 0.85 + sun * mix(ground, max(facingSun, 0.0), 0.7 * nearBlades) * 0.92;
+        }
         if (petals) {
             // Thin and pale, so light comes through whichever way it faces.
             lighting = ambientFill + sun * mix(ground, 0.45 + 0.55 * max(facingSun, 0.0), nearBlades);

@@ -169,8 +169,21 @@ void main() {
     vec2 patchNoise = grassPatchNoise(xz);
     float meadow = meadowAmount(control.b, patchNoise);
 
+    bool needles;
+    float litter = leafLitter(fields.a, xz, needles) * grass;
+
     float sizeRoll = random01(state), shadeRoll = random01(state), phase = random01(state);
     float yaw = random01(state) * 6.2831853, leanRoll = random01(state);
+    // Under trees the grass grows thinly and dead leaves lie in it; some of the
+    // blades become those.
+    if (flower > 0 && litter > 0.15 + 0.5 * shadeRoll) { hide(); return; }
+    bool fallen = false, twig = false;
+    if (litter > 0.0 && flower == 0) {
+        float roll = random01(state);
+        fallen = roll < litter * (needles ? 0.72 : 0.62);
+        twig = fallen && roll < litter * 0.018;
+        if (!fallen && roll > 1.0 - litter * 0.25) { hide(); return; }
+    }
     // Rougher clumps stand above the rest here and there.
     float clump = smoothstep(0.62, 0.85, valueNoise2D(xz * 0.9 + vec2(31.0, 7.0)));
     float bladeHeight = mix(0.055, 0.12, meadow) * (1.0 + 0.9 * clump) * (0.6 + 0.8 * sizeRoll) *
@@ -178,6 +191,7 @@ void main() {
     // Seed heads stand above the longer grass.
     bool seeding = flower == 0 && meadow > 0.35 && phase < 0.05 * meadow;
     if (seeding) bladeHeight *= 1.55;
+    bladeHeight *= 1.0 - 0.25 * litter;
     if (flower > 0) {
         // Flowers reach the light just above the grass around them.
         float stand = mix(0.062, 0.115, meadow) * (1.0 + 0.7 * clump);
@@ -236,6 +250,38 @@ void main() {
     // How far up the blade, and how much single blades count here.
     fragUV = vec2(t, near);
     fragFoliageFade = vec4(0.0);
+    if (fallen) {
+        // Flat on the ground or caught a little way up in the grass, curled,
+        // and at rest whatever the wind does.
+        float lift = random01(state), curl = random01(state), tint = random01(state);
+        float size = (twig ? 0.17 : needles ? 0.105 : 0.074) * (0.7 + 0.6 * sizeRoll) * grow;
+        float breadth = twig ? 0.007 : needles ? 0.0085 : size * mix(0.42, 0.62, tint);
+        // Fewer are drawn further off, each larger, as with the blades.
+        float larger = 1.0 / sqrt(density);
+        breadth = max(breadth * larger, pc.view.x * eyeDistance * (needles || twig ? 0.9 : 1.2));
+        if (!needles && !twig) size *= mix(1.0, larger, 0.6);
+        vec3 heading = vec3(facing.x, 0.0, facing.y);
+        vec3 along = normalize(heading - groundNormal * dot(heading, groundNormal));
+        along = normalize(along + groundNormal * mix(-0.05, 0.35, leanRoll * leanRoll));
+        vec3 wide = normalize(cross(groundNormal + vec3(facing.y, 0.0, -facing.x) * (curl - 0.5) * 0.8, along));
+        // The simple tiles draw one triangle from the root, so it is broad there.
+        float shape = corner < 2 ? (needles || twig ? 1.0 : mix(0.28, 1.0, smoothstep(12.0, 14.0, dist)))
+                    : corner < 4 ? 1.0 : 0.0;
+        float bow = t * (1.0 - t) * 4.0;
+        position = root + groundNormal * (0.006 + (twig ? 0.0 : 0.045 * lift * lift * grow) + bow * size * 0.16 * curl) +
+                   along * (t * size) + wide * (edge * breadth * shape);
+        if (twig) position += wide * (bow * size * 0.10 * (curl - 0.5));
+        previous = position;
+        vec3 brown = twig ? vec3(0.060, 0.045, 0.032)
+                   : needles ? mix(vec3(0.080, 0.038, 0.018), vec3(0.215, 0.118, 0.050), tint)
+                   : tint < 0.55 ? mix(vec3(0.058, 0.036, 0.020), vec3(0.120, 0.070, 0.030), tint / 0.55)
+                   : tint < 0.93 ? mix(vec3(0.135, 0.092, 0.044), vec3(0.185, 0.130, 0.062), (tint - 0.55) / 0.38)
+                                 : vec3(0.150, 0.150, 0.034);  // not long down
+        colour = mix(needles ? kNeedleLitter : kLeafLitter, brown * mix(0.8, 1.15, shadeRoll), near);
+        fragModelPos = wide;
+        fragTangent = along;
+        fragUV = vec2(7.0, near);
+    }
     if (head) {
         // The top of the stem, which is where every corner of the head hangs from.
         vec3 tip = root + vec3(0.0, bladeHeight * (1.0 - bent * 0.8), 0.0);
