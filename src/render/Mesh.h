@@ -79,6 +79,9 @@ public:
         float cullRadius = 0; // includes the cheaper far mesh; radius retains the LOD policy
         uint32_t seed = 0;
         std::array<VkDrawIndexedIndirectCommand, 3> levels{};
+        // The near leaves, each side once: shadows cull neither side, so both
+        // would be drawn twice over. Shares its vertices with levels[0].
+        VkDrawIndexedIndirectCommand shadowNear{};
         VkDrawIndexedIndirectCommand shadowMedium{}; // original LOD 1
         VkDrawIndexedIndirectCommand shadowFar{}; // original LOD 2, unchanged shadows/baseline
     };

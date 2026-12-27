@@ -4655,7 +4655,7 @@ void Application::drawFrame() {
                 : std::min(FoliageLod::coverageChange(selection,previous)*4.f,1.f);
             tree.foliageLods[j] = selection;
             auto instance = placement;
-            instance.foliageFade = glm::vec4(1.f,0.f,
+            instance.foliageFade = glm::vec4(1.f,selection.fine == 0 ? 1.f : 0.f,
                 bough.seed + static_cast<uint32_t>(&tree-trees_.data())*127u,reactive);
             foliageGroups[tree.meshVariant][j*3+selection.fine].push_back(instance);
         }
@@ -4822,7 +4822,7 @@ void Application::drawFrame() {
                     // Low ray quality draws the near cascade from the
                     // medium shadow mesh too.
                     auto draw = cascade == 2 ? bough.shadowFar
-                        : cascade == 1 || rayQualityPreset_ == 0 ? bough.shadowMedium : bough.levels[0];
+                        : cascade == 1 || rayQualityPreset_ == 0 ? bough.shadowMedium : bough.shadowNear;
                     draw.firstInstance = placements.first;
                     draw.instanceCount = placements.count;
                     foliageDraws.push_back(draw);

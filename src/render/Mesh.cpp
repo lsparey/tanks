@@ -333,6 +333,9 @@ void voxelizeLeafSpray(VoxelSet& voxels, const TreeGenerator::Spray& spray, floa
         }
 }
 
+// How dark the middle of a spray is, seen between its leaves.
+constexpr float kLeafCoreShade = .6f;
+
 // Oak laminae remain separate thin, closed surfaces instead of unioning
 // into a smooth voxel mass. No alpha cutouts or special lighting path are
 // needed; both faces have outward normals for the existing leaf material.
@@ -374,6 +377,86 @@ void appendOakLeaf(std::vector<Vertex>& vertices, std::vector<uint32_t>& indices
         leaf.radii *= glm::vec3(.55f,.62f,.7f);
         leaf.seed += j * 7919u;
         appendOakLamina(vertices, indices, leaf, tint, lod);
+    }
+}
+
+// One spray seen close up: separate leaves on a shoot, around a small dark core
+// that keeps the crown as dense as the coarser levels. The leaves stay close to
+// the spray's own outline, so the tree keeps its shape.
+void appendLeafCluster(std::vector<Vertex>& vertices, std::vector<uint32_t>& indices,
+                       const TreeGenerator::Spray& spray, TreeGenerator::Species species, glm::vec3 tint) {
+    using TreeGenerator::Species;
+    uint32_t state = spray.seed | 1u;
+    auto between = [&](float low, float high) {
+        state = state * 1664525u + 1013904223u;
+        return low + (high - low) * float(state >> 8) / 16777215.0f;
+    };
+    const glm::vec3 u = spray.axes[0], v = spray.axes[1], w = spray.axes[2], radii = spray.radii;
+    // Leaning every face away from the trunk lets light flow over the crown.
+    const glm::vec3 outward = glm::normalize(
+        glm::vec3(spray.center.x, (spray.center.y - 2.0f) * 0.6f, spray.center.z) + glm::vec3(0.0f, 0.3f, 0.0f));
+    // One colour sample for each leaf: blotches within one would show.
+    auto uvAt = [](glm::vec3 p) { return glm::vec2(p.x + p.y * 0.7f, p.z - p.y * 0.6f) * 1.4f; };
+
+    if (species == Species::Oak) {
+        constexpr glm::vec3 kOffsets[] = {{-.43f, -.35f, -.3f}, {.0f, .42f, .3f}, {.43f, -.3f, 0}};
+        for (const glm::vec3& offset : kOffsets) {
+            auto core = spray;
+            core.center += spray.axes * (offset * radii);
+            core.radii *= glm::vec3(.33f, .42f, .7f);
+            appendOakLamina(vertices, indices, core, tint * kLeafCoreShade, 2);
+        }
+    } else {
+        const uint32_t base = static_cast<uint32_t>(vertices.size());
+        constexpr glm::vec3 kTips[] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+        constexpr uint32_t kFaces[] = {4, 0, 2, 4, 2, 1, 4, 1, 3, 4, 3, 0, 5, 2, 0, 5, 1, 2, 5, 3, 1, 5, 0, 3};
+        for (const glm::vec3& tip : kTips)
+            vertices.push_back({spray.center + spray.axes * (tip * radii * 0.8f),
+                                glm::normalize(spray.axes * (tip / radii)), tint * kLeafCoreShade, uvAt(spray.center)});
+        for (uint32_t index : kFaces) indices.push_back(base + index);
+    }
+
+    // Ash: leaflets in pairs. Oak: broad leaves turning about the twig. Pine:
+    // needles all round the shoot, several to a blade.
+    const int count = species == Species::Ash ? 13 : species == Species::Oak ? 10 : 15;
+    const float length = species == Species::Ash ? .082f : species == Species::Oak ? .100f : .088f;
+    const float width = species == Species::Ash ? .40f : species == Species::Oak ? .58f : .26f;
+    // Leaves shade each other. This keeps a crown as bright as its coarser levels,
+    // so it does not flash when its level of detail changes.
+    const float shade = species == Species::Ash ? 1.21f : species == Species::Oak ? 1.08f : 1.17f;
+    const float size = glm::length(radii) / (species == Species::Oak ? .139f : .148f);
+    const float turn = between(0.0f, 2 * kPi);
+    for (int i = 0; i < count; ++i) {
+        const float along = (i + 0.5f) / count;
+        glm::vec3 grows, face;
+        if (species == Species::Pine) {
+            const float angle = turn + i * 2.4f;
+            const glm::vec3 spoke = v * std::cos(angle) + w * std::sin(angle);
+            grows = u * (.7f + .6f * along) + spoke * .75f;
+            face = glm::cross(u, spoke) * between(-.6f, .6f) + u - spoke;
+        } else {
+            const float side = i == count - 1 ? 0.0f : i % 2 ? 1.0f : -1.0f;
+            grows = u * (.55f + .5f * along) + v * side + w * between(-.45f, .45f);
+            face = w + v * between(-.35f, .35f) + u * between(-.35f, .35f);
+        }
+        grows = glm::normalize(grows);
+        const glm::vec3 across = glm::normalize(glm::cross(grows, face));
+        face = glm::cross(across, grows);
+        if (glm::dot(face, outward) < 0.0f) face = -face;
+        const float reach = length * size * between(.8f, 1.2f), half = reach * width * 0.5f;
+        const glm::vec3 root = spray.center + u * (radii.x * (1.7f * along - 0.95f)) +
+                               w * (radii.z * between(-.6f, .6f));
+        const glm::vec3 middle = root + grows * reach * 0.45f + face * half * 0.35f;
+        const glm::vec3 color = tint * between(.78f, 1.22f) * glm::vec3(between(.92f, 1.12f), 1.0f, .95f) * shade;
+        const glm::vec2 uv = uvAt(middle);
+        const uint32_t base = static_cast<uint32_t>(vertices.size());
+        const glm::vec3 lean = outward * 0.8f;
+        vertices.push_back({root, glm::normalize(face + lean), color * 0.80f, uv});
+        vertices.push_back({middle - across * half, glm::normalize(face - across * 0.35f + lean), color, uv});
+        vertices.push_back({middle + across * half, glm::normalize(face + across * 0.35f + lean), color, uv});
+        vertices.push_back({root + grows * reach, glm::normalize(face + lean), color * 1.15f, uv});
+        // Wound both ways: back faces are culled, and a leaf has two sides.
+        for (uint32_t index : {0, 2, 3, 0, 3, 2, 0, 3, 1, 0, 1, 3}) indices.push_back(base + index);
     }
 }
 
@@ -755,14 +838,16 @@ Mesh::Geometry Mesh::treeLeafGeometry(glm::vec3 tint,
     lod = std::clamp(lod, 0, 3);
     std::vector<Vertex> vertices;
     std::vector<uint32_t> indices;
-    if (tree.species == TreeGenerator::Species::Oak) {
+    if (lod == 0) {
+        for (const auto& spray : tree.sprays) appendLeafCluster(vertices, indices, spray, tree.species, tint);
+    } else if (tree.species == TreeGenerator::Species::Oak) {
         for (const auto& leaf : tree.sprays) appendOakLeaf(vertices, indices, leaf, tint, lod);
     } else if (lod == 3) {
         for (const auto& spray : tree.sprays)
             appendLeafSprayProxy(vertices, indices, spray, tint);
     } else {
         VoxelSet cells;
-        float voxelSize = lod == 0 ? kNearLeafVoxelSize : (lod == 1 ? .05f : .075f);
+        float voxelSize = lod == 1 ? .05f : .075f;
         for (const auto& spray : tree.sprays) voxelizeLeafSpray(cells, spray, voxelSize);
         VoxelSurface::appendMesh(vertices, indices, cells, voxelSize, tint, 1.4f);
     }
@@ -802,6 +887,17 @@ Mesh::FoliageGeometry Mesh::treeFoliageGeometry(glm::vec3 tint, const TreeGenera
             for (uint32_t index:mesh.indices) result.mesh.indices.push_back(base+index);
             result.mesh.vertices.insert(result.mesh.vertices.end(),mesh.vertices.begin(),mesh.vertices.end());
         }
+        group.shadowNear.firstIndex = static_cast<uint32_t>(result.mesh.indices.size());
+        const auto& near = group.levels[0];
+        for (uint32_t i = near.firstIndex; i < near.firstIndex + near.indexCount; i += 3) {
+            // appendLeafCluster follows each side of a leaf with its reverse.
+            const auto triangle = std::array{result.mesh.indices[i], result.mesh.indices[i + 1], result.mesh.indices[i + 2]};
+            const size_t end = result.mesh.indices.size();
+            if (end > group.shadowNear.firstIndex && result.mesh.indices[end - 3] == triangle[0] &&
+                result.mesh.indices[end - 2] == triangle[2] && result.mesh.indices[end - 1] == triangle[1]) continue;
+            result.mesh.indices.insert(result.mesh.indices.end(), triangle.begin(), triangle.end());
+        }
+        group.shadowNear.indexCount = static_cast<uint32_t>(result.mesh.indices.size()) - group.shadowNear.firstIndex;
         group.shadowMedium = group.levels[1];
         group.shadowFar = group.levels[2];
         for (int lod=1; lod<3; ++lod) {

@@ -55,7 +55,7 @@ scale, Arc A370M, 26 December. GPU ms per frame:
   installing it and set `VK_DRIVER_FILES` to an ICD file naming its
   `libvulkan_intel.so` by absolute path.
 
-**Biggest visual gaps**, from captures at seeds 7331 and 42: nothing moves in the fields outside the map, and trees up close still have large, plain leaves.
+**Biggest visual gaps**, from captures at seeds 7331 and 42: nothing moves in the fields outside the map.
 
 **Corrections to the old notes**
 
@@ -171,6 +171,10 @@ cost no longer lands on the others. Never give a trace its own ray query object.
   grass reflects (`kTurfDepth`), blade roots are shaded, and the sun shines through
   blades and glints off them (`kSurfaceGrass` in `basic.frag`). Keep sky reflection on
   blades weak: more turns distant grass grey when seen from low down.
+- **Trees close up are single leaves** (`appendLeafCluster` in `Mesh.cpp`): leaves around a
+  small dark core, for each spray. Coarser levels stay smooth hulls, so leaf brightness is
+  set per species to match them at the switch. Leaves are wound both ways for the main
+  pass; `shadowNear` holds each side once, or shadows cost twice as much.
 - **Leaf geometry is limited by vertex work.** `VoxelSurface` orders its triangles so
   the GPU reuses vertices, and the leaf depth and shadow passes read positions only.
   `foliage_depth.vert` and `basic.vert` must compute the same `gl_Position`, or leaves

@@ -7,6 +7,7 @@
 #include <deque>
 #include <future>
 #include <map>
+#include <set>
 #include <stdexcept>
 
 namespace {
@@ -131,6 +132,24 @@ int main() {
                             "Foliage outside bough culling bound");
                 }
                 nextIndex+=range.indexCount;
+                if (lod != 2) continue;
+                // Then the near leaves' shadow: the same surface, each side once.
+                const auto& near=group.levels[0];
+                const auto& shadow=group.shadowNear;
+                require(shadow.firstIndex==nextIndex && shadow.indexCount<near.indexCount*7/10,
+                        "Near shadow draws leaves twice");
+                std::set<std::array<uint32_t,3>> surface, cast;
+                auto collect=[&](const auto& part, auto& triangles) {
+                    for (uint32_t j=0;j<part.indexCount;j+=3) {
+                        std::array<uint32_t,3> t;
+                        for (uint32_t k=0;k<3;++k) t[k]=grouped.mesh.indices.at(part.firstIndex+j+k);
+                        std::sort(t.begin(),t.end());
+                        triangles.insert(t);
+                    }
+                };
+                collect(near,surface); collect(shadow,cast);
+                require(surface==cast && cast.size()*3==shadow.indexCount, "Near shadow differs from the leaves");
+                nextIndex+=shadow.indexCount;
             }
         }
         require(nextIndex==grouped.mesh.indices.size(), "Unowned foliage geometry");
@@ -165,7 +184,13 @@ int main() {
         auto proxy=Mesh::treeLeafGeometry(glm::vec3(1),one,3);
         for (int lod=0;lod<3;++lod) {
             auto mesh=Mesh::treeLeafGeometry(glm::vec3(1),one,lod);
+            // A single leaf is a sheet wound both ways, so it has no inside.
+            std::set<std::array<uint32_t,3>> windings;
+            for (size_t j=0;j<mesh.indices.size();j+=3)
+                for (size_t k=0;k<3;++k)
+                    windings.insert({mesh.indices[j+k],mesh.indices[j+(k+1)%3],mesh.indices[j+(k+2)%3]});
             for (size_t j=0;j<mesh.indices.size();j+=3) {
+                if (windings.contains({mesh.indices[j],mesh.indices[j+2],mesh.indices[j+1]})) continue;
                 const auto& a=mesh.vertices[mesh.indices[j]];
                 const auto& b=mesh.vertices[mesh.indices[j+1]];
                 const auto& c=mesh.vertices[mesh.indices[j+2]];

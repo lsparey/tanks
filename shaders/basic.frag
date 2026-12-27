@@ -1513,6 +1513,10 @@ void main() {
     }
 
     vec3 normal = normalize(fragNormal);
+    // Close up, tree leaves are single sheets (see Mesh::treeLeafGeometry): light
+    // the side that is seen.
+    if (kSurface == kSurfaceTreeFoliage && fragFoliageFade.y > 0.5 &&
+        dot(normal, frame.cameraPos.xyz - fragWorldPos) < 0.0) normal = -normal;
     vec3 toLight = normalize(-frame.lightDir.xyz);
 
     // Offset the ray origin along the normal to avoid self-shadowing

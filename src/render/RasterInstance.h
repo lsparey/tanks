@@ -18,7 +18,8 @@ struct RasterInstance {
     glm::mat4 previousModel{1};
     glm::vec4 wind{0};
     glm::vec4 previousWind{0};
-    // x: fine coverage, y: +1 fine/-1 coarse/0 stable, z: stable group seed; w: history reactivity.
+    // x: fine coverage; y: 1 where leaves are single sheets (the near level);
+    // z: stable group seed; w: history reactivity.
     glm::vec4 foliageFade{0};
 };
 static_assert(offsetof(RasterInstance, previousModel) == 64);
