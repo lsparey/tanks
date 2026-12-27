@@ -46,6 +46,7 @@ public:
     // listenerDistance attenuates far-away impacts (distance from the
     // camera); pass 0 for full volume.
     void playExplosion(float listenerDistance);
+    void playCrunch(float listenerDistance);  // a crate breaking up
 
 private:
     struct Voice {
@@ -79,6 +80,7 @@ private:
     // Mono PCM at kSampleRate, generated once in the constructor.
     std::vector<float> shotClip_;
     std::vector<float> explosionClip_;
+    std::vector<float> crunchClip_;
 
     // One-shot voice pool. Small and fixed-size so the mixer callback never
     // allocates; if every slot is busy the oldest voice is stolen, which for

@@ -117,16 +117,9 @@ public:
     // rather than here, same reasoning as quad()'s doc comment.
     static Mesh shell(VulkanContext& ctx, CommandContext& commands, glm::vec3 color);
 
-    // A soft, irregular blob -- three overlapping gently-jittered lumps
-    // (same low-poly rounded shape appendLeafBlob uses for foliage
-    // clusters), meant to be drawn alpha-blended and unlit. Generic enough
-    // to reuse for anything that wants a rounded, non-geometric puffy
-    // shape rather than a hard-edged primitive: smoke (muzzle blast/shell
-    // trail, see SmokePuff.h, tinted grey) and the explosion flash (see
-    // ImpactEffect, tinted bright warm white) both use this one shared
-    // mesh -- they only differ in color (baked in here) and per-instance
-    // scale/position/opacity, not shape.
-    static Mesh blobCluster(VulkanContext& ctx, CommandContext& commands, glm::vec3 color);
+    // One of `rows` boards making up a crate's side, 1 long, centred, facing +Z and
+    // textured with its own strip of the crate picture. Row 0 is the top.
+    static Mesh plank(VulkanContext& ctx, CommandContext& commands, int row, int rows, float thickness);
 
     // An irregular convex fragment for explosion debris: an icosahedron with
     // per-vertex radial jitter and anisotropic proportions, flat-shaded so

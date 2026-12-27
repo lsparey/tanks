@@ -405,10 +405,10 @@ See the [menu preview](docs/archive/terrain-menu.png).
 The menu's **SOUND** toggle enables sound effects: a two-layer engine sound
 modelled on the Challenger 2's CV12 diesel (combustion drone plus a lagging
 turbo whine under load) that follows the tank's speed including pivot turns,
-the 120 mm gun report with an echoing rumble tail, and shell explosions
-attenuated by distance from the camera. Sound defaults to off and
+the 120 mm gun report with an echoing rumble tail, and shell explosions and
+breaking crates attenuated by distance from the camera. Sound defaults to off and
 there is no in-game key for it, so without the menu the audio device is never
-opened. All three clips are synthesized procedurally at startup (no audio
+opened. All clips are synthesized procedurally at startup (no audio
 asset files) and played through miniaudio; enabling the toggle plays a
 confirmation shot, and if no playback device exists the toggle stays off.
 The build also produces an `audio_probe` tool that plays each effect once,
@@ -521,9 +521,19 @@ See [the redesign and validation notes](docs/archive/SHADOW_REDESIGN.md).
 
 ## Automated screenshot capture
 
-Firing now includes a directional muzzle flame, soft expanding smoke and
-45-second dry-ground scorch marks. Camera behaviour is unchanged. To inspect
-the effects without keyboard/mouse automation, use the app-local preview:
+Fire, smoke, dust and spray are soft particles (`WeaponEffects` decides what is
+thrown out, `ParticlePass` draws it in one draw after the scene). They fade where
+they meet the ground or a hull, are lit by the sun, sky and nearby flashes, and take
+the colour and dustiness of the ground: bare rock gives most, wet earth least.
+Shells burst differently on ground, crates and armour, and leave 45-second scorch
+marks. A shell is drawn slightly ahead of its real path for its first second or so,
+so it leaves the barrel with the flash; hits always use the real path.
+
+A tank in water leaves a wake (`WaterWake`): `basic.frag` draws the bow wave, the
+spreading arms and the churned strip from the path the tank took. Crates fall apart
+into planks when driven into (`CrateCollapse`), and explode when shot.
+
+To inspect the effects without keyboard/mouse automation, use the app-local preview:
 
 ```bash
 ./build/tanks --view tank-side --weapon-preview --screenshot screenshots/muzzle.png --screenshot-frame 91

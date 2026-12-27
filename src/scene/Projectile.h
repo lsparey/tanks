@@ -26,7 +26,8 @@ struct Projectile {
     // an extreme shot expiring mid-flight rather than visibly landing is an
     // accepted limitation, not a bug. In practice the map boundary ends
     // most long shots first (see Application::updateProjectilesAndCollisions).
-    float lifetimeRemaining = 12.0f;
+    static constexpr float kLifetime = 12.0f;
+    float lifetimeRemaining = kLifetime;
     bool alive = true;
     // Distance travelled since the last smoke-trail puff was dropped --
     // reset by whoever spawns a puff (see Application::updateProjectilesAndCollisions),
@@ -46,6 +47,15 @@ struct Projectile {
         if (lifetimeRemaining <= 0.0f) alive = false;
     }
 
+    // Where the shell is drawn. It starts a little ahead of its own flight, so it is clear of the flash from the first frame, and settles
+    // back onto the real path while still close to the gun. Hits use `position`.
+    glm::vec3 drawnPosition() const {
+        const float age = kLifetime - lifetimeRemaining;
+        const float speed = glm::length(velocity);
+        if (speed < 0.001f) return position;
+        return position + velocity * ((0.1f + 0.8f / speed) * std::exp(-age / 0.4f));
+    }
+
     glm::mat4 worldMatrix() const {
         // Orient Mesh::shell's local +Z (the nose direction it's built
         // along) to point down the shell's actual flight direction, same
@@ -60,6 +70,6 @@ struct Projectile {
         glm::vec3 right = glm::normalize(glm::cross(worldUp, fwd));
         glm::vec3 up = glm::cross(fwd, right);
         return glm::mat4(glm::vec4(right, 0.0f), glm::vec4(up, 0.0f), glm::vec4(fwd, 0.0f),
-                          glm::vec4(position, 1.0f));
+                          glm::vec4(drawnPosition(), 1.0f));
     }
 };

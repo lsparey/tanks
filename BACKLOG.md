@@ -82,7 +82,7 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 | P5 | Shrink tree reflection proxies in the ray scene (0.1-1.7M triangles depending on view). | M | Base | carried |
 | P6 | **Cut tree geometry cost further.** What leaves hide is no longer shaded, so the leaves themselves are now most of a wood's cost, in step with their triangle count (up to 7.4M a pass). Left: skip boughs hidden behind others, or fewer full-detail leaves. Tree appearance is protected. | M | Base | carried |
 | P15 | **Win back the ray-traced modes in open views.** On the trees view they are now faster than before the visual work (ray-traced tree shadows 28.5 ms, `--gi` 44.5 ms), since nothing behind leaves is lit. Views with few trees gain little from that and have not been measured. | M | Base | new |
-| P7 | Batch track marks (up to 256 draws) and short-lived effects, keeping smoke sorted. | S | Base | carried |
+| P7 | Batch track marks (up to 256 draws). Smoke, dust and fire are already one draw. | S | Base | carried |
 | P8 | Reuse per-frame CPU storage for instances, foliage draws and ray instances. Low value now: visibility and recording take under 2 ms. | S | Base | carried |
 | P9 | Terrain chunk culling and LOD. Needed before T4 adds much geometry. | M | Base | carried |
 | P10 | GPU-driven culling and indirect draws, if P9 or more plants make CPU selection a limit. | L | Base | carried |
@@ -113,14 +113,13 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 
 | ID | Item | Size | Tier | Source |
 | --- | --- | --- | --- | --- |
-| R4 | **Grounded effects.** Dust, smoke and explosions that soften where they meet the ground, take light and match the surface below. | M | Base | carried |
 | R5 | Restrained bloom and colour grading. Fixed exposure stays the reference. | S | Base | carried |
 | R6 | Tank dirt and mud that build up from the ground driven over. | M | Base | carried |
 | R7 | Wheel and track motion vectors, so moving running gear does not smear. | S | Base | carried |
 | R8 | Wheels that follow the ground, visually only, with track sag and wheelspin as extras. No handling change. | M | Base | carried |
-| R9 | Destruction: scorched wreck, fire and smoke. The wreck is currently only tilted. | M | Base | new |
+| R9 | Destruction: scorched, burning wreck. It is currently only tilted, under a column of smoke. | M | Base | new |
 | R10 | Impact marks on trees, rocks and crates. | S | Base | carried |
-| R11 | Dust and cloud drift aligned with the wind (leaves near the camera already flutter). | S | Base | carried |
+| R11 | Smoke, dust and cloud drift aligned with the wind; smoke now leans a fixed way (leaves near the camera already flutter). | S | Base | carried |
 | R12 | Ray-traced tree shadows that sway with the trees, and a check for grain in motion. | M | High | carried |
 | R13 | **Full GI mode.** Extend the `--gi` module with denoising and textured hits. Do not strip it. | L | High | carried |
 | R14 | Cached light probes, if indirect light still looks wrong on base hardware. | L | Base | carried |

@@ -110,6 +110,8 @@ void Pipeline::createDescriptorSetLayout() {
         bindings[i] = bindings[2];
         bindings[i].binding = i;
     }
+    // Particles look their shade up once each.
+    bindings[3].stageFlags |= VK_SHADER_STAGE_VERTEX_BIT;
     // Grass takes its colour from the ground's while planting blades.
     bindings[4].stageFlags |= VK_SHADER_STAGE_VERTEX_BIT;
     // 6 terrain heights and 7 pressed grass, for grass.vert.
@@ -688,24 +690,6 @@ void Pipeline::createPipeline(VkFormat colorFormat, VkFormat depthFormat, VkForm
     rasterizer.cullMode = VK_CULL_MODE_BACK_BIT;
     vkDestroyShaderModule(ctx_.device(), grassModule, nullptr);
     vkDestroyShaderModule(ctx_.device(), foliageDepthModule, nullptr);
-
-    // Soft weapon cards test against opaque geometry but never occlude later
-    // particles or overwrite terrain shadow/AO history through transparent
-    // pixels. Velocity (attachment 3) is masked off too: the standard TAA
-    // treatment of transparents -- the opaque background's velocity stays in
-    // place underneath the card, so TAA keeps reprojecting the background
-    // correctly, and the card's own frame-to-frame change is bounded by the
-    // blend pass's neighborhood clamp. Writing a per-fragment value here
-    // instead would stomp the background's velocity across the entire
-    // billboard quad including its fully transparent texels, since these
-    // cards draw without discard (see basic.frag's alpha comment) and the
-    // velocity attachment doesn't blend.
-    depthStencil.depthWriteEnable = VK_FALSE;
-    rasterizer.cullMode = VK_CULL_MODE_NONE;
-    colorBlendAttachments[1].colorWriteMask = 0;
-    colorBlendAttachments[2].colorWriteMask = 0;
-    colorBlendAttachments[3].colorWriteMask = 0;
-    createSurface(Surface::Effects, false);
 
     VkShaderModule shadowModule = loadShaderModule("tree_shadow.vert.spv");
     stages[0].module = shadowModule;

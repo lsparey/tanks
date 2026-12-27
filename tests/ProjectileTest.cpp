@@ -74,7 +74,7 @@ int main() {
         require(close(whole.velocity, split.velocity), "Ballistic velocity is frame-rate independent");
         require(close(glm::vec3(split.worldMatrix()[2]), glm::normalize(split.velocity)),
                 "Shell nose follows the current flight direction");
-        require(close(glm::vec3(split.worldMatrix()[3]), split.position),
+        require(close(glm::vec3(split.worldMatrix()[3]), split.drawnPosition()),
                 "Shell transform follows ballistic position");
     }
 

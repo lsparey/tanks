@@ -10,7 +10,7 @@ function(compile_shaders TARGET_NAME)
         set(SHADER_INPUT "${CMAKE_SOURCE_DIR}/shaders/${SHADER_SOURCE}")
         set(SHADER_OUTPUT "${CMAKE_SOURCE_DIR}/shaders/${SHADER_SOURCE}.spv")
         set(SHADER_OPTIONS --target-env=vulkan1.3)
-        if(SHADER_SOURCE STREQUAL "foliage_depth.frag" OR SHADER_SOURCE STREQUAL "leaf_cutout.frag")
+        if(SHADER_SOURCE STREQUAL "foliage_depth.frag" OR SHADER_SOURCE STREQUAL "leaf_cutout.frag" OR SHADER_SOURCE STREQUAL "particle.frag")
             # Use core OpKill for discard. SPIR-V 1.6 emits demotion, whose
             # optional Vulkan feature is not required by our renderer.
             list(APPEND SHADER_OPTIONS --target-spv=spv1.5)

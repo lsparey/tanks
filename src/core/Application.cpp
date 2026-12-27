@@ -377,6 +377,9 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
                                             foliageHistoryBuffer_->format(), velocityTarget_->format());
     treeShadowMap_ = std::make_unique<TreeShadowMap>(*context_);
     pipeline_->updateTreeShadowDescriptor(treeShadowMap_->view(), treeShadowMap_->sampler());
+    particlePass_ = std::make_unique<ParticlePass>(*context_, pipeline_->sceneSetLayout(), hdrTarget_->format(),
+                                                   swapchain_->depthFormat(), WeaponEffects::kMaxParticles + 16);
+    particlePass_->updateDepthDescriptor(swapchain_->depthImageView());
     hud_ = std::make_unique<HudRenderer>(*context_, swapchain_->imageFormat(),
                                           swapchain_->depthFormat());
     taaBlendPass_ = std::make_unique<TaaBlendPass>(*context_, taaHistory_->format(),
@@ -776,15 +779,6 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     // gets in the draw loop below.
     shellMesh_ =
         std::make_unique<Mesh>(Mesh::shell(*context_, *commands_, glm::vec3(0.58f, 0.52f, 0.4f)));
-    // An irregular blob rather than a literal flat-faced cube -- reads as
-    // an actual fireball/burst instead of a scaling box. HDR-bright (well
-    // above 1.0): drawn unlit straight into the linear HDR target, so after
-    // the ACES tonemap it reads as glowing fire rather than pale beige.
-    // Saturation over sheer luminance: pushing all three channels far above
-    // 1.0 just drives ACES to clip the blob to cream-white; a hot red-orange
-    // with restrained green/blue survives the tonemap as visible fire.
-    flashMesh_ =
-        std::make_unique<Mesh>(Mesh::blobCluster(*context_, *commands_, glm::vec3(2.4f, 0.95f, 0.18f)));
     // Explosion debris: irregular shard fragments (see Mesh::shard) --
     // normally lit, so they tumble through the scene's light/shadow like
     // real debris. Palettes are crate wood: painted/weathered exterior
@@ -798,6 +792,10 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
         {{0.26f, 0.18f, 0.10f}, {0.52f, 0.40f, 0.24f}, {0.60f, 0.30f, 1.0f}},
         {{0.07f, 0.06f, 0.05f}, {0.38f, 0.27f, 0.15f}, {0.50f, 0.45f, 1.0f}},  // charred
         {{0.33f, 0.24f, 0.13f}, {0.60f, 0.48f, 0.30f}, {0.35f, 0.30f, 1.0f}},
+        // Clods of earth, one with turf still on it.
+        {{0.15f, 0.105f, 0.065f}, {0.20f, 0.145f, 0.09f}, {0.8f, 0.65f, 1.0f}},
+        {{0.12f, 0.085f, 0.05f}, {0.17f, 0.12f, 0.075f}, {1.0f, 0.7f, 0.9f}},
+        {{0.14f, 0.10f, 0.06f}, {0.10f, 0.17f, 0.04f}, {0.9f, 0.5f, 1.0f}},
     };
     for (size_t i = 0; i < sizeof(shardPalettes) / sizeof(shardPalettes[0]); ++i) {
         debrisChunkMeshes_.push_back(std::make_unique<Mesh>(
@@ -805,19 +803,8 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
                         shardPalettes[i].fracture, static_cast<uint32_t>(i) * 31u + 7u,
                         shardPalettes[i].proportions)));
     }
-    // Embers: a small, bright unlit spark (HDR like the flash above, so it
-    // glows through the tonemap) -- one thin elongated shard, tumbling fast.
-    debrisEmberMesh_ = std::make_unique<Mesh>(
-        Mesh::shard(*context_, *commands_, glm::vec3(3.2f, 1.25f, 0.22f),
-                    glm::vec3(3.9f, 2.2f, 0.5f), 191u, glm::vec3(0.35f, 0.3f, 1.0f)));
-    // Neutral grey, drawn unlit and alpha-blended (see the smokePuffs_ draw
-    // loop) -- muzzle blast and shell-trail wisps, see SmokePuff.h.
-    smokePuffMesh_ =
-        std::make_unique<Mesh>(Mesh::blobCluster(*context_, *commands_, glm::vec3(0.5f, 0.5f, 0.5f)));
-    // Track dust shares SmokePuff's update/draw path, but needs an earthy
-    // vertex tint rather than muzzle smoke's neutral grey.
-    dustPuffMesh_ = std::make_unique<Mesh>(
-        Mesh::blobCluster(*context_, *commands_, glm::vec3(0.32f, 0.23f, 0.13f)));
+    for (int row = 0; row < CrateCollapse::kRows; ++row)
+        plankMeshes_.push_back(std::make_unique<Mesh>(Mesh::plank(*context_, *commands_, row, CrateCollapse::kRows, CrateCollapse::kThickness)));
     // White so the track texture's own baked-in brown color shows through
     // unmodified (same reasoning as terrain's kTerrainColor).
     trackMarkMesh_ = std::make_unique<Mesh>(Mesh::quad(*context_, *commands_, glm::vec3(1.0f)));
@@ -1221,6 +1208,7 @@ void Application::cleanup() noexcept {
     historyBuffer_.reset();
     foliageHistoryBuffer_.reset();
     tonemapPass_.reset();
+    particlePass_.reset();
     taaBlendPass_.reset();
     taaHistory_.reset();
     hdrTarget_.reset();
@@ -1280,11 +1268,8 @@ void Application::cleanup() noexcept {
     reedMeshes_.clear();
     weedMeshes_.clear();
     trackMarkMesh_.reset();
-    debrisEmberMesh_.reset();
     debrisChunkMeshes_.clear();
-    dustPuffMesh_.reset();
-    smokePuffMesh_.reset();
-    flashMesh_.reset();
+    plankMeshes_.clear();
     shellMesh_.reset();
     boxMesh_.reset();
     tank_.reset();
@@ -1534,10 +1519,7 @@ void Application::mainLoop() {
             glm::vec3 point = tank_->position() + tank_->forward()*3.8f;
             point.y = terrain_->heightAt(point.x,point.z);
             spawnGroundScorch(point);
-            spawnExplosion(point);
-            ImpactEffect effect;
-            effect.position=point;
-            impactEffects_.push_back(effect);
+            spawnExplosion(point, WeaponEffects::Burst::Ground);
         }
         if (matchPreview_) {
             // --match-preview: the player's tank is AI-driven exactly like
@@ -1680,11 +1662,9 @@ void Application::mainLoop() {
             // read as occluded by the tilted hull itself from most camera
             // angles.
             if (!matchState_.combatant(CombatantId::Player).alive)
-                spawnSmokePuff(tank_->position() + glm::vec3(0.0f, tank_->height() * 0.8f, 0.0f),
-                               glm::vec3(0.0f, 0.6f, 0.0f), 0.3f, 0.9f, 1.2f);
+                WeaponEffects::wreckSmoke(particles_, tank_->position() + glm::vec3(0.0f, tank_->height() * 0.8f, 0.0f), effectsRng_);
             if (hasOpponent_ && !matchState_.combatant(CombatantId::Opponent).alive)
-                spawnSmokePuff(opponentTank_->position() + glm::vec3(0.0f, opponentTank_->height() * 0.8f, 0.0f),
-                               glm::vec3(0.0f, 0.6f, 0.0f), 0.3f, 0.9f, 1.2f);
+                WeaponEffects::wreckSmoke(particles_, opponentTank_->position() + glm::vec3(0.0f, opponentTank_->height() * 0.8f, 0.0f), effectsRng_);
         }
 
         // Turn camera: during the opponent's turn, override cameraMode_'s
@@ -2876,70 +2856,16 @@ void Application::spawnDynamicLight(glm::vec3 position, glm::vec3 color, float r
     *soonest = light;
 }
 
-void Application::spawnSmokePuff(glm::vec3 position, glm::vec3 velocity, float initialScale,
-                                  float finalScale, float lifetime, bool dust) {
-    SmokePuff puff;
-    puff.position = position;
-    puff.velocity = velocity;
-    puff.initialScale = initialScale;
-    puff.finalScale = finalScale;
-    puff.initialLifetime = puff.lifetimeRemaining = lifetime;
-    puff.dust = dust;
-    smokePuffs_.push_back(puff);
+WeaponEffects::Ground Application::groundAt(glm::vec3 point) const {
+    const auto& materials = terrain_->state().materials;
+    if (!materials) return WeaponEffects::groundAt(0.0f, 0.4f);
+    return WeaponEffects::groundAt(materials->rockAt(point.x, point.z), materials->moistureAt(point.x, point.z));
 }
 
 // A shell entering standing water: no fire, no scorch, no debris. The wave
-// and foam response lives in the water shader (see spawnWaterRipple below);
-// this adds only the airborne part -- a short column of white spray thrown
-// up by the entry, an outward crown, and a low mist that hangs a moment
-// where the column collapses. Spray uses the same soft procedural card
-// renderer as muzzle/explosion smoke (the spray branch in basic.frag's
-// smoke-card path) rather than solid SmokePuff blob meshes, which read as
-// hard white balls against the water.
+// and foam response lives in the water shader (see spawnWaterRipple below).
 void Application::spawnWaterSplash(glm::vec3 point) {
-    std::mt19937 rng(std::random_device{}());
-    std::uniform_real_distribution<float> unit(-1.0f, 1.0f);
-    std::uniform_real_distribution<float> zeroOne(0.0f, 1.0f);
-
-    auto spawnSprayCard = [&](glm::vec3 position, glm::vec3 velocity, float size, float lifetime,
-                              float density) {
-        WeaponEffects::Smoke card;
-        card.position = position;
-        card.velocity = velocity;
-        card.remaining = card.lifetime = lifetime;
-        card.size = size;
-        card.seed = zeroOne(rng) * 61.7f + unit(rng) * 17.3f;
-        card.density = density;
-        card.spray = true;
-        WeaponEffects::addBounded(blastSmoke_, card, WeaponEffects::kMaxSmoke);
-    };
-
-    constexpr int kColumnCount = 3;
-    constexpr int kCrownCount = 5;
-    // Central column: narrow, fast, short-lived -- the water thrown straight
-    // up by the shell's entry. Smoke::update's drag bleeds the launch speed
-    // off quickly, so the sheet tosses up and hangs rather than climbing
-    // away like smoke.
-    for (int i = 0; i < kColumnCount; ++i) {
-        spawnSprayCard(
-            point + glm::vec3(unit(rng) * 0.1f, 0.1f + zeroOne(rng) * 0.15f, unit(rng) * 0.1f),
-            glm::vec3(unit(rng) * 0.6f, 3.4f + zeroOne(rng) * 1.8f, unit(rng) * 0.6f),
-            0.26f + zeroOne(rng) * 0.12f, 0.5f + zeroOne(rng) * 0.15f, 0.8f);
-    }
-    // Crown: a ring of slower spray thrown outward at roughly 50 degrees,
-    // jittered so it doesn't read as a perfect polygon.
-    for (int i = 0; i < kCrownCount; ++i) {
-        float angle = (static_cast<float>(i) + zeroOne(rng)) * 6.2831853f /
-                      static_cast<float>(kCrownCount);
-        glm::vec3 dir(std::cos(angle), 0.0f, std::sin(angle));
-        spawnSprayCard(point + dir * 0.25f + glm::vec3(0.0f, 0.08f, 0.0f),
-                       dir * (1.6f + zeroOne(rng) * 0.9f) +
-                           glm::vec3(0.0f, 2.0f + zeroOne(rng) * 0.9f, 0.0f),
-                       0.18f + zeroOne(rng) * 0.1f, 0.4f + zeroOne(rng) * 0.15f, 0.65f);
-    }
-    // Low hanging mist where the column collapses back onto the surface.
-    spawnSprayCard(point + glm::vec3(0.0f, 0.2f, 0.0f), glm::vec3(0.0f, 0.4f, 0.0f), 0.5f, 0.9f,
-                   0.5f);
+    WeaponEffects::splash(particles_, point, effectsRng_);
     // A sharp fast wave with a slower, longer-lived swell behind it -- the
     // shader renders each as a propagating ring of bent reflections with
     // foam riding the crest (see WaterRipple/basic.frag).
@@ -2959,122 +2885,88 @@ void Application::spawnWaterRipple(glm::vec3 position, float initialRadius, floa
     WeaponEffects::addBounded(waterRipples_, ripple, kMaxWaterRipples);
 }
 
-void Application::spawnExplosion(glm::vec3 position) {
+void Application::spawnExplosion(glm::vec3 position, WeaponEffects::Burst burst) {
     // Every explosion in the game (shell impacts, crushed crates, previews)
     // funnels through here, so this one call covers them all.
     audio_->playExplosion(glm::distance(position, camera_.position()));
 
-    // Bright orange flash, unshadowed -- see DynamicLight.h. Radius/
-    // lifetime roughly matched to the debris burst below so nearby geometry
-    // lights up for about as long as the explosion visually reads as
-    // "happening".
-    spawnDynamicLight(position, glm::vec3(1.0f, 0.45f, 0.12f), /*radius=*/12.0f, /*intensity=*/18.0f,
-                       /*lifetime=*/0.4f);
+    // Lights nearby ground and smoke, unshadowed (see DynamicLight.h), for about
+    // as long as the fire lasts.
+    spawnDynamicLight(position + glm::vec3(0.0f, 0.6f, 0.0f), glm::vec3(1.0f, 0.45f, 0.12f), /*radius=*/11.0f,
+                      /*intensity=*/7.0f, /*lifetime=*/0.5f);
 
-    constexpr int kChunkCount = 10;
-    constexpr int kEmberCount = 8;
-    constexpr int kFlameCount = 3;
-    constexpr int kSootPuffCount = 8;
-    constexpr int kDustRingCount = 5;
+    glm::vec3 base = position;
+    if (burst != WeaponEffects::Burst::Hard) base.y = std::max(base.y, terrain_->heightAt(base.x, base.z));
+    WeaponEffects::explosion(particles_, base, groundAt(base), burst, effectsRng_);
 
-    std::mt19937 rng(std::random_device{}());
-    std::uniform_real_distribution<float> unit(-1.0f, 1.0f);
-    std::uniform_real_distribution<float> upBias(0.35f, 1.0f);  // mostly outward+upward, not downward
-
-    auto randomDirection = [&]() {
-        return glm::normalize(glm::vec3(unit(rng), upBias(rng), unit(rng)));
-    };
-    auto randomAxis = [&]() { return glm::normalize(glm::vec3(unit(rng), unit(rng), unit(rng))); };
-
-    // Radial flame tongues -- the same card renderer the muzzle flash uses
-    // (see the muzzleFlashes_ draw loop), pointed outward/upward from the
-    // burst instead of down a barrel. Longer-lived and bigger than a muzzle
-    // snap, so the fireball reads as licking flames rather than one blob.
-    for (int i = 0; i < kFlameCount; ++i) {
-        WeaponEffects::Flash flame;
-        flame.position = position + randomDirection() * 0.15f;
-        flame.direction = randomDirection();
-        flame.remaining = flame.lifetime = 0.16f;
-        flame.scale = 1.35f;
-        WeaponEffects::addBounded(muzzleFlashes_, flame, WeaponEffects::kMaxFlashes);
-    }
-
-    // Rising soot column: denser, darker smoke cards than muzzle blast
-    // smoke, with a brief fire-lit interior while young (see the soot branch
-    // in basic.frag's smoke-card path).
-    for (int i = 0; i < kSootPuffCount; ++i) {
-        WeaponEffects::Smoke puff;
-        puff.position = position + glm::vec3(unit(rng) * 0.35f, 0.2f + upBias(rng) * 0.3f,
-                                             unit(rng) * 0.35f);
-        puff.velocity = glm::vec3(unit(rng) * 1.3f, 2.2f + upBias(rng) * 2.0f, unit(rng) * 1.3f);
-        puff.remaining = puff.lifetime = 1.4f + upBias(rng) * 0.9f;
-        puff.size = 0.65f + upBias(rng) * 0.45f;
-        puff.seed = upBias(rng) * 61.7f + unit(rng) * 17.3f;
-        puff.density = 0.85f;
-        puff.soot = true;
-        WeaponEffects::addBounded(blastSmoke_, puff, WeaponEffects::kMaxSmoke);
-    }
-
-    // Lifetimes long enough for a bounce or two plus a moment of resting on
-    // the ground as scattered litter (see DebrisParticle::update) before the
-    // end-of-life shrink removes them.
-    std::uniform_int_distribution<int> variantDist(
-        0, static_cast<int>(debrisChunkMeshes_.size()) - 1);
-    for (int i = 0; i < kChunkCount; ++i) {
-        std::uniform_real_distribution<float> speedDist(2.0f, 5.5f);
-        std::uniform_real_distribution<float> scaleDist(0.25f, 0.5f);
-        std::uniform_real_distribution<float> lifeDist(1.5f, 2.4f);
-        std::uniform_real_distribution<float> spinDist(-9.0f, 9.0f);
-
+    // Splinters from a crate, clods from the ground, a few charred scraps from
+    // anything solid. They bounce, rest a moment, then shrink away.
+    struct Debris { int count, firstMesh, meshes; float small, large, speed; };
+    const Debris debris = burst == WeaponEffects::Burst::Crate ? Debris{14, 0, 4, 0.18f, 0.5f, 5.5f}
+                        : burst == WeaponEffects::Burst::Ground ? Debris{16, 4, 3, 0.08f, 0.24f, 7.5f}
+                                                               : Debris{6, 2, 1, 0.08f, 0.2f, 7.0f};
+    auto between = [&](float low, float high) { return std::uniform_real_distribution<float>(low, high)(effectsRng_); };
+    for (int i = 0; i < debris.count; ++i) {
         DebrisParticle chunk;
-        chunk.position = position;
-        chunk.velocity = randomDirection() * speedDist(rng);
-        chunk.rotationAxis = randomAxis();
-        chunk.rotationSpeed = spinDist(rng);
-        chunk.baseScale = scaleDist(rng);
-        chunk.initialLifetime = chunk.lifetimeRemaining = lifeDist(rng);
-        chunk.meshVariant = variantDist(rng);
-        chunk.ember = false;
+        chunk.position = base + glm::vec3(0.0f, 0.15f, 0.0f);
+        chunk.velocity = glm::normalize(glm::vec3(between(-1, 1), between(0.5f, 1.6f), between(-1, 1))) *
+                         between(0.35f, 1.0f) * debris.speed;
+        chunk.rotationAxis = glm::normalize(glm::vec3(between(-1, 1), between(-1, 1), between(0.1f, 1)));
+        chunk.rotationSpeed = between(-9.0f, 9.0f);
+        chunk.baseScale = between(debris.small, debris.large);
+        chunk.initialLifetime = chunk.lifetimeRemaining = between(1.8f, 3.2f);
+        chunk.meshVariant = debris.firstMesh + int(between(0, float(debris.meshes) - 0.01f));
         debris_.push_back(chunk);
-    }
-
-    // Low radial dust ring: the ground-level pressure kick every real
-    // explosion has, reusing the existing earthy track-dust puffs pushed
-    // outward instead of drifting up.
-    for (int i = 0; i < kDustRingCount; ++i) {
-        float angle = (static_cast<float>(i) + upBias(rng)) * 6.2831853f /
-                      static_cast<float>(kDustRingCount);
-        glm::vec3 dir(std::cos(angle), 0.0f, std::sin(angle));
-        spawnSmokePuff(position + dir * 0.4f + glm::vec3(0.0f, 0.15f, 0.0f),
-                       dir * (3.5f + upBias(rng) * 2.0f) + glm::vec3(0.0f, 0.4f, 0.0f),
-                       /*initialScale=*/0.45f, /*finalScale=*/1.6f, /*lifetime=*/0.7f,
-                       /*dust=*/true);
-    }
-
-    for (int i = 0; i < kEmberCount; ++i) {
-        std::uniform_real_distribution<float> speedDist(4.0f, 8.0f);
-        std::uniform_real_distribution<float> scaleDist(0.1f, 0.2f);
-        std::uniform_real_distribution<float> lifeDist(0.3f, 0.55f);
-        std::uniform_real_distribution<float> spinDist(-16.0f, 16.0f);
-
-        DebrisParticle ember;
-        ember.position = position;
-        ember.velocity = randomDirection() * speedDist(rng);
-        ember.rotationAxis = randomAxis();
-        ember.rotationSpeed = spinDist(rng);
-        ember.baseScale = scaleDist(rng);
-        ember.initialLifetime = ember.lifetimeRemaining = lifeDist(rng);
-        ember.ember = true;
-        debris_.push_back(ember);
     }
 }
 
-void Application::destroyBox(Box& box) {
-    box.alive = false;
-    ImpactEffect effect;
-    effect.position = box.position;
-    impactEffects_.push_back(effect);
-    spawnExplosion(box.position);
+void Application::collapseBox(const Box& box, const Tank& tank) {
+    audio_->playCrunch(glm::distance(box.position, camera_.position()));
+    const glm::vec3 towards = tank.forward() * (tank.signedSpeed() < 0.0f ? -1.0f : 1.0f);
+    const int material = static_cast<int>(matchEnabled_ ? static_cast<size_t>(box.powerUp) : kPlainCrateMaterial);
+    WeaponEffects::addBounded(collapses_, CrateCollapse(box.worldMatrix(), material, towards, effectsRng_), size_t(6));
+    const glm::vec3 base = box.position - box.up * (box.size * 0.5f);
+    WeaponEffects::crushDust(particles_, base, groundAt(base), effectsRng_);
+    grassField_->press(base, box.size * 1.3f);
+    // A few splinters jump clear.
+    auto between = [&](float low, float high) { return std::uniform_real_distribution<float>(low, high)(effectsRng_); };
+    for (int i = 0; i < 7; ++i) {
+        DebrisParticle chip;
+        chip.position = box.position + glm::vec3(between(-0.4f, 0.4f), between(-0.2f, 0.4f), between(-0.4f, 0.4f)) * box.size;
+        chip.velocity = towards * between(0.5f, 2.0f) + glm::vec3(between(-1.5f, 1.5f), between(0.8f, 2.6f), between(-1.5f, 1.5f));
+        chip.rotationAxis = glm::normalize(glm::vec3(between(-1, 1), between(-1, 1), between(0.1f, 1)));
+        chip.rotationSpeed = between(-9.0f, 9.0f);
+        chip.baseScale = between(0.08f, 0.2f);
+        chip.initialLifetime = chip.lifetimeRemaining = between(3.0f, 6.0f);
+        chip.meshVariant = i % 2;
+        debris_.push_back(chip);
+    }
+}
+
+void Application::updateWakes(float deltaTime) {
+    const Tank* tanks[] = {tank_.get(), hasOpponent_ ? opponentTank_.get() : nullptr};
+    for (size_t i = 0; i < wakes_.size(); ++i) {
+        if (!tanks[i]) continue;
+        const Tank& tank = *tanks[i];
+        const float speed = tank.signedSpeed();
+        // Whichever end leads makes the bow wave.
+        const glm::vec3 lead = tank.forward() * (speed < 0.0f ? -1.0f : 1.0f);
+        const glm::vec3 bow = tank.position() + lead * (tank.hullLength() * 0.5f - tank.hullWidth() * 0.35f);
+        const float ground = terrain_->heightAt(bow.x, bow.z);
+        const auto level = waterLevelAt(bow.x, bow.z);
+        const float depth = level ? *level - ground : 0.0f;
+        const float strength = glm::smoothstep(0.02f, 0.3f, depth) * glm::smoothstep(0.3f, 4.0f, std::abs(speed));
+        wakes_[i].update(deltaTime, {bow.x, bow.z}, strength);
+        if (strength < 0.15f) continue;
+        // Water thrown up and aside where the hull's front corners meet it.
+        const glm::vec3 right = glm::normalize(glm::cross(lead, glm::vec3(0, 1, 0)));
+        for (float side : {-1.0f, 1.0f}) {
+            if (std::uniform_real_distribution<float>(0, 1)(effectsRng_) > deltaTime * 26.0f * strength) continue;
+            glm::vec3 corner = tank.position() + lead * (tank.hullLength() * 0.46f) + right * side * tank.hullWidth() * 0.46f;
+            corner.y = *level;
+            WeaponEffects::wadeSpray(particles_, corner, lead * std::abs(speed) * 0.55f + right * side * 1.3f, strength, effectsRng_);
+        }
+    }
 }
 
 void Application::collectBox(Box& box, CombatantId collector) {
@@ -3094,11 +2986,11 @@ void Application::collectBox(Box& box, CombatantId collector) {
     if (found) {
         box.position = glm::vec3(pos.x, terrain_->heightAt(pos.x, pos.y) + box.size * 0.5f, pos.y);
         box.up = terrain_->normalAt(pos.x, pos.y);
+    } else {
+        box.alive = false;  // it lies in pieces, so it cannot also stay
     }
     std::uniform_int_distribution<size_t> typeDist(0, kAllPowerUpTypes.size() - 1);
     box.powerUp = kAllPowerUpTypes[typeDist(powerUpRng_)];
-    // If no valid spot turns up this attempt, the crate just stays put --
-    // it gets another chance to relocate next time it's collected.
 }
 
 void Application::updateTrackMarks(float deltaTime) {
@@ -3156,7 +3048,7 @@ void Application::updateTrackMarks(float deltaTime) {
                                              turnAmount * 0.12f,
                                          0.55f, 1.0f);
         float dustIntensity =
-            speedAmount * (0.18f + accelerationAmount * 0.30f + slipAmount * 0.28f +
+            speedAmount * (0.45f + accelerationAmount * 0.30f + slipAmount * 0.28f +
                            turnAmount * 0.28f);
 
         auto emitAtSpacing = [&](float& carriedDistance, float spacing, auto&& emit) {
@@ -3201,30 +3093,25 @@ void Application::updateTrackMarks(float deltaTime) {
             glm::vec3 sideways = glm::normalize(glm::cross(normal, tangent));
             float noise = terrainHash(glm::vec2(point.x, point.z) * 2.7f +
                                       glm::vec2(static_cast<float>(trackIndex) * 17.0f));
-            // Wading: the track runs on a submerged bed, so shed an
-            // expanding wake wave at the surface instead of dust -- the
-            // water shader renders its bent reflections and churned crest
-            // foam (see spawnWaterRipple), which is the whole visible
-            // trace. No airborne puffs here: rising billboards over a
-            // moving tank read as engine steam, not thrown water. Gated on
-            // speed alone -- water needs no wheelspin or slip to be
-            // disturbed, unlike the dry dust intensity below.
+            // Wading: the track runs on a submerged bed, so it throws water
+            // instead of dust. Low and falling: puffs that rise over a moving
+            // tank look like engine steam. Speed alone decides how much.
             if (auto level = waterLevelAt(point.x, point.z); level && *level - point.y > 0.04f) {
                 float agitation = glm::smoothstep(0.3f, 3.5f, trackSpeed) * contactAmount;
                 if (agitation < 0.05f) return;
                 glm::vec3 surfacePoint(point.x, *level, point.z);
-                spawnWaterRipple(surfacePoint, 0.3f, 1.2f + trackSpeed * 0.15f, 1.4f,
-                                 /*waveAmplitude=*/0.14f + 0.24f * agitation);
+                // Thrown back off the tail of the track; the wake itself is WaterWake's.
+                const glm::vec3 outwards = sideways * (trackIndex == 0 ? -1.0f : 1.0f);
+                const float reversing = tank_->signedSpeed() < 0.0f ? -1.0f : 1.0f;
+                const glm::vec3 back = -tank_->forward() * reversing;
+                WeaponEffects::wadeSpray(particles_, surfacePoint + back * (tank_->hullLength() * 0.42f),
+                                         back * trackSpeed * 0.25f + outwards * 0.4f, agitation, effectsRng_);
                 return;
             }
-            if (dustIntensity * contactAmount < 0.06f) return;
             glm::vec3 velocity = normal * glm::mix(0.35f, 0.75f, noise) - tangent * 0.25f +
                                  sideways * ((noise - 0.5f) * 0.45f);
-            float intensity = glm::clamp(dustIntensity * contactAmount, 0.0f, 1.0f);
-            spawnSmokePuff(point + normal * 0.12f, velocity,
-                           glm::mix(0.09f, 0.17f, intensity),
-                           glm::mix(0.32f, 0.68f, intensity),
-                           glm::mix(0.42f, 0.68f, intensity), /*dust=*/true);
+            WeaponEffects::trackDust(particles_, point + normal * 0.12f, velocity, groundAt(point),
+                                     glm::clamp(dustIntensity * contactAmount, 0.0f, 1.0f), effectsRng_);
         });
 
         trail.previousPosition = current;
@@ -3622,6 +3509,7 @@ void Application::restartMatch() {
     postFireDriveWindow_ = 0.0f;
     projectiles_.clear();
     boxes_.clear();
+    collapses_.clear();
     spawnBoxes();
     for (auto& hedge : hedges_) hedge.crushed = 0.0f, hedge.crushing = false;
     matchStartFrame_ = frameCounter_;
@@ -3833,6 +3721,7 @@ void Application::recreateRenderTargets() {
     foliageHistoryBuffer_->recreate(*commands_, sceneExtent);
     hdrTarget_->recreate(sceneExtent);
     velocityTarget_->recreate(sceneExtent);
+    particlePass_->updateDepthDescriptor(swapchain_->depthImageView());
     taaHistory_->recreate(*commands_, swapchain_->extent());
     taaHistoryPrimedFrames_ = 0;
     taaBlendPass_->updateSourceDescriptor(hdrTarget_->imageView(), hdrTarget_->sampler(),
@@ -3908,24 +3797,13 @@ void Application::fireProjectile(Tank& firingTank, CombatantId firer) {
     // Warm, small, very short-lived flash at the muzzle -- see
     // DynamicLight.h. Much punchier/briefer than the explosion light below
     // (0.08s vs 0.3s) so it reads as an instantaneous flash, not a glow.
-    spawnDynamicLight(shell.position, glm::vec3(1.0f, 0.85f, 0.5f), /*radius=*/5.0f, /*intensity=*/25.0f,
+    spawnDynamicLight(shell.position, glm::vec3(1.0f, 0.85f, 0.5f), /*radius=*/6.0f, /*intensity=*/9.0f,
                        /*lifetime=*/0.08f);
 
     const glm::vec3 direction = aimDirection;
-    WeaponEffects::addBounded(muzzleFlashes_, WeaponEffects::Flash{shell.position,direction},
-                              WeaponEffects::kMaxFlashes);
-    const auto basis = WeaponEffects::card(shell.position,direction,glm::vec3(1,0,0),1,1);
-    for (int i=0; i<7; ++i) {
-        float angle = static_cast<float>(i)*2.399963f;
-        glm::vec3 radial = glm::vec3(basis[0])*std::cos(angle) + glm::vec3(basis[1])*std::sin(angle);
-        WeaponEffects::Smoke puff;
-        puff.position = shell.position + direction*(.08f+.035f*i);
-        puff.velocity = direction*(2.8f+.25f*i) + radial*(.6f+.13f*i);
-        puff.size = .22f+.025f*i;
-        puff.lifetime = puff.remaining = .75f+.045f*i;
-        puff.seed = angle;
-        WeaponEffects::addBounded(blastSmoke_,puff,WeaponEffects::kMaxSmoke);
-    }
+    WeaponEffects::muzzleBlast(particles_, shell.position, direction,
+                               shell.position.y - terrain_->heightAt(shell.position.x, shell.position.z), firingTank.shotPower(),
+                               groundAt(shell.position), effectsRng_);
 
     // Spawn the shell and blast at the barrel's pre-recoil muzzle first,
     // then kick the weapon/body for this rendered frame. The camera remains
@@ -4265,8 +4143,8 @@ void Application::updateProjectilesAndCollisions(float deltaTime) {
     // the shell -- distance-based rather than one per frame (same idea as
     // updateTrackMarks' spacing for the tank's own tread marks), so the
     // trail's density on screen doesn't depend on framerate and doesn't
-    // flood smokePuffs_ with a puff every single frame at 25 units/sec.
-    constexpr float kTrailSpacing = 1.1f;
+    // drop a puff every single frame at 25 units/sec.
+    constexpr float kTrailSpacing = 0.5f;
     for (auto& shell : projectiles_) {
         if (!shell.alive) continue;
         glm::vec3 prePosition = shell.position;
@@ -4279,14 +4157,10 @@ void Application::updateProjectilesAndCollisions(float deltaTime) {
             continue;
         }
         shell.distanceSinceLastPuff += glm::length(shell.position - prePosition);
-        if (shell.distanceSinceLastPuff >= kTrailSpacing) {
+        const glm::vec3 flight = glm::normalize(shell.velocity);
+        while (shell.distanceSinceLastPuff >= kTrailSpacing) {
             shell.distanceSinceLastPuff -= kTrailSpacing;
-            // Slow, mostly-upward drift and a short lifetime/small scale --
-            // a wisp, not another blast -- with a little backward velocity
-            // (relative to the shell) so it doesn't look like it's still
-            // glued to and moving with the shell that dropped it.
-            glm::vec3 puffVelocity = -glm::normalize(shell.velocity) * 0.4f + glm::vec3(0.0f, 0.5f, 0.0f);
-            spawnSmokePuff(shell.position, puffVelocity, 0.18f, 0.4f, /*lifetime=*/0.35f);
+            WeaponEffects::shellTrail(particles_, shell.position - flight * shell.distanceSinceLastPuff, flight, effectsRng_);
         }
         // Shared by every hit case below: drop the shell, spawn the flash +
         // explosion at the actual entry point along the segment (not just
@@ -4298,12 +4172,9 @@ void Application::updateProjectilesAndCollisions(float deltaTime) {
         // (distance 0, see the dedicated check below) and splash from a
         // nearby terrain/box/tree/rock hit are the same code path, not two
         // -- and both go through the same front-armor check (kFrontArmorCosine).
-        auto triggerHit = [&](glm::vec3 hitPoint) {
+        auto triggerHit = [&](glm::vec3 hitPoint, WeaponEffects::Burst burst) {
             shell.alive = false;
-            ImpactEffect effect;
-            effect.position = hitPoint;
-            impactEffects_.push_back(effect);
-            spawnExplosion(hitPoint);
+            spawnExplosion(hitPoint, burst);
             if (matchEnabled_) {
                 glm::vec2 hitXZ(hitPoint.x, hitPoint.z);
                 // Only one shot can ever be pending resolution at a time
@@ -4335,18 +4206,18 @@ void Application::updateProjectilesAndCollisions(float deltaTime) {
             switch (impact->kind) {
             case ShellImpact::Kind::Box:
                 boxes_[impact->boxIndex].alive = false;
-                triggerHit(impact->point);
+                triggerHit(impact->point, WeaponEffects::Burst::Crate);
                 break;
             case ShellImpact::Kind::Water:
                 shell.alive = false;
                 spawnWaterSplash(impact->point);
                 break;
             case ShellImpact::Kind::Terrain:
-                triggerHit(impact->point);
+                triggerHit(impact->point, WeaponEffects::Burst::Ground);
                 spawnGroundScorch(impact->point);
                 break;
             default:
-                triggerHit(impact->point);
+                triggerHit(impact->point, WeaponEffects::Burst::Hard);
                 break;
             }
         }
@@ -4376,12 +4247,8 @@ void Application::updateProjectilesAndCollisions(float deltaTime) {
     }
 
     // Tanks drive through crates rather than being blocked by them (unlike
-    // trees/rocks, boxes are never added to obstacles_) -- instead, getting
-    // close enough destroys them, same explosion as a shell hit. Circle
-    // (tank, XZ only)-vs-AABB overlap: clamp the tank's position to the
-    // box's AABB to find the nearest point on it, then check the distance
-    // to that point against the tank's own collision radius (matches the
-    // radius Tank::update uses for tree/rock collision).
+    // trees/rocks, boxes are never added to obstacles_): one falls apart as
+    // soon as the hull's own outline, seen from above, reaches it.
     struct BoxCollector { Tank* tank; CombatantId id; };
     std::array<BoxCollector, 2> boxCollectors = {
         BoxCollector{tank_.get(), CombatantId::Player},
@@ -4389,35 +4256,33 @@ void Application::updateProjectilesAndCollisions(float deltaTime) {
     };
     for (const auto& collector : boxCollectors) {
         if (!collector.tank) continue;
-        float tankCollisionRadius = collector.tank->hullWidth() * 0.6f;
-        glm::vec3 tankPos = collector.tank->position();
+        const glm::vec2 tankPos(collector.tank->position().x, collector.tank->position().z);
+        const glm::vec2 ahead = glm::normalize(glm::vec2(collector.tank->forward().x, collector.tank->forward().z));
+        const glm::vec2 aside(-ahead.y, ahead.x);
         for (auto& box : boxes_) {
             if (!box.alive) continue;
-            glm::vec3 aabbMin = box.aabbMin();
-            glm::vec3 aabbMax = box.aabbMax();
-            float closestX = glm::clamp(tankPos.x, aabbMin.x, aabbMax.x);
-            float closestZ = glm::clamp(tankPos.z, aabbMin.z, aabbMax.z);
-            float dx = tankPos.x - closestX;
-            float dz = tankPos.z - closestZ;
-            if (dx * dx + dz * dz < tankCollisionRadius * tankCollisionRadius) {
-                // Free play keeps crates purely destructible; --match turns
-                // driving over one into collecting a power-up instead (see
-                // collectBox). Shells still destroy crates either way -- the
-                // box loop in updateProjectilesAndCollisions is untouched.
-                if (matchEnabled_) collectBox(box, collector.id); else destroyBox(box);
+            const glm::vec2 to = glm::vec2(box.position.x, box.position.z) - tankPos;
+            if (std::abs(glm::dot(to, ahead)) < (collector.tank->hullLength() + box.size) * 0.5f &&
+                std::abs(glm::dot(to, aside)) < (collector.tank->hullWidth() + box.size) * 0.5f) {
+                collapseBox(box, *collector.tank);
+                // --match also hands over its power-up and puts a new crate
+                // elsewhere (see collectBox). Shot crates explode instead.
+                if (matchEnabled_) collectBox(box, collector.id); else box.alive = false;
             }
         }
     }
 
-    for (auto& effect : impactEffects_) effect.update(deltaTime);
-    WeaponEffects::update(muzzleFlashes_,deltaTime);
-    WeaponEffects::update(blastSmoke_,deltaTime);
+    updateWakes(deltaTime);
+    for (auto& collapse : collapses_) collapse.update(deltaTime);
+    std::erase_if(collapses_, [](const CrateCollapse& c) { return c.finished(); });
+    WeaponEffects::update(particles_,deltaTime);
+    for (auto& particle : particles_) {
+        const float ground = terrain_->heightAt(particle.position.x, particle.position.z);
+        // Smoke rolls over rising ground; what was thrown up lands and is gone.
+        if (particle.gravity == 0.0f) particle.position.y = std::max(particle.position.y, ground + particle.size() * 0.2f);
+        else if (particle.position.y < ground) particle.remaining = std::min(particle.remaining, particle.lifetime * 0.15f);
+    }
     WeaponEffects::update(scorches_,deltaTime);
-    impactEffects_.erase(
-        std::remove_if(impactEffects_.begin(), impactEffects_.end(),
-                        [](const ImpactEffect& e) { return !e.alive; }),
-        impactEffects_.end());
-
     for (auto& particle : debris_)
         particle.update(deltaTime, terrain_->heightAt(particle.position.x, particle.position.z));
     debris_.erase(std::remove_if(debris_.begin(), debris_.end(),
@@ -4429,11 +4294,6 @@ void Application::updateProjectilesAndCollisions(float deltaTime) {
         std::remove_if(dynamicLights_.begin(), dynamicLights_.end(),
                         [](const DynamicLight& l) { return !l.alive; }),
         dynamicLights_.end());
-
-    for (auto& puff : smokePuffs_) puff.update(deltaTime);
-    smokePuffs_.erase(std::remove_if(smokePuffs_.begin(), smokePuffs_.end(),
-                                      [](const SmokePuff& p) { return !p.alive; }),
-                       smokePuffs_.end());
 
     for (auto& ripple : waterRipples_) ripple.update(deltaTime);
     waterRipples_.erase(std::remove_if(waterRipples_.begin(), waterRipples_.end(),
@@ -4603,6 +4463,12 @@ void Application::drawFrame() {
         const DynamicLight& light = dynamicLights_[i];
         ubo.dynamicLightPosRadius[i] = glm::vec4(light.position, light.radius);
         ubo.dynamicLightColorIntensity[i] = glm::vec4(light.color, light.currentIntensity());
+    }
+    const Tank* wakeTanks[] = {tank_.get(), hasOpponent_ ? opponentTank_.get() : nullptr};
+    for (size_t i = 0; i < wakes_.size(); ++i) {
+        if (!wakeTanks[i]) continue;
+        ubo.wakePoints[i] = wakes_[i].packed();
+        ubo.wakeBounds[i] = wakes_[i].bounds(wakeTanks[i]->hullWidth() * 0.5f);
     }
     // Wave sources for the water shading normal (see frame.glsl's
     // waterWaves). Unlike the capped lights above, waterRipples_ routinely
@@ -5128,7 +4994,8 @@ void Application::drawFrame() {
                      VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT),
         imageBarrier(swapchain_->depthImage(), VK_IMAGE_ASPECT_DEPTH_BIT,
                      VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
-                     VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                     VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT |
+                         VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,  // last frame's particles read it
                      VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
                      VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
                      VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT),
@@ -5212,7 +5079,8 @@ void Application::drawFrame() {
     depthAttachment.imageView = swapchain_->depthImageView();
     depthAttachment.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
     depthAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-    depthAttachment.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    const bool drawParticles = !particles_.empty() || !projectiles_.empty();
+    depthAttachment.storeOp = drawParticles ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
     depthAttachment.clearValue.depthStencil = {1.0f, 0};
 
     VkRenderingInfo renderingInfo{};
@@ -5531,6 +5399,18 @@ void Application::drawFrame() {
                             sizeof(boxPc), &boxPc);
         boxMesh_->bindAndDraw(frame.commandBuffer);
     }
+    for (const auto& collapse : collapses_) {
+        vkCmdBindDescriptorSets(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                pipeline_->layout(), 1, 1, &crateMaterialSets_[collapse.material], 0, nullptr);
+        for (int panel = 0; panel < CrateCollapse::kPanels; ++panel)
+            for (int row = 0; row < CrateCollapse::kRows; ++row) {
+                Pipeline::PushConstants plankPc{};
+                plankPc.model = collapse.plank(panel, row);
+                vkCmdPushConstants(frame.commandBuffer, pipeline_->layout(),
+                                   VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(plankPc), &plankPc);
+                plankMeshes_[row]->bindAndDraw(frame.commandBuffer);
+            }
+    }
     vkCmdWriteTimestamp2(frame.commandBuffer, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                          gpuTimestampPool_, timestampBase + 3);
 
@@ -5678,81 +5558,66 @@ void Application::drawFrame() {
         shellMesh_->bindAndDraw(frame.commandBuffer);
     }
 
-    // Smoke puffs (muzzle blast + shell trail wisps) -- unlit, like the
-    // impact flash/embers below, and alpha-blended via opacity() rather
-    // than opaque like everything else here.
-    for (const auto& puff : smokePuffs_) {
-        Pipeline::PushConstants puffPc{};
-        puffPc.model = puff.worldMatrix();
-        puffPc.unlit = 1.0f;
-        puffPc.opacity = puff.opacity();
-        vkCmdPushConstants(frame.commandBuffer, pipeline_->layout(),
-                            VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
-                            sizeof(puffPc), &puffPc);
-        const Mesh& puffMesh = puff.dust ? *dustPuffMesh_ : *smokePuffMesh_;
-        puffMesh.bindAndDraw(frame.commandBuffer);
-    }
-
-    for (const auto& effect : impactEffects_) {
-        Pipeline::PushConstants effectPc{};
-        effectPc.model = effect.worldMatrix();
-        effectPc.unlit = 1.0f;
-        effectPc.opacity = effect.opacity();
-        vkCmdPushConstants(frame.commandBuffer, pipeline_->layout(),
-                        VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
-                            sizeof(effectPc), &effectPc);
-        flashMesh_->bindAndDraw(frame.commandBuffer);
-    }
-
     for (const auto& particle : debris_) {
         Pipeline::PushConstants debrisPc{};
         debrisPc.model = particle.worldMatrix();
-        debrisPc.unlit = particle.ember ? 1.0f : 0.0f;
         vkCmdPushConstants(frame.commandBuffer, pipeline_->layout(),
                             VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                             sizeof(debrisPc), &debrisPc);
-        const Mesh& mesh =
-            particle.ember ? *debrisEmberMesh_ : *debrisChunkMeshes_[particle.meshVariant];
-        mesh.bindAndDraw(frame.commandBuffer);
+        debrisChunkMeshes_[particle.meshVariant]->bindAndDraw(frame.commandBuffer);
     }
-    // Weapon cards are drawn back-to-front after opaque effects. They keep
-    // scene depth testing, without writing depth or temporal lighting history.
-    bindSurface(Pipeline::Surface::Effects);
-    std::vector<const WeaponEffects::Smoke*> orderedSmoke;
-    orderedSmoke.reserve(blastSmoke_.size());
-    for (const auto& puff : blastSmoke_) orderedSmoke.push_back(&puff);
-    const glm::vec3 eye=camera_.position();
-    std::sort(orderedSmoke.begin(),orderedSmoke.end(),[&](const auto* a,const auto* b) {
-        glm::vec3 da=a->position-eye, db=b->position-eye;
-        return glm::dot(da,da)>glm::dot(db,db);
-    });
-    for (const auto* puff : orderedSmoke) {
-        Pipeline::PushConstants pc{};
-        pc.model=puff->matrix(eye);
-        pc.materialType=9;
-        pc.opacity=puff->opacity();
-        pc.tankSurface=glm::vec4(puff->age(),puff->seed,0,puff->spray?2.f:puff->soot?1.f:0.f);
-        vkCmdPushConstants(frame.commandBuffer,pipeline_->layout(),
-                            VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(pc),&pc);
-        trackMarkMesh_->bindAndDraw(frame.commandBuffer);
-    }
-    for (const auto& flash : muzzleFlashes_) {
-        Pipeline::PushConstants pc{};
-        pc.model=flash.matrix(eye);
-        pc.materialType=8;
-        pc.opacity=flash.opacity();
-        vkCmdPushConstants(frame.commandBuffer,pipeline_->layout(),
-                            VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(pc),&pc);
-        trackMarkMesh_->bindAndDraw(frame.commandBuffer);
-        // Small face-on core keeps the muzzle visible when looking down the
-        // barrel, where a longitudinal flame card is naturally edge-on.
-        auto cameraFrame=glm::inverse(ubo.view);
-        pc.model=WeaponEffects::card(flash.position+flash.direction*.12f,
-                                      glm::vec3(cameraFrame[1]),glm::vec3(cameraFrame[0]),.22f,.22f);
-        pc.tankSurface.z=1;
-        vkCmdPushConstants(frame.commandBuffer,pipeline_->layout(),
-                            VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(pc),&pc);
-        trackMarkMesh_->bindAndDraw(frame.commandBuffer);
+    if (drawParticles) {
+        // Furthest first. The scene's depth becomes readable, so particles can fade
+        // out where they meet it; its other targets are finished with.
+        std::vector<ParticlePass::Instance> instances;
+        instances.reserve(particles_.size() + projectiles_.size());
+        for (const auto& p : particles_)
+            instances.push_back({glm::vec4(p.position, p.size()), glm::vec4(p.velocity * p.stretch, 0.0f),
+                                 glm::vec4(p.colour, p.opacity()), glm::vec4(p.age(), p.seed, p.glow(), float(p.look))});
+        const glm::vec3 eye = camera_.position();
+        std::sort(instances.begin(), instances.end(), [&](const auto& a, const auto& b) {
+            const glm::vec3 da = glm::vec3(a.positionSize) - eye, db = glm::vec3(b.positionSize) - eye;
+            return glm::dot(da, da) > glm::dot(db, db);
+        });
+        // A tracer in each shell's base, bright enough to follow through the gun's own
+        // smoke, so it is drawn over that. Never smaller than a couple of pixels.
+        for (const auto& shell : projectiles_) {
+            const glm::vec3 base = shell.drawnPosition() - glm::normalize(shell.velocity) * 0.45f;  // clear of its body
+            instances.push_back({glm::vec4(base, std::max(0.08f, 0.007f * glm::distance(base, eye))),
+                                 glm::vec4(shell.velocity * 0.005f, 0.0f), glm::vec4(1.0f),
+                                 glm::vec4(0.0f, 0.0f, 0.9f, float(WeaponEffects::Look::Spark))});
+        }
+        vkCmdEndRendering(frame.commandBuffer);
+        const VkImageMemoryBarrier2 toParticles[] = {
+            imageBarrier(hdrTarget_->image(), VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                         VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                         VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                         VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT),
+            imageBarrier(swapchain_->depthImage(), VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                         VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL,
+                         VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                         VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                         VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT |
+                             VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                         VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_SHADER_SAMPLED_READ_BIT),
+        };
+        VkDependencyInfo toParticlesInfo{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        toParticlesInfo.imageMemoryBarrierCount = 2;
+        toParticlesInfo.pImageMemoryBarriers = toParticles;
+        vkCmdPipelineBarrier2(frame.commandBuffer, &toParticlesInfo);
+
+        VkRenderingAttachmentInfo sceneColor = colorAttachment;
+        sceneColor.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        VkRenderingAttachmentInfo sceneDepth = depthAttachment;
+        sceneDepth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL;
+        sceneDepth.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        sceneDepth.storeOp = VK_ATTACHMENT_STORE_OP_NONE;
+        VkRenderingInfo particleInfo = renderingInfo;
+        particleInfo.colorAttachmentCount = 1;
+        particleInfo.pColorAttachments = &sceneColor;
+        particleInfo.pDepthAttachment = &sceneDepth;
+        vkCmdBeginRendering(frame.commandBuffer, &particleInfo);
+        particlePass_->render(frame.commandBuffer, currentFrame_, descriptorSet, instances);
     }
     vkCmdWriteTimestamp2(frame.commandBuffer, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                          gpuTimestampPool_, timestampBase + 5);

@@ -20,8 +20,7 @@ const int kSurfaceBark = 6;
 const int kSurfaceRock = 7;
 const int kSurfacePlant = 8;    // bushes and reeds from PlantGeometry, lit as grass is
 const int kSurfaceProp = 9;     // material type 0, lit or unlit
-const int kSurfaceEffects = 10; // flash and smoke cards: material types 8-9
-const int kSurfaceGrass = 11;   // blades from grass.vert, coloured and lit like the ground
+const int kSurfaceGrass = 10;   // blades from grass.vert, coloured and lit like the ground
 // One-bounce indirect lighting compiled in (see traceIndirect). A
 // preprocessor define -- CompileShaders.cmake builds this file twice, the
 // second time as basic_gi.frag.spv with GLOBAL_ILLUMINATION set -- rather
@@ -931,7 +930,6 @@ void main() {
     // Each term is a constant in a specialised pipeline, so its branches fold.
     const bool any = kSurface == kSurfaceAny;
     float materialType = pc.materialType;
-    bool isEffect = any ? materialType > 7.5 && materialType < 9.5 : kSurface == kSurfaceEffects;
     bool isSky = any ? materialType > 3.5 && materialType < 4.5 : kSurface == kSurfaceSky;
     bool isTerrain = any ? materialType > 0.5 && materialType < 1.5 : kSurface == kSurfaceTerrain;
     bool isLeaf = any ? materialType > 1.5 && materialType < 2.5
@@ -949,74 +947,6 @@ void main() {
     float waveStrength = any || kSurface == kSurfaceWater ? pc.waveStrength : 0.0;
     float reflectivity = any || kSurface == kSurfaceWater ? pc.reflectivity : 0.0;
 
-    // Soft procedural weapon cards; all edges reach zero inside the quad.
-    // The effects pipeline disables depth and history writes, but tests depth.
-    if (isEffect) {
-        vec2 p = fragUV * 2.0 - 1.0;
-        float alpha;
-        vec3 color;
-        if (materialType < 8.5) {
-            float t = fragUV.y;
-            float width = mix(.48, .025, t) + .13*sin(t*3.14159);
-            float lobe = 1.0-smoothstep(width*.3,width,abs(p.x));
-            alpha = lobe * smoothstep(0.0,.06,t) * (1.0-smoothstep(.5,1.0,t));
-            float core = (1.0-smoothstep(0.0,width*.65,abs(p.x))) * (1.0-t);
-            color = mix(vec3(1.0,.22,.035),vec3(3.8,2.8,1.3),core);
-            if (pc.tankSurface.z > .5) {
-                alpha = 1.0-smoothstep(.1,.95,length(p));
-                color = vec3(2.8,1.9,.75);
-            }
-        } else {
-            float age = pc.tankSurface.x;
-            float seed = pc.tankSurface.y;
-            if (pc.tankSurface.w > 1.5) {
-                // Water spray (Smoke::spray, shell splashes): thrown
-                // droplets, not combustion smoke -- brighter and cooler
-                // than any smoke, with a far more ragged edge (droplet
-                // clumps breaking off the sheet) and no fire interior.
-                // The noise scrolls DOWN the card as it ages so the
-                // fringe reads as water falling back, even while the
-                // card itself still drifts up.
-                float spr = valueNoise2D(p*4.6 + vec2(seed, -age*2.4));
-                float radius = length(p) + (spr-.5)*.42;
-                alpha = (1.0-smoothstep(.12,.8,radius)) * mix(.45,1.0,spr);
-                color = mix(vec3(.5,.56,.6), vec3(.86,.91,.96), spr);
-            } else {
-                float noise = valueNoise2D(p*3.2 + vec2(seed, age*.7));
-                float radius = length(p) + (noise-.5)*.22;
-                alpha = (1.0-smoothstep(.25,.95,radius)) * mix(.6,1.0,noise);
-                color = mix(vec3(.25,.26,.25),vec3(.48,.49,.47),age);
-                if (pc.tankSurface.w > .5) {
-                    // Explosion soot (Smoke::soot): a much darker column
-                    // than muzzle smoke, with an HDR fire glow lighting its
-                    // interior from below while the burst is young -- the
-                    // glow follows the same noise that shapes the puff so it
-                    // reads as flame showing through gaps, then dies out and
-                    // leaves cooling black smoke that pales slightly as it
-                    // disperses.
-                    color = mix(vec3(.085,.08,.075), vec3(.30,.295,.29), age);
-                    float glow = (1.0-smoothstep(.02,.35,age)) * smoothstep(.35,.9,noise);
-                    color += vec3(2.6,.9,.18) * glow;
-                }
-            }
-        }
-        alpha *= pc.opacity;
-        // No discard needed: this pipeline writes neither depth nor history.
-        // Zero alpha is also compatible with devices without shader demotion.
-        if (alpha < .002) alpha = 0.0;
-        outColor = vec4(color, alpha);
-        outShadowHistory = vec4(0);
-        outRayHistory = vec4(0.0);
-        // Never lands: the effects pipeline write-masks the velocity
-        // attachment (see Pipeline.cpp) so these translucent cards keep the
-        // opaque background's velocity underneath -- the standard TAA
-        // treatment of transparents. Writing anything here would stomp the
-        // background's velocity across the whole billboard quad, including
-        // its fully transparent texels (this pipeline draws without
-        // discard -- see the alpha comment above).
-        outVelocity = vec2(0.0);
-        return;
-    }
     if (isSky) {
         vec3 direction = normalize(fragWorldPos - frame.cameraPos.xyz);
         outColor = vec4(skyColor(direction), 1.0);
@@ -2241,18 +2171,46 @@ void main() {
             // hugging the front, not a filled disc.
             waterFoam += slopeAmp * slopeAmp * exp(-u * u * (u > 0.0 ? 6.0 : 2.0));
         }
+        // The wakes behind the tanks: see frame.wakePoints.
+        float churn = 0.0;
+        for (int tank = 0; tank < 2; ++tank) {
+            const vec4 bounds = frame.wakeBounds[tank];
+            if (bounds.z <= 0.0 || distance(fragWorldPos.xz, bounds.xy) > bounds.z) continue;
+            // The nearest point of the path gives the wake's age and strength here.
+            float nearest = 1e9, age = 0.0, strength = 0.0;
+            vec2 away = vec2(0.0);
+            for (int i = 0; i < WAKE_POINTS - 1; ++i) {
+                const vec4 a = frame.wakePoints[tank * WAKE_POINTS + i], b = frame.wakePoints[tank * WAKE_POINTS + i + 1];
+                if (a.w + b.w <= 0.0) continue;
+                const vec2 along = b.xy - a.xy, from = fragWorldPos.xz - a.xy;
+                const float t = clamp(dot(from, along) / max(dot(along, along), 1e-4), 0.0, 1.0);
+                const vec2 off = from - along * t;
+                const float d = dot(off, off);
+                if (d < nearest) { nearest = d; away = off; age = mix(a.z, b.z, t); strength = mix(a.w, b.w, t); }
+            }
+            if (strength <= 0.001) continue;
+            const float d = max(sqrt(nearest), 1e-3);
+            const float arm = d - (bounds.w + 0.95 * age);   // distance outside the spreading arm
+            const float crest = exp(-arm * arm * (arm > 0.0 ? 5.0 : 0.9)) * exp(-0.45 * age);
+            waveBump += away / d * strength * 0.42 * crest * cos(arm * 4.6);
+            // White along the young crest, and churned water between the arms.
+            const float lane = 1.0 - smoothstep(bounds.w * 0.65, bounds.w * 1.05 + 0.25 * age, d);
+            churn = max(churn, strength * max(0.95 * exp(-arm * arm * 7.0 - 1.3 * age), 0.9 * lane * exp(-0.42 * age)));
+        }
         // Same aliasing guard as the ambient shimmer, but the ~1-unit
         // wavelength holds up much farther before dropping below a pixel.
         bump += waveBump * mix(1.0, 0.15, smoothstep(30.0, 80.0, currentViewDist));
         // Broken, patchy foam: modulate hard by a fine noise so crests read as churned bubbles rather
         // than the solid painted rings the old billboard meshes drew.
-        if (waterFoam > 0.0) {
+        if (waterFoam + churn > 0.004) {
             // Each layer is turned, so the noise shows no square grid.
             vec2 at = fragWorldPos.xz;
             float bubbles = 0.40 * valueNoise2D(mat2(0.80, 0.60, -0.60, 0.80) * at * 5.0) +
                             0.35 * valueNoise2D(mat2(0.28, 0.96, -0.96, 0.28) * at * 13.0 + 17.3) +
                             0.25 * valueNoise2D(mat2(0.94, -0.34, 0.34, 0.94) * at * 31.0 + 5.1);
             waterFoam = clamp(waterFoam * 5.0, 0.0, 0.6) * smoothstep(0.30, 0.75, bubbles);
+            // Fading foam breaks into ever smaller patches instead of turning grey.
+            waterFoam = max(waterFoam, 0.8 * min(churn * 1.8, 1.0) * smoothstep(0.80 - 0.70 * churn, 1.35 - 0.70 * churn, bubbles + 0.12));
         }
         shadingNormal = normalize(normal + vec3(bump.x, 0.0, bump.y));
         // A real sun-glint on water is a small, tight, bright highlight, not

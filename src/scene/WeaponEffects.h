@@ -2,16 +2,16 @@
 
 #include <algorithm>
 #include <cmath>
+#include <random>
 #include <vector>
 #include <glm/glm.hpp>
 
-// Pure presentation state: no input, recoil, camera or projectile physics.
+// Fire, smoke, dust and spray. Presentation only: nothing here feeds back into
+// recoil, damage or projectile physics. ParticlePass draws the particles.
 namespace WeaponEffects {
 constexpr size_t kMaxScorches = 16;
-// Room for a muzzle flash plus the radial flame tongues an explosion now
-// spawns (see Application::spawnExplosion) without evicting each other.
-constexpr size_t kMaxFlashes = 12;
-constexpr size_t kMaxSmoke = 48;
+// A shot and its explosion use about eighty; the rest is room for track dust.
+constexpr size_t kMaxParticles = 512;
 
 template<class T> void addBounded(std::vector<T>& items, T item, size_t limit) {
     if (items.size() >= limit) items.erase(items.begin());
@@ -22,68 +22,61 @@ template<class T> void update(std::vector<T>& items, float dt) {
     std::erase_if(items, [](const auto& item) { return item.remaining <= 0; });
 }
 
-// Quad local X is width, local Z is length. Robust even when aimed vertically.
-inline glm::mat4 card(glm::vec3 centre, glm::vec3 along, glm::vec3 across,
-                      float width, float length) {
-    along = glm::normalize(along);
-    across -= along * glm::dot(along, across);
-    if (glm::dot(across, across) < 1e-6f)
-        across = glm::cross(along, std::abs(along.y) < .9f ? glm::vec3(0,1,0) : glm::vec3(1,0,0));
-    across = glm::normalize(across);
-    return glm::mat4(glm::vec4(across * width,0),
-                     glm::vec4(glm::cross(along,across),0),
-                     glm::vec4(along * length,0), glm::vec4(centre,1));
-}
-struct Flash {
-    glm::vec3 position{0}, direction{0,0,1};
-    // Muzzle flashes keep the default snap; explosion flame tongues pass a
-    // longer lifetime (and their own scale) when spawned.
-    float remaining = .085f, lifetime = .085f, scale = 1.0f;
-    void update(float dt) { remaining -= dt; }
-    float opacity() const { return glm::clamp(remaining / lifetime, 0.0f, 1.0f); }
-    glm::mat4 matrix(glm::vec3 camera) const {
-        float length = scale * 1.45f * (.65f + .35f * opacity());
-        return card(position + direction * length * .5f, direction,
-                    glm::cross(direction, camera-position), scale * .72f, length);
-    }
-};
-struct Smoke {
+// Values must match particle.frag.
+enum class Look { Cloud, Spray, Spark };
+
+struct Particle {
     glm::vec3 position{0}, velocity{0};
-    float remaining = .9f, lifetime = .9f, size = .22f, seed = 0;
-    // Peak opacity; explosion soot columns are denser than muzzle smoke.
-    float density = .42f;
-    // Selects the darker, fire-lit explosion-soot shading in basic.frag's
-    // smoke-card branch (passed through PushConstants::tankSurface.w).
-    bool soot = false;
-    // Selects the bright, ragged water-spray shading instead (shell
-    // splashes -- see Application::spawnWaterSplash). Wins over soot.
-    bool spray = false;
+    glm::vec3 colour{.5f};               // of the smoke or dust itself, before light falls on it
+    float startSize = .2f, endSize = 1;  // radius
+    float lifetime = 1, remaining = 1;
+    float density = .5f;                 // opacity where thickest
+    float appear = .03f;                 // seconds until it is that thick
+    float heat = 0;                      // 1 glows white-yellow, less glows red
+    float cooling = 6;                   // how much of that is lost over its life
+    float drag = 4, rise = .5f, gravity = 0;
+    float stretch = 0;                   // seconds of travel it is drawn out over
+    float seed = 0;
+    Look look = Look::Cloud;
+
     void update(float dt) {
-        // Analytic drag integration keeps the short initial jet independent
-        // of render rate, slowing it into a rising cloud.
-        glm::vec3 drift(.12f,.5f,.04f);
-        float decay = std::exp(-4.0f * dt);
-        position += drift*dt + (velocity-drift)*((1-decay)/4.0f);
-        velocity = drift + (velocity-drift)*decay;
+        // Solved exactly, so the path does not depend on the frame rate.
+        const glm::vec3 drift(.32f, rise - gravity / drag, .1f);
+        const float decay = std::exp(-drag * dt);
+        position += drift * dt + (velocity - drift) * ((1 - decay) / drag);
+        velocity = drift + (velocity - drift) * decay;
         remaining -= dt;
     }
-    float age() const { return 1-glm::clamp(remaining/lifetime,0.0f,1.0f); }
+    float age() const { return 1 - glm::clamp(remaining / lifetime, 0.0f, 1.0f); }
+    float size() const { return glm::mix(startSize, endSize, (1 - std::exp(-3 * age())) / .9502f); }
     float opacity() const {
-        float t=age();
-        return density * glm::smoothstep(0.0f,.08f,t) * (1-t)*(1-t);
+        return density * glm::smoothstep(-.5f * appear, appear, lifetime - remaining) * (1 - glm::smoothstep(.3f, 1.0f, age()));
     }
-    glm::mat4 matrix(glm::vec3 camera) const {
-        glm::vec3 normal = camera-position;
-        if (glm::dot(normal,normal)<1e-6f) normal=glm::vec3(0,0,1);
-        normal=glm::normalize(normal);
-        glm::vec3 right=glm::cross(glm::vec3(0,1,0),normal);
-        if (glm::dot(right,right)<1e-6f) right=glm::vec3(1,0,0);
-        right=glm::normalize(right);
-        glm::vec3 up=glm::cross(normal,right);
-        float extent=size + 1.15f*(1-std::exp(-3*age()));
-        return card(position,up,right,extent,extent);
-    }
+    float glow() const { return heat * std::exp(-cooling * age()); }
 };
+
+// What the ground gives up when it is struck or driven over.
+struct Ground {
+    glm::vec3 colour{.27f, .20f, .13f};
+    float dust = 1;  // 0 wet or thick turf to 1 bare and dry
+};
+Ground groundAt(float rock, float moisture);
+
+enum class Burst { Ground, Crate, Hard };  // Hard: a tank, rock or tree
+
+using Particles = std::vector<Particle>;
+void explosion(Particles&, glm::vec3 position, const Ground&, Burst, std::mt19937&);
+// height is the muzzle's above the ground, whose dust the blast lifts when it is near.
+// power: 0 to 1, as the shot was fired.
+void muzzleBlast(Particles&, glm::vec3 muzzle, glm::vec3 direction, float height, float power, const Ground&, std::mt19937&);
+void splash(Particles&, glm::vec3 position, std::mt19937&);
+// Water thrown aside by a track or the bow. amount: 0 to 1.
+void wadeSpray(Particles&, glm::vec3 position, glm::vec3 velocity, float amount, std::mt19937&);
+void crushDust(Particles&, glm::vec3 position, const Ground&, std::mt19937&);
+void trackDust(Particles&, glm::vec3 position, glm::vec3 velocity, const Ground&, float amount, std::mt19937&);
+void shellTrail(Particles&, glm::vec3 position, glm::vec3 direction, std::mt19937&);
+void wreckSmoke(Particles&, glm::vec3 position, std::mt19937&);
+
 struct Scorch {
     glm::vec3 position{0};
     float radius = 1.15f, remaining = 45.0f;

@@ -234,10 +234,38 @@ std::vector<float> synthesizeExplosion() {
     return samples;
 }
 
+// Planks giving way: a dozen dry snaps, crowded at the start, then the knocks of
+// boards landing.
+std::vector<float> synthesizeCrunch() {
+    std::vector<float> samples(static_cast<size_t>(kSampleRate * 0.9f));
+    std::mt19937 rng(0xC4A7Eu);
+    std::uniform_real_distribution<float> white(-1.0f, 1.0f), unit(0.0f, 1.0f);
+    auto strike = [&](float at, float hz, float ring, float gain, float cutoff) {
+        Resonator body, upper;
+        body.tune(hz, ring);
+        upper.tune(hz * 2.76f, ring * 0.5f);
+        float lp = 0.0f;
+        const size_t start = static_cast<size_t>(at * kSampleRate);
+        for (size_t i = 0; start + i < samples.size() && i < size_t(kSampleRate / 5); ++i) {
+            const float t = static_cast<float>(i) / kSampleRate;
+            const float burst = white(rng) * std::exp(-t * 260.0f);
+            lp += lowpassAlpha(cutoff) * (white(rng) * std::exp(-t * 55.0f) - lp);
+            samples[start + i] += gain * (0.05f * body.process(burst) + 0.03f * upper.process(burst) + 0.5f * lp + 0.25f * burst);
+        }
+    };
+    for (int i = 0; i < 14; ++i)
+        strike(0.35f * unit(rng) * unit(rng), 380.0f + 900.0f * unit(rng), 0.012f, 0.4f + 0.6f * unit(rng), 3500.0f);
+    for (int i = 0; i < 5; ++i)
+        strike(0.28f + 0.3f * unit(rng), 140.0f + 160.0f * unit(rng), 0.03f, 0.5f + 0.4f * unit(rng), 900.0f);
+    fadeOutTail(samples, 0.2f);
+    normalize(samples, 0.8f);
+    return samples;
+}
+
 }  // namespace
 
 AudioEngine::AudioEngine()
-    : shotClip_(synthesizeShot()), explosionClip_(synthesizeExplosion()) {
+    : shotClip_(synthesizeShot()), explosionClip_(synthesizeExplosion()), crunchClip_(synthesizeCrunch()) {
     loops_[kCombustion].clip = synthesizeCombustionLoop();
     loops_[kTurbo].clip = synthesizeTurboLoop();
 }
@@ -375,6 +403,11 @@ void AudioEngine::playExplosion(float listenerDistance) {
     // play near full volume and boundary-distance ones fade well back.
     const float gain = 0.95f * std::min(1.0f, 14.0f / (14.0f + listenerDistance));
     startVoice(explosionClip_, gain);
+}
+
+void AudioEngine::playCrunch(float listenerDistance) {
+    if (!enabled_) return;
+    startVoice(crunchClip_, 0.7f * std::min(1.0f, 14.0f / (14.0f + listenerDistance)));
 }
 
 void AudioEngine::startVoice(const std::vector<float>& clip, float gain) {

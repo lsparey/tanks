@@ -29,6 +29,7 @@
 #include "../render/ResolveTarget.h"
 #include "../render/SceneAccelerationStructure.h"
 #include "../render/Swapchain.h"
+#include "../render/ParticlePass.h"
 #include "../render/TaaBlendPass.h"
 #include "../render/Texture.h"
 #include "../render/TonemapPass.h"
@@ -39,7 +40,6 @@
 #include "../scene/CollisionSystem.h"
 #include "../scene/DebrisParticle.h"
 #include "../scene/DynamicLight.h"
-#include "../scene/ImpactEffect.h"
 #include "../scene/InputManager.h"
 #include "../scene/MatchState.h"
 #include "../scene/OpponentAI.h"
@@ -48,8 +48,9 @@
 #include "../scene/ReedInstance.h"
 #include "../scene/ShrubInstance.h"
 #include "../render/Hedgerows.h"
-#include "../scene/SmokePuff.h"
 #include "../scene/WaterRipple.h"
+#include "../scene/WaterWake.h"
+#include "../scene/CrateCollapse.h"
 #include "../scene/WeaponEffects.h"
 #include "../scene/Tank.h"
 #include "../scene/Terrain.h"
@@ -360,14 +361,11 @@ private:
     std::vector<VkDescriptorSet> leafMaterialSets_;  // one per treeFoliageMeshes_ variant
     std::unique_ptr<Mesh> boxMesh_;
     std::unique_ptr<Mesh> shellMesh_;
-    std::unique_ptr<Mesh> flashMesh_;
     // Small pool of distinct shard shapes (see Mesh::shard) so a debris
     // burst reads as varied fragments rather than copies of one chunk;
     // DebrisParticle::meshVariant indexes into this.
     std::vector<std::unique_ptr<Mesh>> debrisChunkMeshes_;
-    std::unique_ptr<Mesh> debrisEmberMesh_;
-    std::unique_ptr<Mesh> smokePuffMesh_;
-    std::unique_ptr<Mesh> dustPuffMesh_;
+    std::vector<std::unique_ptr<Mesh>> plankMeshes_;  // by row, see CrateCollapse
     std::unique_ptr<Mesh> trackMarkMesh_;
     std::unique_ptr<Mesh> waterMesh_;  // null if no qualifying low-lying basin exists this run
     std::unique_ptr<Mesh> boundaryLineMesh_;
@@ -415,17 +413,17 @@ private:
     std::unique_ptr<Mesh> cloudDomeMesh_;
     std::vector<Box> boxes_;
     std::vector<Projectile> projectiles_;
-    std::vector<ImpactEffect> impactEffects_;
     std::vector<DebrisParticle> debris_;
     // Muzzle-flash/explosion point lights -- see DynamicLight.h. Capped at
     // kMaxDynamicLights by spawnDynamicLight rather than left to grow like
-    // impactEffects_/debris_, since each one has to round-trip through a
+    // debris_, since each one has to round-trip through a
     // fixed-size FrameUBO array every frame.
     std::vector<DynamicLight> dynamicLights_;
-    std::vector<SmokePuff> smokePuffs_;
     std::vector<WaterRipple> waterRipples_;
-    std::vector<WeaponEffects::Flash> muzzleFlashes_;
-    std::vector<WeaponEffects::Smoke> blastSmoke_;
+    std::array<WaterWake, 2> wakes_;  // player, opponent
+    std::vector<CrateCollapse> collapses_;
+    WeaponEffects::Particles particles_;
+    std::mt19937 effectsRng_{1};  // looks only, so it can be the same every run
     std::vector<WeaponEffects::Scorch> scorches_;
     WaterGenerator::FloodField legacyWaterField_;
     glm::vec2 spawnXZ_{0.0f};
@@ -625,6 +623,7 @@ private:
     // blended result into slot(currentFrame_) and TonemapPass reads it
     // straight from there afterward.
     std::unique_ptr<HistoryBuffer> taaHistory_;
+    std::unique_ptr<ParticlePass> particlePass_;
     std::unique_ptr<TaaBlendPass> taaBlendPass_;
     bool taaEnabled_ = true;
     bool prevTaaKeyDown_ = false;
@@ -670,15 +669,16 @@ private:
     void spawnSmallRocks();
     void spawnReeds();
     void spawnWeeds();
-    void spawnExplosion(glm::vec3 position);
+    WeaponEffects::Ground groundAt(glm::vec3 point) const;
+    void spawnExplosion(glm::vec3 position, WeaponEffects::Burst burst);
     void spawnDynamicLight(glm::vec3 position, glm::vec3 color, float radius, float intensity,
                             float lifetime);
-    void spawnSmokePuff(glm::vec3 position, glm::vec3 velocity, float initialScale, float finalScale,
-                        float lifetime, bool dust = false);
     void spawnWaterSplash(glm::vec3 point);
     void spawnWaterRipple(glm::vec3 position, float initialRadius, float growthRate, float lifetime,
                           float waveAmplitude);
-    void destroyBox(Box& box);
+    // The crate where it stands falls apart, away from the tank that hit it.
+    void collapseBox(const Box& box, const Tank& tank);
+    void updateWakes(float deltaTime);
     // --match only (see the tank-vs-box overlap check in
     // updateProjectilesAndCollisions): grants the collector the power-up
     // the crate was showing (Box::powerUp, see MatchState::collectPowerUp),

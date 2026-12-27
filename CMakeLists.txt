@@ -178,6 +178,7 @@ add_executable(tanks
     src/render/GrassField.cpp
     src/render/HudRenderer.cpp
     src/render/ResolveTarget.cpp
+    src/render/ParticlePass.cpp
     src/render/TonemapPass.cpp
     src/render/TaaBlendPass.cpp
     src/render/Texture.cpp
@@ -193,6 +194,7 @@ add_executable(tanks
     src/scene/GroundMaterials.cpp
     src/scene/TrackTextureGenerator.cpp
     src/scene/WaterGenerator.cpp
+    src/scene/WeaponEffects.cpp
     src/scene/BoundaryGenerator.cpp
     src/scene/BoundaryTextureGenerator.cpp
     src/scene/CloudTextureGenerator.cpp
@@ -233,7 +235,7 @@ target_link_libraries(tanks PRIVATE
 )
 
 include(cmake/CompileShaders.cmake)
-compile_shaders(tanks basic.vert basic.frag grass.vert tree_shadow.vert foliage_depth.vert foliage_depth.frag leaf_cutout.frag hud.vert hud.frag tonemap.vert tonemap.frag taa_blend.frag)
+compile_shaders(tanks basic.vert basic.frag grass.vert tree_shadow.vert foliage_depth.vert foliage_depth.frag leaf_cutout.frag hud.vert hud.frag tonemap.vert tonemap.frag taa_blend.frag particle.vert particle.frag)
 
 if(BUILD_TESTING)
     add_executable(ground_material_test tests/GroundMaterialTest.cpp src/scene/GroundMaterials.cpp)
@@ -322,7 +324,7 @@ if(BUILD_TESTING)
     target_compile_definitions(running_gear_test PRIVATE ASSET_ROOT="${CMAKE_SOURCE_DIR}")
     target_link_libraries(running_gear_test PRIVATE glm::glm Vulkan::Vulkan assimp::assimp)
     add_test(NAME running_gear COMMAND running_gear_test)
-    add_executable(weapon_effects_test tests/WeaponEffectsTest.cpp)
+    add_executable(weapon_effects_test tests/WeaponEffectsTest.cpp src/scene/WeaponEffects.cpp)
     target_include_directories(weapon_effects_test PRIVATE src)
     target_link_libraries(weapon_effects_test PRIVATE glm::glm)
     add_test(NAME weapon_effects COMMAND weapon_effects_test)

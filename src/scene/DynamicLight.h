@@ -32,7 +32,7 @@ struct DynamicLight {
     }
 
     // Linear fade to zero over the light's lifetime -- same shrink-to-zero
-    // curve ImpactEffect/DebrisParticle already use for their own fade.
+    // curve DebrisParticle uses for its own fade.
     float currentIntensity() const {
         return intensity * glm::clamp(lifetimeRemaining / initialLifetime, 0.0f, 1.0f);
     }

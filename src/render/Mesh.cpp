@@ -129,131 +129,6 @@ float fractalNoise3D(glm::vec3 p, int octaves) {
     return sum / total;
 }
 
-void subdivideIcosphere(std::vector<glm::vec3>& vertices,
-                        std::vector<std::array<int, 3>>& faces) {
-    std::map<std::pair<int, int>, int> midpointCache;
-    auto midpoint = [&](int a, int b) {
-        auto key = std::minmax(a, b);
-        auto it = midpointCache.find(key);
-        if (it != midpointCache.end()) return it->second;
-        vertices.push_back(glm::normalize((vertices[a] + vertices[b]) * 0.5f));
-        int index = static_cast<int>(vertices.size()) - 1;
-        midpointCache[key] = index;
-        return index;
-    };
-
-    std::vector<std::array<int, 3>> subdivided;
-    subdivided.reserve(faces.size() * 4);
-    for (const auto& face : faces) {
-        int ab = midpoint(face[0], face[1]);
-        int bc = midpoint(face[1], face[2]);
-        int ca = midpoint(face[2], face[0]);
-        subdivided.push_back({face[0], ab, ca});
-        subdivided.push_back({ab, face[1], bc});
-        subdivided.push_back({ca, bc, face[2]});
-        subdivided.push_back({ab, bc, ca});
-    }
-    faces = std::move(subdivided);
-}
-
-// Appends a gently-irregular icosphere blob centered at `center`, for tree
-// leaf clusters and shrubs. The default once-subdivided form has 80 faces;
-// far tree LODs request the base 20-face form. Fractal displacement keeps
-// either version organic instead of merely making a smoother sphere.
-//
-// clusterTop > 0 enables a vertical albedo gradient across the whole
-// cluster the blob belongs to: vertex color scales from shadeLow at y=0
-// (ground) up to shadeHigh at y=clusterTop. A cheap baked stand-in for the
-// self-shadowing/inner-canopy darkening a real bush has -- without it a
-// multi-blob shrub reads as uniformly-lit green balls.
-void appendLeafBlob(std::vector<Vertex>& vertices, std::vector<uint32_t>& indices, glm::vec3 center,
-                     float radius, glm::vec3 color, std::mt19937& rng, int subdivisions = 1,
-                     float clusterTop = 0.0f, float shadeLow = 0.6f, float shadeHigh = 1.15f) {
-    const float t = (1.0f + std::sqrt(5.0f)) / 2.0f;
-    std::vector<glm::vec3> base = {
-        glm::normalize(glm::vec3(-1, t, 0)), glm::normalize(glm::vec3(1, t, 0)),
-        glm::normalize(glm::vec3(-1, -t, 0)), glm::normalize(glm::vec3(1, -t, 0)),
-        glm::normalize(glm::vec3(0, -1, t)), glm::normalize(glm::vec3(0, 1, t)),
-        glm::normalize(glm::vec3(0, -1, -t)), glm::normalize(glm::vec3(0, 1, -t)),
-        glm::normalize(glm::vec3(t, 0, -1)), glm::normalize(glm::vec3(t, 0, 1)),
-        glm::normalize(glm::vec3(-t, 0, -1)), glm::normalize(glm::vec3(-t, 0, 1)),
-    };
-    std::vector<std::array<int, 3>> faces = {
-        {0, 11, 5}, {0, 5, 1},  {0, 1, 7},  {0, 7, 10}, {0, 10, 11}, {1, 5, 9},  {5, 11, 4},
-        {11, 10, 2}, {10, 7, 6}, {7, 1, 8},  {3, 9, 4},  {3, 4, 2},  {3, 2, 6},  {3, 6, 8},
-        {3, 8, 9},  {4, 9, 5},  {2, 4, 11}, {6, 2, 10}, {8, 6, 7},  {9, 8, 1},
-    };
-
-    for (int level = 0; level < subdivisions; ++level) subdivideIcosphere(base, faces);
-
-    std::uniform_real_distribution<float> offsetDist(0.0f, 1000.0f);
-    glm::vec3 noiseOffset(offsetDist(rng), offsetDist(rng), offsetDist(rng));
-    std::vector<glm::vec3> deformed(base.size());
-    for (size_t i = 0; i < base.size(); ++i) {
-        float displacement = 0.78f + fractalNoise3D(base[i] * 2.4f + noiseOffset, 4) * 0.42f;
-        deformed[i] = base[i] * displacement * radius;
-    }
-
-    // Average the surrounding face normals at every shared source vertex.
-    // The render vertices below are still duplicated per triangle (which
-    // keeps the simple spherical UV seam intact), but sharing these normals
-    // makes lighting flow continuously over the foliage blob instead of
-    // revealing every triangle as a separate flat-shaded polygon.
-    std::vector<glm::vec3> smoothNormals(base.size(), glm::vec3(0.0f));
-    for (const auto& face : faces) {
-        const glm::vec3& p0 = deformed[face[0]];
-        const glm::vec3& p1 = deformed[face[1]];
-        const glm::vec3& p2 = deformed[face[2]];
-        glm::vec3 weightedNormal = glm::cross(p1 - p0, p2 - p0);
-        glm::vec3 centroid = (p0 + p1 + p2) / 3.0f;
-        if (glm::dot(weightedNormal, centroid) < 0.0f) weightedNormal = -weightedNormal;
-        smoothNormals[face[0]] += weightedNormal;
-        smoothNormals[face[1]] += weightedNormal;
-        smoothNormals[face[2]] += weightedNormal;
-    }
-    for (glm::vec3& normal : smoothNormals) normal = glm::normalize(normal);
-
-    for (const auto& face : faces) {
-        glm::vec3 dir0 = base[face[0]];
-        glm::vec3 dir1 = base[face[1]];
-        glm::vec3 dir2 = base[face[2]];
-        glm::vec3 p0 = center + deformed[face[0]];
-        glm::vec3 p1 = center + deformed[face[1]];
-        glm::vec3 p2 = center + deformed[face[2]];
-        glm::vec3 n0 = smoothNormals[face[0]];
-        glm::vec3 n1 = smoothNormals[face[1]];
-        glm::vec3 n2 = smoothNormals[face[2]];
-
-        glm::vec3 normal = glm::normalize(glm::cross(p1 - p0, p2 - p0));
-        glm::vec3 centroid = (p0 + p1 + p2) / 3.0f - center;
-        if (glm::dot(normal, centroid) < 0.0f) {
-            std::swap(p1, p2);
-            std::swap(dir1, dir2);
-            std::swap(n1, n2);
-            normal = -normal;
-        }
-
-        auto sphericalUV = [](glm::vec3 direction) {
-            glm::vec3 d = glm::normalize(direction);
-            float u = std::atan2(d.z, d.x) / (2.0f * kPi) + 0.5f;
-            float v = std::acos(glm::clamp(d.y, -1.0f, 1.0f)) / kPi;
-            return glm::vec2(u, v) * 2.0f;
-        };
-
-        auto shaded = [&](const glm::vec3& position) {
-            if (clusterTop <= 0.0f) return color;
-            float t = glm::clamp(position.y / clusterTop, 0.0f, 1.0f);
-            return color * glm::mix(shadeLow, shadeHigh, t);
-        };
-
-        uint32_t base_ = static_cast<uint32_t>(vertices.size());
-        vertices.push_back({p0, n0, shaded(p0), sphericalUV(dir0)});
-        vertices.push_back({p1, n1, shaded(p1), sphericalUV(dir1)});
-        vertices.push_back({p2, n2, shaded(p2), sphericalUV(dir2)});
-        indices.insert(indices.end(), {base_ + 0, base_ + 1, base_ + 2});
-    }
-}
-
 // Trees use a voxel occupancy field with a rounded boundary mesh.
 using VoxelSet = VoxelSurface::Cells;
 
@@ -757,17 +632,23 @@ Mesh Mesh::shell(VulkanContext& ctx, CommandContext& commands, glm::vec3 color) 
     return Mesh(ctx, commands, vertices, indices);
 }
 
-Mesh Mesh::blobCluster(VulkanContext& ctx, CommandContext& commands, glm::vec3 color) {
+Mesh Mesh::plank(VulkanContext& ctx, CommandContext& commands, int row, int rows, float thickness) {
     std::vector<Vertex> vertices;
     std::vector<uint32_t> indices;
-    // Fixed seed: this mesh's own irregularity doesn't need to vary --
-    // per-instance variety comes from the caller randomizing each
-    // instance's own position/scale/velocity instead (see SmokePuff.h and
-    // Application::fireProjectile/spawnExplosion).
-    std::mt19937 rng(1337);
-    appendLeafBlob(vertices, indices, glm::vec3(0.0f), 0.5f, color, rng);
-    appendLeafBlob(vertices, indices, glm::vec3(0.2f, 0.06f, 0.05f), 0.34f, color, rng);
-    appendLeafBlob(vertices, indices, glm::vec3(-0.16f, -0.08f, -0.1f), 0.3f, color, rng);
+    const glm::vec3 half(0.5f, 0.485f / float(rows), thickness * 0.5f);
+    const glm::vec3 normals[] = {{0, 0, 1}, {0, 0, -1}, {1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}};
+    for (const glm::vec3& n : normals) {
+        const glm::vec3 across = std::abs(n.y) > 0.5f ? glm::vec3(1, 0, 0) : glm::cross(glm::vec3(0, 1, 0), n);
+        const glm::vec3 up = glm::cross(n, across);
+        const uint32_t base = static_cast<uint32_t>(vertices.size());
+        for (glm::vec2 c : {glm::vec2(-1, -1), glm::vec2(1, -1), glm::vec2(1, 1), glm::vec2(-1, 1)}) {
+            const glm::vec3 p = (n + across * c.x + up * c.y) * half;
+            // Edges repeat the grain just inside the face.
+            const glm::vec2 uv(p.x + 0.5f, (float(row) + 0.5f) / float(rows) - p.y + (std::abs(n.z) > 0.5f ? 0.0f : p.z * 0.5f));
+            vertices.push_back({p, n, glm::vec3(1.0f), uv});
+        }
+        indices.insert(indices.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
+    }
     return Mesh(ctx, commands, vertices, indices);
 }
 

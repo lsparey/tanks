@@ -6,6 +6,7 @@
 
 #include <glm/glm.hpp>
 
+#include "../scene/WaterWake.h"
 #include "../scene/DynamicLight.h"
 #include "Buffer.h"
 #include "CommandContext.h"
@@ -171,6 +172,9 @@ public:
         // shadow/AO budgets -- 0 low, 1 medium, 2 high (the original
         // budgets). See basic.frag's ray-budget block.
         glm::vec4 rayBudget{2.0f, 0.0f, 0.0f, 0.0f};
+        // Player then opponent -- see WaterWake::packed and bounds.
+        std::array<std::array<glm::vec4, WaterWake::kPoints>, 2> wakePoints{};
+        std::array<glm::vec4, 2> wakeBounds{};
     };
 
     static_assert(offsetof(FrameUBO, windTime) == 240);
@@ -180,7 +184,8 @@ public:
     static_assert(offsetof(FrameUBO, viewProjUnjittered) == 1616);
     static_assert(offsetof(FrameUBO, waterWaves) == 1680);
     static_assert(offsetof(FrameUBO, rayBudget) == 1936);
-    static_assert(sizeof(FrameUBO) == 1952);
+    static_assert(offsetof(FrameUBO, wakePoints) == 1952);
+    static_assert(sizeof(FrameUBO) == 2368);
 
     struct PushConstants {
         glm::mat4 model;
@@ -229,8 +234,7 @@ public:
         float isDynamicObject = 0.0f;
         // Material-specific shading without another descriptor set. Values
         // must match basic.frag: 0 generic, 1 terrain, 2 foliage, 3 rock,
-        // 4 sky, 5 armour, 6 tracks, 7 barrel, 8 flash, 9 smoke,
-        // 10 opaque bark.
+        // 4 sky, 5 armour, 6 tracks, 7 barrel, 10 opaque bark.
         float materialType = 0.0f;
         // Nonzero selects instances[gl_InstanceIndex] in basic.vert
         // instead of model, allowing repeated static meshes to batch.
@@ -257,7 +261,6 @@ public:
         Rock,
         Plant,
         Prop,
-        Effects,
         Grass,
     };
 
@@ -298,12 +301,13 @@ public:
 
     // gi selects the variant built from the GLOBAL_ILLUMINATION module -- see
     // Pipeline.cpp for why the indirect gather has to be compiled out of the
-    // default variant entirely. Sky and Effects trace no rays, so both values
-    // return the same pipeline.
+    // default variant entirely. Sky traces no rays, so both values return the
+    // same pipeline.
     VkPipeline handle(Surface surface, bool gi) const {
-        return surfacePipelines_[gi && surface != Surface::Sky && surface != Surface::Effects]
+        return surfacePipelines_[gi && surface != Surface::Sky]
                                 [static_cast<size_t>(surface)];
     }
+    VkDescriptorSetLayout sceneSetLayout() const { return descriptorSetLayout_; }
     VkPipelineLayout layout() const { return pipelineLayout_; }
     VkDescriptorSet descriptorSet(size_t frameIndex) const { return descriptorSets_[frameIndex]; }
     VkDescriptorSet tlasDescriptorSet(size_t frameIndex) const { return tlasDescriptorSets_[frameIndex]; }
