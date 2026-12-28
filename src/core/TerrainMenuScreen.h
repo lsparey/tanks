@@ -5,6 +5,7 @@
 
 #include <glm/glm.hpp>
 
+#include "InputDevice.h"
 #include "../render/HudGeometry.h"
 
 // What the start menu shows, apart from the window and input handling in
@@ -21,6 +22,11 @@ enum Item {
     ItemEasy, ItemMedium, ItemHard, ItemStart, ItemQuit, ItemCount
 };
 const std::array<Rect, ItemCount>& controls();
+// Where a controller's d-pad goes from an item: to the nearest one in the row
+// below (1) or above (-1), wrapping round, or to the one beside it in its own
+// row, right (1) or left (-1). Keyboards step through every item instead.
+int neighbour(int item, int direction);
+int beside(int item, int direction);
 
 struct State {
     bool advanced = false, match = true;
@@ -28,6 +34,7 @@ struct State {
     std::string seed;
     bool seedSelected = false, seedValid = true;
     int focus = ItemStart, hovered = -1;
+    InputDevice device = InputDevice::Keyboard;
 };
 void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& state);
 }

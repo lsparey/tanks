@@ -3,6 +3,7 @@
 #include "core/HudCanvas.h"
 #include "core/TerrainMenuScreen.h"
 
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 #include <string>
@@ -192,13 +193,36 @@ int main() {
     hud.addQuad({0,0},{.1,.1},{1,1,1});
     require(hud.vertices().front().color.a==1,"Existing menu quads remain opaque");
 
+    // Every hint also has a controller's wording. The panels here are the widest.
+    for (auto device : {InputDevice::Xbox,InputDevice::PlayStation}) {
+        CombatHud::State pad;
+        pad.device=device;
+        pad.help=true;
+        pad.inventoryText="MORE DAMAGE X2    BIGGER BLAST X2    AIM ASSIST X2 (ARMED)";
+        for (bool match : {false,true}) {
+            pad.matchActive=pad.showMatchOverBanner=match;
+            pad.matchOverText="OPPONENT WINS";
+            for (auto extent : {glm::vec2(640,480),glm::vec2(1280,720),glm::vec2(720,1280)}) {
+                hud.begin();
+                CombatHud::draw(hud,extent,pad);
+                require(hud.missingGlyphs()==0,"Controller hints use only letters that exist");
+                for (auto& v : hud.vertices())
+                    require(std::abs(v.position.x)<=1.001f && std::abs(v.position.y)<=1.001f,"Controller hints stay in viewport");
+            }
+        }
+        for (const auto& line : PauseMenu::controlLines(device))
+            require(HudGeometry::textWidth(line.key)*HudStyle::small<84-6,"Button names clear the column beside them");
+    }
+
     // Pause menu: every page draws complete, finite, in-viewport geometry at
     // the smallest and an oversized viewport, its hit rectangles stay inside
     // the logical canvas, and every button is reachable by focus index.
     for (auto page : {PauseMenu::Page::Root,PauseMenu::Page::Controls,PauseMenu::Page::Graphics,PauseMenu::Page::Help}) {
-        for (bool match : {false,true}) {
+        for (int variant=0;variant<6;++variant) {
+            const bool match=variant%2;
             PauseMenu::State menu;
             menu.page=page;
+            menu.device=InputDevice(variant/2);
             menu.matchActive=match;
             for (auto extent : {glm::vec2(640,480),glm::vec2(1280,720),glm::vec2(3440,1440),glm::vec2(720,1280)}) {
                 auto buttons=PauseMenu::layout(extent,menu);
@@ -224,6 +248,19 @@ int main() {
     }
     require(PauseMenu::layout({0,0},PauseMenu::State{}).empty(),"Minimized viewport has no pause menu buttons");
 
+    // A controller reaches every start menu item, and comes back the way it went.
+    {
+        using namespace TerrainMenuScreen;
+        std::vector<int> reached={ItemStart};
+        for (size_t i=0;i<reached.size();++i)
+            for (int next : {neighbour(reached[i],1),neighbour(reached[i],-1),beside(reached[i],1),beside(reached[i],-1)})
+                if (std::find(reached.begin(),reached.end(),next)==reached.end()) reached.push_back(next);
+        require(reached.size()==ItemCount,"Every start menu item can be reached");
+        require(neighbour(ItemMatch,1)==ItemMedium && neighbour(ItemMedium,-1)==ItemMatch,"Down goes to the row below");
+        require(neighbour(ItemHard,1)==ItemQuit && neighbour(ItemQuit,1)==ItemOriginal,"Rows keep their side and wrap");
+        require(beside(ItemEasy,1)==ItemMedium && beside(ItemHard,1)==ItemHard,"Sideways stays in the row");
+    }
+
     // Start menu: every state fits the window, and its choices do not overlap.
     const auto& items=TerrainMenuScreen::controls();
     for (size_t i=0;i<items.size();++i)
@@ -233,7 +270,7 @@ int main() {
         for (int focus=0;focus<TerrainMenuScreen::ItemCount;++focus) {
             const bool odd=focus%2;
             hud.begin();
-            TerrainMenuScreen::draw(hud,extent,{odd,odd,focus%6,focus%3,odd ? "4294967295" : "",true,odd,focus,focus});
+            TerrainMenuScreen::draw(hud,extent,{odd,odd,focus%6,focus%3,odd ? "4294967295" : "",true,odd,focus,focus,InputDevice(focus%3)});
             require(hud.missingGlyphs()==0,"The start menu uses only letters that exist");
             for (auto& v : hud.vertices())
                 require(std::abs(v.position.x)<=1.001f && std::abs(v.position.y)<=1.001f,"Start menu stays in viewport");

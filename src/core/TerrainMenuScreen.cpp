@@ -1,5 +1,7 @@
 #include "TerrainMenuScreen.h"
 
+#include <algorithm>
+
 #include "HudCanvas.h"
 
 namespace TerrainMenuScreen {
@@ -30,6 +32,26 @@ const std::array<Rect, ItemCount>& controls() {
         {kLeft, 600, 448, 48}, {688, 600, 104, 48},
     }};
     return rects;
+}
+
+int beside(int item, int direction) {
+    const int next = item + direction;
+    return next >= 0 && next < ItemCount && controls()[next].y == controls()[item].y ? next : item;
+}
+
+int neighbour(int item, int direction) {
+    const Rect& from = controls()[item];
+    int next = item;
+    do next = (next + direction + ItemCount) % ItemCount; while (controls()[next].y == from.y);
+    // The whole of that row, and whichever of it lies closest across.
+    const float row = controls()[next].y, centre = from.x + from.w / 2;
+    auto away = [&](int i) {
+        const Rect& r = controls()[i];
+        return std::max({r.x - centre, centre - (r.x + r.w), 0.f});
+    };
+    for (int i = 0; i < ItemCount; ++i)
+        if (controls()[i].y == row && away(i) < away(next)) next = i;
+    return next;
 }
 
 void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
@@ -67,7 +89,10 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
     label(ItemRandom, "RANDOM", white);
     label(ItemStart, "START GAME", s.seedValid ? panel : dim);
     label(ItemQuit, "QUIT", white);
-    if (s.seedValid) c.text("TAB OR ARROWS  MOVE      ENTER  SELECT      ESC  QUIT", kLeft, 672, small, grey);
+    const ButtonNames& names = buttonNames(s.device);
+    if (s.seedValid && s.device != InputDevice::Keyboard)
+        c.text(std::string(names.move) + "  MOVE      " + names.select + "  SELECT", kLeft, 672, small, grey);
+    else if (s.seedValid) c.text("TAB OR ARROWS  MOVE      ENTER  SELECT      ESC  QUIT", kLeft, 672, small, grey);
     else c.text("ENTER A SEED FROM 0 TO 4294967295", kLeft, 672, small, warn);
 }
 }

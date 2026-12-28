@@ -11,6 +11,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "../io/ModelLoader.h"
+#include "Gamepad.h"
 #include "InputManager.h"
 #include "Terrain.h"
 #include "TankSurface.h"
@@ -276,13 +277,27 @@ Tank::Controls Tank::Controls::fromInput(const InputManager& input, bool driveEn
         if (input.isKeyDown(GLFW_KEY_A)) controls.turn += 1.0f;
         if (input.isKeyDown(GLFW_KEY_D)) controls.turn -= 1.0f;
     }
-    controls.turretLeft = input.isKeyDown(GLFW_KEY_Q);
-    controls.turretRight = input.isKeyDown(GLFW_KEY_E);
-    controls.elevateUp = input.isKeyDown(GLFW_KEY_R);
-    controls.elevateDown = input.isKeyDown(GLFW_KEY_F);
-    controls.powerUp = input.isKeyDown(GLFW_KEY_T);
-    controls.powerDown = input.isKeyDown(GLFW_KEY_G);
+    auto axis = [&](int positive, int negative) {
+        return float(input.isKeyDown(positive)) - float(input.isKeyDown(negative));
+    };
+    controls.traverse = axis(GLFW_KEY_Q, GLFW_KEY_E);
+    controls.elevate = axis(GLFW_KEY_R, GLFW_KEY_F);
+    controls.power = axis(GLFW_KEY_T, GLFW_KEY_G);
     return controls;
+}
+
+void Tank::Controls::addGamepad(const Gamepad& pad, bool driveEnabled, bool aimEnabled) {
+    auto add = [](float& control, float amount) { control = glm::clamp(control + amount, -1.0f, 1.0f); };
+    if (driveEnabled) {
+        add(throttle, pad.leftStick().y);
+        add(turn, -pad.leftStick().x);
+    }
+    if (!aimEnabled) return;
+    // Squared, so that small pushes lay the gun finely.
+    auto fine = [](float push) { return push * std::abs(push); };
+    add(traverse, -fine(pad.rightStick().x));
+    add(elevate, fine(pad.rightStick().y));
+    add(power, float(pad.down(Gamepad::RightBumper)) - float(pad.down(Gamepad::LeftBumper)));
 }
 
 void Tank::update(const Controls& controls, float deltaTime, const Terrain& terrain,
@@ -295,14 +310,11 @@ void Tank::update(const Controls& controls, float deltaTime, const Terrain& terr
     prevTurretMatrix_ = turretWorldMatrix();
     prevBarrelMatrix_ = barrelWorldMatrix();
 
-    if (controls.turretLeft) turretYaw_ += turretTurnSpeedRadians_ * deltaTime;
-    if (controls.turretRight) turretYaw_ -= turretTurnSpeedRadians_ * deltaTime;
-    if (controls.elevateUp) gunElevation_ += kGunElevationSpeedRadians * deltaTime;
-    if (controls.elevateDown) gunElevation_ -= kGunElevationSpeedRadians * deltaTime;
+    turretYaw_ += controls.traverse * turretTurnSpeedRadians_ * deltaTime;
+    gunElevation_ += controls.elevate * kGunElevationSpeedRadians * deltaTime;
     gunElevation_ =
         glm::clamp(gunElevation_, kMinimumGunElevation, kMaximumGunElevation);
-    if (controls.powerUp) shotPower_ += kShotPowerAdjustSpeed * deltaTime;
-    if (controls.powerDown) shotPower_ -= kShotPowerAdjustSpeed * deltaTime;
+    shotPower_ += controls.power * kShotPowerAdjustSpeed * deltaTime;
     shotPower_ = glm::clamp(shotPower_, 0.0f, 1.0f);
 
     updateGunRecoil(deltaTime);
@@ -398,6 +410,9 @@ void Tank::simulateMovement(
         float acceleration = kBrakingAcceleration;
         if (!braking) {
             float topSpeed = driveDemand > 0.0f ? kForwardTopSpeed : kReverseTopSpeed;
+            // A part-pushed stick holds a slower speed rather than only taking
+            // longer to reach the top one.
+            topSpeed *= std::max(std::abs(throttle), 0.05f);
             float speedAlongDemand = forwardSpeed * (driveDemand > 0.0f ? 1.0f : -1.0f);
             float motorFactor = glm::clamp(1.0f - speedAlongDemand / topSpeed, 0.0f, 1.0f);
             // Flooded tracks churn water instead of gripping ground; braking

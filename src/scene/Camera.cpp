@@ -6,17 +6,24 @@
 #include <GLFW/glfw3.h>
 #include <glm/gtc/matrix_transform.hpp>
 
+#include "Gamepad.h"
 #include "InputManager.h"
+
+namespace {
+constexpr float kStickLookSpeed = 100.0f;  // degrees/s with the stick fully over
+}
 
 Camera::Camera(glm::vec3 position, float yawDegrees, float pitchDegrees)
     : position_(position), yawDegrees_(yawDegrees), pitchDegrees_(pitchDegrees) {
     updateBasisVectors();
 }
 
-void Camera::update(const InputManager& input, float deltaTime) {
+void Camera::update(const InputManager& input, const Gamepad& pad, float deltaTime) {
     glm::vec2 delta = input.mouseDelta();
     yawDegrees_ += delta.x * mouseSensitivity_;
     pitchDegrees_ -= delta.y * mouseSensitivity_;
+    yawDegrees_ += pad.rightStick().x * kStickLookSpeed * deltaTime;
+    pitchDegrees_ += pad.rightStick().y * kStickLookSpeed * deltaTime;
     pitchDegrees_ = glm::clamp(pitchDegrees_, -89.0f, 89.0f);
     updateBasisVectors();
 
@@ -29,6 +36,9 @@ void Camera::update(const InputManager& input, float deltaTime) {
     if (input.isKeyDown(GLFW_KEY_RIGHT)) position_ += right_ * velocity;
     if (input.isKeyDown(GLFW_KEY_SPACE)) position_ += up_ * velocity;
     if (input.isKeyDown(GLFW_KEY_LEFT_CONTROL)) position_ -= up_ * velocity;
+    position_ += (front_ * pad.leftStick().y + right_ * pad.leftStick().x) * velocity;
+    if (pad.down(Gamepad::RightBumper)) position_ += up_ * velocity;
+    if (pad.down(Gamepad::LeftBumper)) position_ -= up_ * velocity;
 }
 
 void Camera::followTarget(glm::vec3 targetPosition, glm::vec3 targetForward, float distance,

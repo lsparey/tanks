@@ -260,6 +260,30 @@ the swapchain and dependent render targets are recreated automatically.
 | `N` | Restart a finished match |
 | `Esc` | Pause menu: controls, graphics, help and quit |
 
+An Xbox or PlayStation controller also works, and can be plugged in at any time. The
+on-screen hints name the buttons of whichever was used last.
+
+| Controller | Action |
+| --- | --- |
+| Left stick | Drive and steer, faster the further it is pushed |
+| Right stick | Traverse the turret and raise or lower the gun |
+| `LB` / `RB` (`L1` / `R1`) | Lower / raise shot power |
+| `RT` (`R2`) | Fire |
+| `X` (Square) | Arm a held power-up (match) |
+| `Y` (Triangle) | Cycle the camera |
+| `View` (Share) | Show/hide the in-game controls panel |
+| `Menu` (Options) | Pause menu |
+| D-pad or left stick, `A` (Cross), `B` (Circle) | Move, select and go back in menus |
+| `A` (Cross) | Restart a finished match |
+
+In free-camera mode the sticks and bumpers move the camera instead of the tank.
+Unplugging the controller in use pauses the game. A seed can only be typed on the
+keyboard. `src/scene/Gamepad.cpp` holds the dead zone and repeat times.
+
+The turret, gun and shot power keys start slowly and reach full speed after about a
+second, so tap them to aim finely and hold them for large changes. `src/scene/KeyRamp.h`
+holds the timings.
+
 The mouse cursor is captured while the application is running. In free-camera
 mode, `Space` both raises the camera and fires because firing remains active.
 

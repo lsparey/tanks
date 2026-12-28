@@ -184,9 +184,12 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
     const float w=c.size.x,h=c.size.y;
 
     // Top left: how to get help, and the camera when it is not the usual one.
-    const std::string hint=s.help ? "H  HIDE CONTROLS" : "H  CONTROLS";
+    const ButtonNames& names=buttonNames(s.device);
+    const std::string hint=std::string(names.help)+(s.help ? "  HIDE CONTROLS" : "  CONTROLS");
     c.chip(kMargin,kMargin,std::max(textWidth(hint,small),textWidth(s.camera,body))+2*kPad,s.camera.empty() ? 26.f : 46.f);
     c.text(hint,kMargin+kPad,kMargin+8,small,grey);
+    // "SHARE  CONTROLS" would read as an instruction, so a controller's button stands out.
+    if (s.device!=InputDevice::Keyboard) c.text(names.help,kMargin+kPad,kMargin+8,small,accent);
     if (!s.camera.empty()) c.text(s.camera,kMargin+kPad,kMargin+25,body);
 
     // Top centre: whose turn it is, or in free play how many crates are gone.
@@ -197,7 +200,7 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
             c.centered(s.turnLabel,w/2,kMargin+11,heading,accent);
         }
         if (s.showMatchStartBanner) banner(c,"MATCH START","");
-        else if (s.showMatchOverBanner) banner(c,s.matchOverText,"N  PLAY AGAIN");
+        else if (s.showMatchOverBanner) banner(c,s.matchOverText,std::string(names.restart)+"  PLAY AGAIN");
     } else if (!s.targets.empty()) {
         const size_t remaining=std::count_if(s.targets.begin(),s.targets.end(),[](const Box& b){return b.alive;});
         const std::string count=remaining==0 ? "ALL CRATES DESTROYED"
@@ -232,11 +235,11 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
         c.reading("POWER",fixed(s.shotPower*100)+"%",x+250,y+9);
     }
     if (!s.inventoryText.empty()) {
-        const float line=textWidth(s.inventoryText,small)+textWidth("V",small)+10;
+        const float line=textWidth(s.inventoryText,small)+textWidth(names.arm,small)+10;
         // Clear of both tanks' panels when the window is too narrow to fit between them.
         const float top=line+2*kPad>w-2*(kMargin+kVitalsWidth+8) ? h-kMargin-kVitalsHeight-34 : y-30;
         c.chip(w/2-line/2-kPad,top,line+2*kPad,26);
-        c.text("V",w/2-line/2,top+8,small,accent);
+        c.text(names.arm,w/2-line/2,top+8,small,accent);
         c.right(s.inventoryText,w/2+line/2,top+8,small,white);
     }
     if (s.matchActive) {
@@ -266,7 +269,7 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
         const float top=kMargin+(s.camera.empty() ? 34.f : 54.f);
         float ly=top+12;
         std::vector<const PauseMenu::ControlLine*> lines;
-        for (const auto& line : PauseMenu::controlLines()) if (!(s.matchActive && line.freeCameraOnly)) lines.push_back(&line);
+        for (const auto& line : PauseMenu::controlLines(s.device)) if (!(s.matchActive && line.freeCameraOnly)) lines.push_back(&line);
         c.chip(kMargin,top,300,16+17.f*lines.size());
         for (const auto* line : lines) {
             c.text(line->key,kMargin+kPad,ly,small,accent);

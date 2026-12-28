@@ -40,7 +40,9 @@
 #include "../scene/CollisionSystem.h"
 #include "../scene/DebrisParticle.h"
 #include "../scene/DynamicLight.h"
+#include "../scene/GamepadDevice.h"
 #include "../scene/InputManager.h"
+#include "../scene/KeyRamp.h"
 #include "../scene/MatchState.h"
 #include "../scene/OpponentAI.h"
 #include "../scene/Projectile.h"
@@ -214,6 +216,8 @@ private:
     bool prevEscapeKeyDown_ = false;
     bool prevMenuEnterDown_ = false, prevMenuUpDown_ = false, prevMenuDownDown_ = false;
     bool prevMenuMouseDown_ = false;
+    // Reads the controller, once per frame, here and in the start menu's own loop.
+    void updateGamepad(float deltaTime);
     void openPauseMenu();
     void closePauseMenu();
     void updatePauseMenu();
@@ -315,6 +319,10 @@ private:
     // player's moving-rigid-body one.
     std::unique_ptr<Tank> opponentTank_;
     std::unique_ptr<InputManager> input_;
+    KeyRamp traverseRamp_, elevateRamp_, powerRamp_;  // the player's aiming keys
+    GamepadDevice gamepadDevice_;
+    Gamepad gamepad_;
+    InputDevice inputDevice_ = InputDevice::Keyboard;  // names the buttons in hints
     std::unique_ptr<AudioEngine> audio_;
     Camera camera_;
 

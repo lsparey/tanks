@@ -33,9 +33,36 @@ constexpr ControlLine kControls[] = {
     {"ESC", "PAUSE MENU", false},
 };
 
+constexpr ControlLine kXboxControls[] = {
+    {"LEFT STICK", "DRIVE AND STEER", false},
+    {"RIGHT STICK", "TURRET AND GUN", false},
+    {"LB/RB", "SHOT POWER DOWN / UP", false},
+    {"RT", "FIRE", false},
+    {"X", "ARM HELD POWER-UP", false},
+    {"Y", "CYCLE CAMERA", false},
+    {"STICKS", "MOVE AND LOOK IN FREE CAMERA", true},
+    {"LB/RB", "FREE CAMERA DOWN / UP", true},
+    {"VIEW", "SHOW OR HIDE CONTROLS", false},
+    {"A", "RESTART MATCH WHEN OVER", false},
+    {"MENU", "PAUSE MENU", false},
+};
+constexpr ControlLine kPlayStationControls[] = {
+    {"LEFT STICK", "DRIVE AND STEER", false},
+    {"RIGHT STICK", "TURRET AND GUN", false},
+    {"L1/R1", "SHOT POWER DOWN / UP", false},
+    {"R2", "FIRE", false},
+    {"SQUARE", "ARM HELD POWER-UP", false},
+    {"TRIANGLE", "CYCLE CAMERA", false},
+    {"STICKS", "MOVE AND LOOK IN FREE CAMERA", true},
+    {"L1/R1", "FREE CAMERA DOWN / UP", true},
+    {"SHARE", "SHOW OR HIDE CONTROLS", false},
+    {"CROSS", "RESTART MATCH WHEN OVER", false},
+    {"OPTIONS", "PAUSE MENU", false},
+};
+
 struct RootOption { const char* title; const char* description; };
 constexpr RootOption kRootOptions[] = {
-    {"CONTROLS", "KEY BINDINGS"},
+    {"CONTROLS", "WHAT EACH KEY OR BUTTON DOES"},
     {"GRAPHICS", "SHADOWS, DETAIL, REFLECTIONS AND SOUND"},
     {"HELP", "HOW TO PLAY AND WHAT THE CRATES HOLD"},
     {"QUIT", "EXIT TO DESKTOP"},
@@ -89,12 +116,12 @@ std::string graphicsValue(GraphicsRow row, const Graphics& g) {
     return "";
 }
 
-struct CrateHelp { PowerUpType type; const char* name; const char* effect; };
+struct CrateHelp { PowerUpType type; const char* name; const char* effect; bool armed = false; };
 constexpr CrateHelp kCrates[] = {
     {PowerUpType::ExtraShell, "EXTRA SHELL", "ONE MORE SHOT THIS TURN. APPLIES ON PICKUP."},
-    {PowerUpType::IncreasedDamage, "MORE DAMAGE", "NEXT SHOT DEALS 1.5X DAMAGE. ARM WITH V."},
-    {PowerUpType::LargerSplash, "BIGGER BLAST", "NEXT SHOT HAS A 1.5X BLAST RADIUS. ARM WITH V."},
-    {PowerUpType::AimAssist, "AIM ASSIST", "SHOWS THE PREDICTED SHOT PATH WHILE ARMED. ARM WITH V."},
+    {PowerUpType::IncreasedDamage, "MORE DAMAGE", "NEXT SHOT DEALS 1.5X DAMAGE.", true},
+    {PowerUpType::LargerSplash, "BIGGER BLAST", "NEXT SHOT HAS A 1.5X BLAST RADIUS.", true},
+    {PowerUpType::AimAssist, "AIM ASSIST", "SHOWS THE PREDICTED SHOT PATH WHILE ARMED.", true},
     {PowerUpType::TighterAccuracy, "TIGHTER ACCURACY", "PERMANENTLY REDUCES SHOT SCATTER."},
     {PowerUpType::MoreFuel, "MORE FUEL", "10 FUEL NOW AND 10 MORE TANK CAPACITY. PERMANENT."},
 };
@@ -121,9 +148,9 @@ struct Frame {
     std::vector<Button> buttons;
 };
 
-size_t visibleControlCount(bool matchActive) {
+size_t visibleControlCount(const State& s) {
     size_t n = 0;
-    for (const auto& line : kControls) if (!(matchActive && line.freeCameraOnly)) ++n;
+    for (const auto& line : controlLines(s.device)) if (!(s.matchActive && line.freeCameraOnly)) ++n;
     return n;
 }
 
@@ -132,7 +159,7 @@ Frame frame(glm::vec2 canvas, const State& s) {
     float contentH = 0;
     switch (s.page) {
         case Page::Root: contentH = std::size(kRootOptions) * (kButtonH + kButtonGap) - kButtonGap; break;
-        case Page::Controls: contentH = visibleControlCount(s.matchActive) * kLineH + kButtonGap + kButtonH; break;
+        case Page::Controls: contentH = visibleControlCount(s) * kLineH + kButtonGap + kButtonH; break;
         case Page::Graphics: contentH = size_t(GraphicsRow::Count) * (kRowH + kRowGap) - kRowGap + kButtonGap + kButtonH; break;
         case Page::Help: contentH = std::size(kHowToPlay) * kLineH + 10 + std::size(kCrates) * kCrateRowH + kButtonGap + kButtonH; break;
     }
@@ -147,7 +174,7 @@ Frame frame(glm::vec2 canvas, const State& s) {
                 f.buttons.push_back({{bx, f.contentY + i * (kButtonH + kButtonGap), bw, kButtonH}, ItemControls + int(i)});
             break;
         case Page::Controls:
-            back(f.contentY + visibleControlCount(s.matchActive) * kLineH + kButtonGap);
+            back(f.contentY + visibleControlCount(s) * kLineH + kButtonGap);
             break;
         case Page::Graphics:
             for (int i = 0; i < int(GraphicsRow::Count); ++i)
@@ -192,7 +219,14 @@ void crateIcon(HudCanvas& c, float x, float y, float box, PowerUpType type) {
 
 }  // namespace
 
-std::span<const ControlLine> controlLines() { return kControls; }
+std::span<const ControlLine> controlLines(InputDevice device) {
+    switch (device) {
+        case InputDevice::Keyboard: break;
+        case InputDevice::Xbox: return kXboxControls;
+        case InputDevice::PlayStation: return kPlayStationControls;
+    }
+    return kControls;
+}
 
 std::vector<Button> layout(glm::vec2 viewportPixels, const State& s) {
     if (viewportPixels.x <= 0 || viewportPixels.y <= 0) return {};
@@ -202,6 +236,7 @@ std::vector<Button> layout(glm::vec2 viewportPixels, const State& s) {
 void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
     if (viewportPixels.x <= 0 || viewportPixels.y <= 0) return;
     HudCanvas c(hud, viewportPixels);
+    const ButtonNames& names = buttonNames(s.device);
     Frame f = frame(c.size, s);
     c.rect(0, 0, c.size.x, c.size.y, panel, .55f);
     c.rect(f.panel.x, f.panel.y, f.panel.w, f.panel.h, panel, .95f);
@@ -222,7 +257,7 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
             }
             break;
         case Page::Controls:
-            for (const auto& line : kControls) {
+            for (const auto& line : controlLines(s.device)) {
                 if (s.matchActive && line.freeCameraOnly) continue;
                 c.text(line.key, x, y + 3, small, accent);
                 c.text(line.action, x + 110, y + 3, small, white);
@@ -246,15 +281,16 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
             for (const auto& crate : kCrates) {
                 crateIcon(c, x, y + (kCrateRowH - kIconBox) / 2, kIconBox, crate.type);
                 c.text(crate.name, x + kIconBox + 14, y + 5, body, white);
-                c.text(crate.effect, x + kIconBox + 14, y + 22, small, grey);
+                const std::string effect = crate.armed ? std::string(crate.effect) + " ARM WITH " + names.arm + "." : crate.effect;
+                c.text(effect, x + kIconBox + 14, y + 22, small, grey);
                 y += kCrateRowH;
             }
             break;
     }
     const Rect& back = f.buttons.back().rect;
     if (s.page != Page::Root) c.centered("BACK", back.x + back.w / 2, back.y + 18, body, white);
-    const char* hint = s.page == Page::Root ? "ESC  RESUME      UP / DOWN  MOVE      ENTER OR CLICK  SELECT"
-                                            : "ESC  BACK      UP / DOWN  MOVE      ENTER OR CLICK  SELECT";
+    const std::string hint = std::string(names.back) + (s.page == Page::Root ? "  RESUME      " : "  BACK      ") +
+                             names.move + "  MOVE      " + names.select + "  SELECT";
     c.text(hint, f.panel.x + kPad, f.panel.y + f.panel.h - kFooterH + 8, small, grey);
 }
 }

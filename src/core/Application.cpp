@@ -1389,8 +1389,16 @@ void Application::mainLoop() {
         performanceFrameValid_ = false;
         glfwPollEvents();
 
+        const bool usingGamepad = inputDevice_ != InputDevice::Keyboard;
+        updateGamepad(static_cast<float>(glfwGetTime() - lastFrameTime_));
         bool escapeKeyDown = glfwGetKey(window_, GLFW_KEY_ESCAPE) == GLFW_PRESS;
-        if (escapeKeyDown && !prevEscapeKeyDown_) {
+        // B only ever goes back; Menu also opens the menu, and leaves it from any page.
+        const bool back = pauseMenuOpen_ && gamepad_.pressed(Gamepad::B);
+        if (gamepad_.disconnected() && usingGamepad && !pauseMenuOpen_) {
+            openPauseMenu();
+        } else if (pauseMenuOpen_ && gamepad_.pressed(Gamepad::Menu)) {
+            closePauseMenu();
+        } else if ((escapeKeyDown && !prevEscapeKeyDown_) || back || gamepad_.pressed(Gamepad::Menu)) {
             if (!pauseMenuOpen_) openPauseMenu();
             else if (pauseMenu_.page != PauseMenu::Page::Root) { pauseMenu_.page = PauseMenu::Page::Root; pauseMenu_.focus = 0; }
             else closePauseMenu();
@@ -1430,7 +1438,7 @@ void Application::mainLoop() {
 
         if (!treeLodBenchmark_ && !pauseMenuOpen_) {
             bool helpKeyDown = glfwGetKey(window_, GLFW_KEY_H) == GLFW_PRESS;
-            if (helpKeyDown && !prevHudHelpKeyDown_) showHudHelp_ = !showHudHelp_;
+            if ((helpKeyDown && !prevHudHelpKeyDown_) || gamepad_.pressed(Gamepad::View)) showHudHelp_ = !showHudHelp_;
             prevHudHelpKeyDown_ = helpKeyDown;
             bool performanceKeyDown = glfwGetKey(window_, GLFW_KEY_F3) == GLFW_PRESS;
             if (performanceKeyDown && !prevPerformanceKeyDown_) {
@@ -1488,7 +1496,7 @@ void Application::mainLoop() {
             prevTaaKeyDown_ = taaKey;
 
             bool cameraToggleDown = glfwGetKey(window_, GLFW_KEY_C) == GLFW_PRESS;
-            if (cameraToggleDown && !prevCameraToggleKeyDown_) {
+            if ((cameraToggleDown && !prevCameraToggleKeyDown_) || gamepad_.pressed(Gamepad::Y)) {
                 // 1v1 Match has no free camera: it would let a player scout
                 // the opponent's position (and break the turn-camera
                 // choreography), so C cycles hull <-> gun only there.
@@ -1501,7 +1509,7 @@ void Application::mainLoop() {
                 }
             }
             prevCameraToggleKeyDown_ = cameraToggleDown;
-            if (cameraToggleDown) referenceView_.clear();
+            if (cameraToggleDown || gamepad_.pressed(Gamepad::Y)) referenceView_.clear();
         }
         // Manual screenshot capture, saved via the same GPU-readback path
         // as the --screenshot CLI flag (see drawFrame) rather than any
@@ -1591,11 +1599,13 @@ void Application::mainLoop() {
                                             opponentFootprintRadius_});
             }
             Tank::Controls playerControls = Tank::Controls::fromInput(*input_, driveEnabled);
-            if (!playerTurnActive) {
-                playerControls.turretLeft = playerControls.turretRight = false;
-                playerControls.elevateUp = playerControls.elevateDown = false;
-                playerControls.powerUp = playerControls.powerDown = false;
-            }
+            if (!playerTurnActive) playerControls.traverse = playerControls.elevate = playerControls.power = 0.0f;
+            playerControls.traverse = traverseRamp_.update(playerControls.traverse, deltaTime);
+            playerControls.elevate = elevateRamp_.update(playerControls.elevate, deltaTime);
+            playerControls.power = powerRamp_.update(playerControls.power, deltaTime);
+            // The sticks fly the free camera while it is in use; the keyboard
+            // has keys enough for both.
+            if (cameraMode_ != CameraMode::Free) playerControls.addGamepad(gamepad_, driveEnabled, playerTurnActive);
             tank_->update(playerControls, deltaTime, *terrain_,
                           playerObstacles, boundaryHalfExtent_, wadeDepth);
         }
@@ -1613,7 +1623,7 @@ void Application::mainLoop() {
             // they apply immediately on collection (see
             // MatchState::collectPowerUp).
             bool armKeyDown = glfwGetKey(window_, GLFW_KEY_V) == GLFW_PRESS;
-            if (armKeyDown && !prevArmPowerUpKeyDown_ && !pauseMenuOpen_) {
+            if (((armKeyDown && !prevArmPowerUpKeyDown_) || gamepad_.pressed(Gamepad::X)) && !pauseMenuOpen_) {
                 static constexpr std::array<PowerUpType, 3> kArmableTypes = {
                     PowerUpType::IncreasedDamage, PowerUpType::LargerSplash, PowerUpType::AimAssist,
                 };
@@ -1635,7 +1645,7 @@ void Application::mainLoop() {
         }
 
         bool fireDown = !treeLodBenchmark_ && (glfwGetMouseButton(window_, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS ||
-                        glfwGetKey(window_, GLFW_KEY_SPACE) == GLFW_PRESS);
+                        glfwGetKey(window_, GLFW_KEY_SPACE) == GLFW_PRESS || gamepad_.down(Gamepad::Fire));
         // Firing is available any time during the player's own turn --
         // driving and firing are independent (see driveEnabled's own fuel
         // check above): you can fire immediately without moving at all, or
@@ -1654,7 +1664,7 @@ void Application::mainLoop() {
         // meaningful either way, even if a preview run wouldn't normally
         // have a real key press to receive).
         bool restartKeyDown = glfwGetKey(window_, GLFW_KEY_N) == GLFW_PRESS;
-        if (restartKeyDown && !prevRestartKeyDown_ && !pauseMenuOpen_ && matchEnabled_ && hasOpponent_ && matchState_.isGameOver())
+        if (((restartKeyDown && !prevRestartKeyDown_) || gamepad_.pressed(Gamepad::A)) && !pauseMenuOpen_ && matchEnabled_ && hasOpponent_ && matchState_.isGameOver())
             restartMatch();
         prevRestartKeyDown_ = restartKeyDown;
 
@@ -1731,7 +1741,7 @@ void Application::mainLoop() {
                         followTank(*tank_, true, deltaTime);
                         break;
                     case CameraMode::Free:
-                        if (!cameraTransitioning_ && !pauseMenuOpen_) camera_.update(*input_, deltaTime);
+                        if (!cameraTransitioning_ && !pauseMenuOpen_) camera_.update(*input_, gamepad_, deltaTime);
                         break;
                 }
                 rawDesiredEye = camera_.position();
@@ -1779,6 +1789,18 @@ void Application::mainLoop() {
     if (performanceReporting_) reportPerformance();
 }
 
+void Application::updateGamepad(float deltaTime) {
+    gamepad_.update(gamepadDevice_.read(window_), deltaTime);
+    if (gamepad_.inUse()) {
+        inputDevice_ = gamepadDevice_.isPlayStation() ? InputDevice::PlayStation : InputDevice::Xbox;
+        return;
+    }
+    bool typing = glfwGetMouseButton(window_, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
+    for (int key = GLFW_KEY_SPACE; key <= GLFW_KEY_LAST && !typing; ++key)
+        typing = glfwGetKey(window_, key) == GLFW_PRESS;
+    if (typing || gamepad_.disconnected()) inputDevice_ = InputDevice::Keyboard;
+}
+
 void Application::openPauseMenu() {
     pauseMenuOpen_ = true;
     pauseMenu_.page = PauseMenu::Page::Root;
@@ -1798,6 +1820,7 @@ void Application::updatePauseMenu() {
     auto extent = swapchain_->extent();
     glm::vec2 viewport(extent.width, extent.height);
     pauseMenu_.matchActive = matchEnabled_;
+    pauseMenu_.device = inputDevice_;
     auto buttons = PauseMenu::layout(viewport, pauseMenu_);
     if (buttons.empty()) return;
     pauseMenu_.focus = std::clamp(pauseMenu_.focus, 0, int(buttons.size()) - 1);
@@ -1819,10 +1842,10 @@ void Application::updatePauseMenu() {
     bool enter = glfwGetKey(window_, GLFW_KEY_ENTER) == GLFW_PRESS || glfwGetKey(window_, GLFW_KEY_KP_ENTER) == GLFW_PRESS;
     bool mouse = glfwGetMouseButton(window_, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
     int count = int(buttons.size());
-    if (up && !prevMenuUpDown_) pauseMenu_.focus = (pauseMenu_.focus + count - 1) % count;
-    if (down && !prevMenuDownDown_) pauseMenu_.focus = (pauseMenu_.focus + 1) % count;
+    if ((up && !prevMenuUpDown_) || gamepad_.step(Gamepad::Up)) pauseMenu_.focus = (pauseMenu_.focus + count - 1) % count;
+    if ((down && !prevMenuDownDown_) || gamepad_.step(Gamepad::Down)) pauseMenu_.focus = (pauseMenu_.focus + 1) % count;
     int activated = -1;
-    if (enter && !prevMenuEnterDown_) activated = buttons[pauseMenu_.focus].item;
+    if ((enter && !prevMenuEnterDown_) || gamepad_.pressed(Gamepad::A)) activated = buttons[pauseMenu_.focus].item;
     if (mouse && !prevMenuMouseDown_ && pauseMenu_.hovered >= 0) {
         pauseMenu_.focus = pauseMenu_.hovered;
         activated = buttons[pauseMenu_.hovered].item;
@@ -3393,7 +3416,7 @@ void Application::driveTankWithAI(Tank& self, Tank& opponent, CombatantId selfId
             float yawError = std::remainder(std::atan2(toAim.x, toAim.y) + turnState.aimErrorOffset -
                                                 std::atan2(barrel.x, barrel.z), kTwoPi);
             turretAligned = std::abs(yawError) <= OpponentAI::nearestStepTolerance(self.turretTurnSpeed(), deltaTime, 0.003f);
-            if (!turretAligned) { if (yawError > 0.0f) controls.turretLeft = true; else controls.turretRight = true; }
+            if (!turretAligned) controls.traverse = yawError > 0.0f ? 1.0f : -1.0f;
 
             float elevationError = turnState.plan.worldElevation - std::asin(glm::clamp(barrel.y, -1.0f, 1.0f));
             elevationAligned = std::abs(elevationError) <=
@@ -3403,14 +3426,14 @@ void Application::driveTankWithAI(Tank& self, Tank& opponent, CombatantId selfId
             if ((elevationError > 0.0f && self.gunElevation() >= Tank::kMaximumGunElevation - 1e-4f) ||
                 (elevationError < 0.0f && self.gunElevation() <= Tank::kMinimumGunElevation + 1e-4f))
                 elevationAligned = true;
-            if (!elevationAligned) { if (elevationError > 0.0f) controls.elevateUp = true; else controls.elevateDown = true; }
+            if (!elevationAligned) controls.elevate = elevationError > 0.0f ? 1.0f : -1.0f;
 
             float powerError = turnState.targetPower - self.shotPower();
             powerAligned = std::abs(powerError) <=
                 OpponentAI::nearestStepTolerance(Tank::kShotPowerAdjustSpeed, deltaTime, 0.002f);
             if ((powerError > 0.0f && self.shotPower() >= 1.0f) || (powerError < 0.0f && self.shotPower() <= 0.0f))
                 powerAligned = true;
-            if (!powerAligned) { if (powerError > 0.0f) controls.powerUp = true; else controls.powerDown = true; }
+            if (!powerAligned) controls.power = powerError > 0.0f ? 1.0f : -1.0f;
         } else if (turnState.aimSolved) {
             // Bearing and power are recomputed every frame from LIVE
             // positions/orientation, not cached from solve time -- either
@@ -3443,17 +3466,17 @@ void Application::driveTankWithAI(Tank& self, Tank& opponent, CombatantId selfId
             float yawError = std::remainder(targetTurretYaw - self.turretYaw(), kTwoPi);
             constexpr float kYawTolerance = 0.02f;
             turretAligned = std::abs(yawError) <= kYawTolerance;
-            if (!turretAligned) { if (yawError > 0.0f) controls.turretLeft = true; else controls.turretRight = true; }
+            if (!turretAligned) controls.traverse = yawError > 0.0f ? 1.0f : -1.0f;
 
             float elevationError = kAiElevationTarget - self.gunElevation();
             constexpr float kElevationTolerance = 0.01f;
             elevationAligned = std::abs(elevationError) <= kElevationTolerance;
-            if (!elevationAligned) { if (elevationError > 0.0f) controls.elevateUp = true; else controls.elevateDown = true; }
+            if (!elevationAligned) controls.elevate = elevationError > 0.0f ? 1.0f : -1.0f;
 
             float powerError = turnState.targetPower - self.shotPower();
             constexpr float kPowerTolerance = 0.02f;
             powerAligned = std::abs(powerError) <= kPowerTolerance;
-            if (!powerAligned) { if (powerError > 0.0f) controls.powerUp = true; else controls.powerDown = true; }
+            if (!powerAligned) controls.power = powerError > 0.0f ? 1.0f : -1.0f;
         }
     } else {
         turnState.aimSolved = false;
@@ -5807,6 +5830,7 @@ void Application::drawFrame() {
         hudState.focalLength = unjitteredProj[1][1];
         hudState.stadiaLength = tank_->hullLength();
     }
+    hudState.device = inputDevice_;
     hudState.help = showHudHelp_;
     hudState.diagnostics = performanceReporting_;
     hudState.fps = displayedFps_;
@@ -5890,6 +5914,7 @@ void Application::drawFrame() {
     CombatHud::draw(*hud_, {extent.width, extent.height}, hudState);
     if (pauseMenuOpen_) {
         pauseMenu_.matchActive = matchEnabled_;
+        pauseMenu_.device = inputDevice_;
         pauseMenu_.graphics = graphicsOptions();
         PauseMenu::draw(*hud_, {extent.width, extent.height}, pauseMenu_);
     }

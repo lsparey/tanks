@@ -45,8 +45,12 @@ bool Application::selectTerrain(bool& valleyTerrain, MacroTerrain::Landform& lan
             static_cast<Application*>(glfwGetWindowUserPointer(window))->menuTextInput_.push_back(char(c));
     });
     std::cout << "Terrain menu ready\n" << std::flush;
+    double lastPoll = glfwGetTime();
     while (!glfwWindowShouldClose(window_)) {
         glfwPollEvents();
+        const double pollTime = glfwGetTime();
+        updateGamepad(static_cast<float>(pollTime - lastPoll));
+        lastPoll = pollTime;
         if (glfwWindowShouldClose(window_)) break;
         if (key(GLFW_KEY_ESCAPE)) { glfwSetWindowShouldClose(window_, GLFW_TRUE); break; }
         int fbWidth, fbHeight;
@@ -62,8 +66,15 @@ bool Application::selectTerrain(bool& valleyTerrain, MacroTerrain::Landform& lan
             focus = (focus + (backwards ? kControlCount - 1 : 1)) % kControlCount;
             if (focus == 3) selectSeed = true;
         }
-        if (focus == 2 && selected != 0 && (key(GLFW_KEY_LEFT) || key(GLFW_KEY_RIGHT)))
-            form = (form + (key(GLFW_KEY_LEFT) ? 5 : 1)) % 6;
+        const bool padLeft = gamepad_.step(Gamepad::Left), padRight = gamepad_.step(Gamepad::Right);
+        if (gamepad_.step(Gamepad::Up) || gamepad_.step(Gamepad::Down)) {
+            focus = neighbour(focus, gamepad_.step(Gamepad::Down) ? 1 : -1);
+            if (focus == 3) selectSeed = true;
+        }
+        if (focus == 2 && selected != 0 && (key(GLFW_KEY_LEFT) || key(GLFW_KEY_RIGHT) || padLeft || padRight))
+            form = (form + (key(GLFW_KEY_LEFT) || padLeft ? 5 : 1)) % 6;
+        else if (padLeft || padRight)
+            focus = beside(focus, padRight ? 1 : -1);
         int windowWidth, windowHeight;
         glfwGetWindowSize(window_, &windowWidth, &windowHeight);
         float scale = std::min(windowWidth / width, windowHeight / height);
@@ -79,7 +90,7 @@ bool Application::selectTerrain(bool& valleyTerrain, MacroTerrain::Landform& lan
             focus = activated = hovered;
             if (focus == 3) selectSeed = true;
         }
-        if (key(GLFW_KEY_ENTER) || key(GLFW_KEY_KP_ENTER)) activated = focus;
+        if (key(GLFW_KEY_ENTER) || key(GLFW_KEY_KP_ENTER) || gamepad_.pressed(Gamepad::A)) activated = focus;
         if (activated >= 0 && activated < 2) selected = activated;
         if (activated == 2 && selected != 0) form = (form + 1) % 6;
         if (activated == 4) { seed = std::to_string(std::random_device{}()); selectSeed = false; }
@@ -126,7 +137,7 @@ bool Application::selectTerrain(bool& valleyTerrain, MacroTerrain::Landform& lan
             auto extent = swapchain_->extent();
             TerrainMenuScreen::draw(*hud_, {extent.width, extent.height},
                                     {selected != 0, matchModeSelected == 1, form, difficultySelected, seed, selectSeed,
-                                     validSeed, focus, hovered});
+                                     validSeed, focus, hovered, inputDevice_});
         });
         glfwWaitEventsTimeout(1.0 / 30.0);
     }

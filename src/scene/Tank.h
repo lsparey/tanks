@@ -12,6 +12,7 @@
 #include "CollisionSystem.h"
 #include "RunningGear.h"
 
+class Gamepad;
 class InputManager;
 class Terrain;
 
@@ -75,16 +76,15 @@ public:
 
     // Held-key-equivalent snapshot for one update() call -- decouples Tank
     // from InputManager/GLFW entirely, so anything (a real player or the
-    // opponent's AI, see OpponentAI.h) can drive it the same way. throttle/
-    // turn are continuous (-1..1); turret/elevation/power stay boolean,
-    // matching actual key-hold semantics, since that's what both a keyboard
-    // and a bang-bang AI controller naturally produce.
+    // opponent's AI, see OpponentAI.h) can drive it the same way. All are
+    // -1..1: keys and the bang-bang AI ask for all or nothing, a controller's
+    // sticks for anything between.
     struct Controls {
         float throttle = 0.0f;
         float turn = 0.0f;
-        bool turretLeft = false, turretRight = false;
-        bool elevateUp = false, elevateDown = false;
-        bool powerUp = false, powerDown = false;
+        float traverse = 0.0f;  // positive left, like turn
+        float elevate = 0.0f;
+        float power = 0.0f;
 
         // Reads the current W/S/A/D/Q/E/R/F/T/G key state.
         // `driveEnabled=false` zeroes throttle/turn only (chassis coasts to
@@ -93,6 +93,9 @@ public:
         // turn's fuel is spent, but aiming/firing do not) -- turret,
         // elevation and power stay live either way.
         static Controls fromInput(const InputManager& input, bool driveEnabled);
+        // Adds the sticks and bumpers on top; `driveEnabled` as above, and
+        // `aimEnabled` likewise for turret, elevation and power.
+        void addGamepad(const Gamepad& pad, bool driveEnabled, bool aimEnabled);
     };
 
     // Movement is simulated in fixed-size substeps with acceleration,

@@ -3,6 +3,7 @@
 #include <span>
 #include <string_view>
 #include <glm/glm.hpp>
+#include "InputDevice.h"
 #include "../render/HudGeometry.h"
 #include "../scene/Box.h"
 
@@ -38,6 +39,7 @@ struct State {
     bool rangeOnTarget = false;
     float focalLength = 0.0f;
     float stadiaLength = 6.0f;
+    InputDevice device = InputDevice::Keyboard;  // whose buttons the hints name
     bool help = false, diagnostics = false, treeLod = true, reflectionRays = true;
 
     // Per-combatant match stats -- plain data, not typed on MatchState's own

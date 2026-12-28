@@ -2,6 +2,7 @@
 
 #include <glm/glm.hpp>
 
+class Gamepad;
 class InputManager;
 
 // Shared free-fly and tank-follow camera. Application selects whether it
@@ -12,7 +13,7 @@ public:
     explicit Camera(glm::vec3 position = glm::vec3(0.0f, 8.0f, 15.0f), float yawDegrees = -90.0f,
                      float pitchDegrees = -20.0f);
 
-    void update(const InputManager& input, float deltaTime);
+    void update(const InputManager& input, const Gamepad& pad, float deltaTime);
 
     // Chase camera: positions the camera behind and above the target along
     // -targetForward, looking at the target. Bypasses free-fly movement/look

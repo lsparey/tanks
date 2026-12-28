@@ -5,6 +5,7 @@
 
 #include <glm/glm.hpp>
 
+#include "InputDevice.h"
 #include "../render/HudGeometry.h"
 
 // In-game pause menu (Escape), drawn through the same HudGeometry/HudCanvas
@@ -40,6 +41,7 @@ struct State {
     int hovered = -1;  // likewise, for the mouse; -1 when over nothing
     bool matchActive = false;  // hides free-camera controls, same as the H overlay
     Graphics graphics;
+    InputDevice device = InputDevice::Keyboard;  // whose buttons are named
 };
 
 struct Rect {
@@ -48,11 +50,11 @@ struct Rect {
 };
 struct Button { Rect rect; int item; };
 
-// Key bindings shown on the Controls page and the in-HUD H overlay -- one
-// table so the two can't drift apart. freeCameraOnly lines are dropped
+// Bindings shown on the Controls page and the in-HUD H overlay -- one table
+// for each device, shared so the two can't drift apart. freeCameraOnly lines are dropped
 // under --match, where the free camera is unreachable.
 struct ControlLine { const char* key; const char* action; bool freeCameraOnly; };
-std::span<const ControlLine> controlLines();
+std::span<const ControlLine> controlLines(InputDevice device);
 
 // The current page's buttons in logical pixels (HudStyle::canvasScale) in
 // keyboard-focus order; empty on pages with nothing to activate.

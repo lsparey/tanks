@@ -1,0 +1,101 @@
+#include "scene/Gamepad.h"
+#include "scene/KeyRamp.h"
+
+#include <cmath>
+#include <stdexcept>
+
+void require(bool value, const char* message) {
+    if (!value) throw std::runtime_error(message);
+}
+
+int main() {
+    constexpr float kFrame = 1.0f / 60.0f;
+    Gamepad pad;
+    Gamepad::Raw raw;
+    raw.connected = true;
+
+    // At rest, including a worn stick and triggers that have not reported yet.
+    raw.axes = {0.15f, -0.18f, -0.19f, 0.1f, -1, -1};
+    pad.update(raw, kFrame);
+    require(pad.leftStick() == glm::vec2(0.0f) && pad.rightStick() == glm::vec2(0.0f), "Drift is ignored");
+    require(!pad.inUse(), "A resting controller is not in use");
+    raw.axes[5] = 0;
+    pad.update(raw, kFrame);
+    require(!pad.down(Gamepad::Fire), "An unread trigger does not fire");
+
+    // Sticks: up is positive, movement starts gently and reaches the full amount.
+    raw = {};
+    raw.connected = true;
+    raw.axes[1] = -1;
+    raw.axes[2] = 0.96f;
+    pad.update(raw, kFrame);
+    require(pad.leftStick() == glm::vec2(0, 1), "Pushing up drives forward at full speed");
+    require(pad.rightStick() == glm::vec2(1, 0), "Full speed without quite full travel");
+    require(pad.inUse(), "A pushed stick is in use");
+    raw.axes[2] = 0.21f;
+    pad.update(raw, kFrame);
+    require(pad.rightStick().x > 0 && pad.rightStick().x < 0.02f, "No jump at the edge of the dead zone");
+
+    // Trigger: one shot per pull, even while hovering around the threshold.
+    raw = {};
+    raw.connected = true;
+    int shots = 0;
+    for (float pull : {-1.0f, 0.0f, 0.3f, 0.1f, 0.3f, 0.0f, 1.0f, -0.5f, 0.3f}) {
+        raw.axes[5] = pull;
+        pad.update(raw, kFrame);
+        shots += pad.pressed(Gamepad::Fire);
+    }
+    require(shots == 2, "Trigger fires once per pull");
+
+    // Buttons report the frame they go down.
+    raw = {};
+    raw.connected = true;
+    pad.update(raw, kFrame);
+    raw.buttons[Gamepad::A] = true;
+    pad.update(raw, kFrame);
+    require(pad.pressed(Gamepad::A) && pad.down(Gamepad::A), "Button press");
+    pad.update(raw, kFrame);
+    require(!pad.pressed(Gamepad::A) && pad.down(Gamepad::A), "A held button is pressed once");
+
+    // Menus: a step at once, then repeats after a pause.
+    for (bool stick : {false, true}) {
+        raw = {};
+        raw.connected = true;
+        pad.update(raw, kFrame);
+        if (stick) raw.axes[1] = 1; else raw.buttons[Gamepad::DpadDown] = true;
+        int steps = 0;
+        for (int frame = 0; frame < 20; ++frame) { pad.update(raw, kFrame); steps += pad.step(Gamepad::Down); }
+        require(steps == 1, "A short push moves one step");
+        for (int frame = 0; frame < 40; ++frame) { pad.update(raw, kFrame); steps += pad.step(Gamepad::Down); }
+        require(steps >= 5 && steps <= 7, "A held push repeats");
+        require(!pad.step(Gamepad::Up), "Only the direction pushed");
+    }
+
+    // Unplugged with everything held: all of it lets go, and it is reported once.
+    raw.axes = {1, 1, 1, 1, 1, 1};
+    raw.buttons.fill(true);
+    pad.update(raw, kFrame);
+    raw.connected = false;
+    pad.update(raw, kFrame);
+    require(pad.disconnected() && !pad.inUse() && !pad.down(Gamepad::Fire), "Unplugging releases everything");
+    pad.update(raw, kFrame);
+    require(!pad.disconnected(), "Unplugging is reported once");
+
+    // Aiming keys: a tap is fine, holding builds up to exactly full speed, and
+    // letting go or reversing starts slowly again. The same at any frame rate.
+    for (float rate : {30.0f, 60.0f, 144.0f}) {
+        KeyRamp ramp;
+        float moved = 0, last = 0;
+        for (int i = 0; i < int(rate * 0.2f); ++i) moved += ramp.update(1, 1 / rate) / rate;
+        require(moved > 0.02f && moved < 0.03f, "A tap moves about an eighth of the full amount");
+        for (int i = 0; i < int(rate); ++i) {
+            const float speed = ramp.update(1, 1 / rate);
+            require(speed >= last && speed <= 1, "Speed only builds while held");
+            last = speed;
+        }
+        require(last == 1, "Full speed after holding");
+        require(ramp.update(-1, 1 / rate) == -KeyRamp::kStart, "Reversing starts slowly");
+        require(ramp.update(0, 1 / rate) == 0, "Letting go stops at once");
+        require(ramp.update(-1, 1 / rate) == -KeyRamp::kStart, "Pressing again starts slowly");
+    }
+}

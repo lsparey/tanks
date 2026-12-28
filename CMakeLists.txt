@@ -191,6 +191,8 @@ add_executable(tanks
     src/render/ScreenshotWriter.cpp
     src/scene/Camera.cpp
     src/scene/InputManager.cpp
+    src/scene/Gamepad.cpp
+    src/scene/GamepadDevice.cpp
     src/scene/GroundMaterials.cpp
     src/scene/TrackTextureGenerator.cpp
     src/scene/WaterGenerator.cpp
@@ -330,6 +332,10 @@ if(BUILD_TESTING)
     target_include_directories(chase_camera_test PRIVATE src)
     target_link_libraries(chase_camera_test PRIVATE glm::glm)
     add_test(NAME chase_camera COMMAND chase_camera_test)
+    add_executable(gamepad_test tests/GamepadTest.cpp src/scene/Gamepad.cpp)
+    target_include_directories(gamepad_test PRIVATE src)
+    target_link_libraries(gamepad_test PRIVATE glm::glm)
+    add_test(NAME gamepad COMMAND gamepad_test)
     add_executable(solid_reach_test tests/SolidReachTest.cpp src/scene/SolidReach.cpp)
     target_include_directories(solid_reach_test PRIVATE src)
     target_link_libraries(solid_reach_test PRIVATE glm::glm)

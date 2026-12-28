@@ -9,7 +9,7 @@
 #include <vector>
 
 int main(int argc,char** argv) {
-    if (argc<2) { std::cerr<<"Usage: hud_preview output.svg [width height] [help] [start|over|menu|controls|graphics|help-page|loading|new-game|sight|free]\n"; return 1; }
+    if (argc<2) { std::cerr<<"Usage: hud_preview output.svg [width height] [help] [start|over|menu|controls|graphics|help-page|loading|new-game|sight|free|-] [xbox|playstation]\n"; return 1; }
     float width=argc>2 ? std::stof(argv[2]) : 1280;
     float height=argc>3 ? std::stof(argv[3]) : 720;
     if (width<=0 || height<=0) return 1;
@@ -52,6 +52,9 @@ int main(int argc,char** argv) {
     if (banner=="over") { state.showMatchOverBanner=true; state.matchOverText="YOU WIN"; }
     if (banner=="sight") state.gunSight=true;
     if (banner=="free") { state.matchActive=false; state.inventoryText={}; state.camera="FREE CAMERA"; }
+    const std::string pad=argc>6 ? argv[6] : "";
+    const InputDevice device=pad=="xbox" ? InputDevice::Xbox : pad=="playstation" ? InputDevice::PlayStation : InputDevice::Keyboard;
+    state.device=device;
     HudGeometry hud;
     if (banner=="loading") {
         LoadingScreen loading;
@@ -63,11 +66,13 @@ int main(int argc,char** argv) {
     } else if (banner=="new-game") {
         TerrainMenuScreen::State start;
         start.seed="7331";
+        start.device=device;
         TerrainMenuScreen::draw(hud,{width,height},start);
     } else CombatHud::draw(hud,{width,height},state);
     // Pause menu pages overlay the HUD exactly as in game.
     PauseMenu::State menu;
     menu.matchActive=true;
+    menu.device=device;
     menu.hovered=1;
     bool showMenu=true;
     if (banner=="menu") menu.page=PauseMenu::Page::Root;
