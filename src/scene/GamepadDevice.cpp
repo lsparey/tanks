@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <iostream>
+#include <iterator>
 #include <string_view>
 
 #define GLFW_INCLUDE_NONE

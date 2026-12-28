@@ -6,6 +6,7 @@
 #include <stdexcept>
 
 #include "VulkanCheck.h"
+#include "../io/GameFiles.h"
 
 namespace {
 
@@ -20,7 +21,7 @@ std::vector<char> readFile(const std::string& path) {
 }
 
 VkShaderModule loadShaderModule(VkDevice device, const char* relativePath) {
-    std::string path = std::string(ASSET_ROOT) + "/shaders/" + relativePath;
+    std::string path = gameFile("/shaders/" + std::string(relativePath));
     std::vector<char> code = readFile(path);
 
     VkShaderModuleCreateInfo createInfo{};

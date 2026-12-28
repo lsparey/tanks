@@ -4,6 +4,7 @@
 #include <cmath>
 #include <iostream>
 #include <random>
+#include <utility>
 
 // Only the low-level device layer is used (one playback device + callback);
 // decoding/encoding pull in file-format machinery this project never touches

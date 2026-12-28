@@ -4,6 +4,8 @@
 #include "scene/WaterWake.h"
 #include "scene/WeaponEffects.h"
 #include <stdexcept>
+#include <tuple>
+#include <utility>
 
 using namespace WeaponEffects;
 

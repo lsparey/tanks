@@ -1,5 +1,6 @@
 #include "core/LoadingScreen.h"
 
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 

@@ -1,6 +1,7 @@
 #include "AccelerationStructure.h"
 
 #include <algorithm>
+#include <utility>
 
 #include "RayTracingFunctions.h"
 #include "SingleTimeCommands.h"

@@ -1,5 +1,6 @@
 #include "scene/GroundMaterials.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <stdexcept>

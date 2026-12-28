@@ -1,10 +1,12 @@
 #include "render/VoxelSurface.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace {
 

@@ -1,4 +1,4 @@
-find_program(GLSLC_EXECUTABLE glslc REQUIRED)
+find_program(GLSLC_EXECUTABLE glslc HINTS "$ENV{VULKAN_SDK}/Bin" REQUIRED)
 
 # compile_shaders(<target> <shader-source-files...>)
 # Compiles each GLSL source in shaders/ to SPIR-V (same name + .spv) next to

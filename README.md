@@ -158,8 +158,9 @@ reports the selected GPU in the terminal.
 
 ### Software
 
-- 64-bit Linux with an X11 or Wayland desktop session.
-- A C++20 compiler (GCC or Clang).
+- 64-bit Linux with an X11 or Wayland desktop session, or 64-bit Windows 10 or 11
+  (see [Windows](#windows)).
+- A C++20 compiler (GCC, Clang or Visual Studio 2022).
 - CMake 3.21 or newer and Ninja.
 - Git and a local vcpkg checkout.
 - Vulkan 1.3 headers and loader.
@@ -220,6 +221,32 @@ cmake --preset default -DCMAKE_BUILD_TYPE=Release
 cmake --build --preset default
 ```
 
+### Windows
+
+Windows builds have not yet been played on a real machine; the `Windows` workflow on
+GitHub compiles the game, runs the tests that need no GPU, and keeps the result for
+30 days as `tanks-windows` on its run page. Unzip that and run `tanks.exe`. The
+graphics card and driver must support ray queries, as on Linux; if they do not, the
+game says what is missing.
+
+To build it yourself, install Visual Studio 2022 with "Desktop development with C++",
+Git, and the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home#windows). Then, in an
+"x64 Native Tools Command Prompt":
+
+```bat
+git clone https://github.com/microsoft/vcpkg.git vcpkg
+vcpkg\bootstrap-vcpkg.bat -disableMetrics
+cmake --preset windows
+cmake --build --preset windows
+out\windows\tanks.exe
+```
+
+### A copy to give to someone
+
+`cpack` in the build folder, or `cmake --install <build folder> --prefix <new folder>`,
+gathers the program, compiled shaders and models. The game uses the files beside it
+when they are there, and the source tree otherwise.
+
 ## Run
 
 Start the interactive prototype with:
@@ -228,7 +255,7 @@ Start the interactive prototype with:
 ./build/tanks
 ```
 
-Runtime assets are resolved from the source tree, so the executable may also
+Runtime assets are found in the source tree, so the executable may also
 be launched from another working directory. Startup prints the selected GPU,
 and ray-query support. Resize the window normally;
 the swapchain and dependent render targets are recreated automatically.

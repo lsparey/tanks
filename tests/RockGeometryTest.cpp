@@ -1,5 +1,6 @@
 #include "render/RockGeometry.h"
 
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>

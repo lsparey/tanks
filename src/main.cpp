@@ -7,6 +7,10 @@
 
 #include "core/Application.h"
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 namespace {
 
 // --screenshot <path> [--screenshot-frame <n>]: save a PNG of the rendered
@@ -203,6 +207,13 @@ int main(int argc, char** argv) {
         app.run();
     } catch (const std::exception& e) {
         std::cerr << "Fatal error: " << e.what() << std::endl;
+#ifdef _WIN32
+        // The optimised build has no console, so say why nothing started. Not
+        // when output is redirected: a script would wait on the box forever.
+        const DWORD output = GetFileType(GetStdHandle(STD_ERROR_HANDLE));
+        if (output != FILE_TYPE_DISK && output != FILE_TYPE_PIPE)
+            MessageBoxA(nullptr, e.what(), "Tanks could not continue", MB_OK | MB_ICONERROR);
+#endif
         return EXIT_FAILURE;
     }
     return EXIT_SUCCESS;

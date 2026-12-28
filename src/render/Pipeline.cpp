@@ -6,6 +6,7 @@
 
 #include "Vertex.h"
 #include "VulkanCheck.h"
+#include "../io/GameFiles.h"
 
 namespace {
 constexpr uint32_t kMaterialBindings = 3;  // per material set, see createMaterialSetLayout
@@ -444,7 +445,7 @@ void Pipeline::createPipelineLayout() {
 }
 
 VkShaderModule Pipeline::loadShaderModule(const char* relativePath) {
-    std::string path = std::string(ASSET_ROOT) + "/shaders/" + relativePath;
+    std::string path = gameFile("/shaders/" + std::string(relativePath));
     std::vector<char> code = readFile(path);
 
     VkShaderModuleCreateInfo createInfo{};

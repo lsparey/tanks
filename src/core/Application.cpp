@@ -1,5 +1,7 @@
 #include "Application.h"
 
+#include "../io/GameFiles.h"
+
 #include "../scene/SolidReach.h"
 
 #include "HudCanvas.h"
@@ -10,6 +12,7 @@
 #include <chrono>
 #include <cmath>
 #include <future>
+#include <iterator>
 #include <thread>
 #include <type_traits>
 #include <cstdio>
@@ -440,15 +443,15 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     powerUpRng_.seed(worldSeed_ ^ 0x501u);
 
     tank_ = std::make_unique<Tank>(*context_, *commands_,
-                                    std::string(ASSET_ROOT) + (originalTankModel
-                                        ? "/assets/models/tank.x" : "/assets/models/challenger2.obj"), animateTracks);
+                                    gameFile(originalTankModel ? "/assets/models/tank.x"
+                                                               : "/assets/models/challenger2.obj"), animateTracks);
     showLoading(Stage::Tanks, 0.5f, "BUILDING THE OTHER TANK");
     // Same model/animation choice as the player -- only its camo scheme and
     // (until later roadmap items give it AI/turn-driven input) staying put
     // set it apart. See MatchState::CombatantId::Opponent.
     opponentTank_ = std::make_unique<Tank>(*context_, *commands_,
-                                    std::string(ASSET_ROOT) + (originalTankModel
-                                        ? "/assets/models/tank.x" : "/assets/models/challenger2.obj"), animateTracks);
+                                    gameFile(originalTankModel ? "/assets/models/tank.x"
+                                                               : "/assets/models/challenger2.obj"), animateTracks);
     showLoading(Stage::Terrain, 0.0f, "SHAPING THE HILLS AND VALLEYS");
     TerrainGenerator::Settings terrainSettings;
     terrainSettings.seed = worldSeed_;
@@ -466,7 +469,7 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     // Loaded alongside the terrain and tree builds; uploaded once those finish.
     constexpr uint32_t kGroundTextureRes = GroundMaterials::kSize;
     auto groundMaterials = std::async(std::launch::async, GroundMaterials::loadAll,
-                                      std::string(ASSET_ROOT) + "/assets/ground");
+                                      gameFile("/assets/ground"));
     auto terrainBuild = [&] {
         if (!valleyTerrain) {
             if (!matchEnabled) return TerrainGenerator::build(terrainSettings);
@@ -3853,7 +3856,7 @@ std::string Application::nextScreenshotPath() {
     ++screenshotCounter_;
     char suffix[16];
     std::snprintf(suffix, sizeof(suffix), "%04d", screenshotCounter_);
-    return std::string(ASSET_ROOT) + "/screenshots/screenshot_" + suffix + ".png";
+    return gameFile("/screenshots/screenshot_" + std::string(suffix) + ".png");
 }
 
 void Application::recreateSwapchainDependentResources() {

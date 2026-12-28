@@ -1,11 +1,13 @@
 #include "render/Buildings.h"
 #include "render/Countryside.h"
 
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
+#include <string>
 
 namespace {
 void require(bool value, const char* message) {

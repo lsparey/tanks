@@ -2,6 +2,7 @@
 // engine drone spooling idle -> full throttle, a gun shot, then a near and a
 // far explosion. Also the quickest way to check the machine actually exposes
 // a usable playback device (exit code 1 if not).
+#include <algorithm>
 #include <chrono>
 #include <iostream>
 #include <thread>

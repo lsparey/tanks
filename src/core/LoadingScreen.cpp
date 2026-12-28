@@ -7,6 +7,7 @@
 #include <cmath>
 #include <numeric>
 #include <tuple>
+#include <utility>
 
 namespace {
 constexpr std::array<std::string_view, LoadingScreen::kStageCount> kNames = {

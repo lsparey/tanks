@@ -8,10 +8,11 @@
 #include <vector>
 
 #include "VulkanCheck.h"
+#include "../io/GameFiles.h"
 
 namespace {
 VkShaderModule loadShaderModule(VkDevice device, const char* name) {
-    const std::string path = std::string(ASSET_ROOT) + "/shaders/" + name;
+    const std::string path = gameFile("/shaders/" + std::string(name));
     std::ifstream file(path, std::ios::ate | std::ios::binary);
     if (!file) throw std::runtime_error("failed to open file: " + path);
     std::vector<uint32_t> code(static_cast<size_t>(file.tellg()) / sizeof(uint32_t));

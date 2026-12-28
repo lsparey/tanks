@@ -5,6 +5,14 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+if(MSVC)
+    # The sources are UTF-8, and windows.h must not define min and max.
+    add_compile_options(/utf-8 /bigobj)
+    add_compile_definitions(NOMINMAX _USE_MATH_DEFINES _CRT_SECURE_NO_WARNINGS)
+    # As on Linux; threads get the same. The Windows default is 1 MB.
+    add_link_options(/STACK:8388608)
+endif()
+
 option(TANKS_BUILD_GAME "Build the Vulkan game and its renderer/gameplay tests" ON)
 find_package(glm CONFIG REQUIRED)
 find_package(Threads REQUIRED)
@@ -132,7 +140,7 @@ if(BUILD_TESTING)
     target_link_libraries(grass_tiles_test PRIVATE glm::glm)
     add_test(NAME grass_tiles COMMAND grass_tiles_test)
     find_package(Python3 COMPONENTS Interpreter)
-    if(Python3_FOUND)
+    if(Python3_FOUND AND NOT WIN32)  # the tool reads /proc
         # The logic only; the check itself needs a quiet GPU and an unlocked screen.
         add_test(NAME performance_check COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tests/performance_check_test.py)
     endif()
@@ -215,7 +223,14 @@ add_executable(tanks
     src/scene/MatchState.cpp
     src/scene/OpponentAI.cpp
     src/io/ModelLoader.cpp
+    src/io/GameFiles.cpp
 )
+if(MSVC)
+    target_sources(tanks PRIVATE src/tanks.manifest)
+    # No console window behind the game, except in Debug builds.
+    target_link_options(tanks PRIVATE
+        $<$<NOT:$<CONFIG:Debug>>:/SUBSYSTEM:WINDOWS> $<$<NOT:$<CONFIG:Debug>>:/ENTRY:mainCRTStartup>)
+endif()
 
 target_compile_definitions(tanks PRIVATE
     GLM_FORCE_DEPTH_ZERO_TO_ONE
@@ -240,6 +255,20 @@ target_link_libraries(tanks PRIVATE
 
 include(cmake/CompileShaders.cmake)
 compile_shaders(tanks basic.vert basic.frag grass.vert tree_shadow.vert foliage_depth.vert foliage_depth.frag leaf_cutout.frag hud.vert hud.frag tonemap.vert tonemap.frag taa_blend.frag particle.vert particle.frag)
+
+# "cpack" in the build folder makes a zip that runs from wherever it is unpacked.
+install(TARGETS tanks RUNTIME DESTINATION .)
+install(DIRECTORY shaders/ DESTINATION shaders FILES_MATCHING PATTERN "*.spv")
+install(DIRECTORY assets/ DESTINATION assets)
+install(FILES LICENSE.md DESTINATION .)
+# The libraries built into the program ask for their licences to go with it.
+foreach(LIBRARY assimp glfw3 glm jhasse-poly2tri kubazip miniaudio minizip polyclipping pugixml rapidjson stb utfcpp zlib)
+    install(FILES "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/${LIBRARY}/copyright"
+        DESTINATION licenses RENAME "${LIBRARY}.txt" OPTIONAL)
+endforeach()
+set(CPACK_GENERATOR ZIP)
+set(CPACK_PACKAGE_FILE_NAME "tanks-${CMAKE_SYSTEM_NAME}")
+include(CPack)
 
 if(BUILD_TESTING)
     add_executable(ground_material_test tests/GroundMaterialTest.cpp src/scene/GroundMaterials.cpp)

@@ -1,0 +1,96 @@
+# Builds the game on Windows, runs the tests that need no graphics card, and
+# keeps a folder that can be downloaded and played. Nothing here can check what
+# the game looks like: these machines have no GPU.
+name: Windows
+
+on:
+  push:
+    branches: [main, windows]
+    paths-ignore: ['**.md']
+  pull_request:
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  VCPKG_COMMIT: 6c409c8aead7de1e69cb9ddc7ef9648c9463352a
+  VULKAN_VERSION: 1.4.370.0
+  VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}\vcpkg-cache
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install the Vulkan SDK and runtime
+        run: |
+          $base = "https://sdk.lunarg.com/sdk/download/$env:VULKAN_VERSION/windows"
+          curl.exe -fsSL --retry 3 -o "$env:RUNNER_TEMP\sdk.exe" "$base/vulkansdk-windows-X64-$env:VULKAN_VERSION.exe"
+          curl.exe -fsSL --retry 3 -o "$env:RUNNER_TEMP\runtime.exe" "$base/VulkanRT-X64-$env:VULKAN_VERSION-Installer.exe"
+          Start-Process -Wait "$env:RUNNER_TEMP\sdk.exe" -ArgumentList "--root C:\VulkanSDK --accept-licenses --default-answer --confirm-command install"
+          Start-Process -Wait "$env:RUNNER_TEMP\runtime.exe" -ArgumentList "/S"
+          if (!(Test-Path C:\VulkanSDK\Bin\glslc.exe)) { throw "The Vulkan SDK did not install" }
+          if (!(Test-Path C:\Windows\System32\vulkan-1.dll)) { throw "The Vulkan runtime did not install" }
+          "VULKAN_SDK=C:\VulkanSDK" >> $env:GITHUB_ENV
+
+      - name: Set up the compiler
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" |
+            Where-Object { $_ -match '^(PATH|INCLUDE|LIB|LIBPATH|VCToolsInstallDir|VSCMD_ARG_TGT_ARCH|WindowsSdkDir|WindowsSDKVersion)=' } |
+            Add-Content $env:GITHUB_ENV
+
+      - name: Restore built libraries
+        id: libraries
+        uses: actions/cache/restore@v6
+        with:
+          path: vcpkg-cache
+          key: windows-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json', 'CMakePresets.json') }}
+
+      - name: Configure
+        run: |
+          New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+          git clone --quiet https://github.com/microsoft/vcpkg.git vcpkg
+          git -C vcpkg checkout --quiet $env:VCPKG_COMMIT
+          .\vcpkg\bootstrap-vcpkg.bat -disableMetrics
+          cmake --preset windows
+
+      - name: Keep built libraries
+        if: steps.libraries.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: vcpkg-cache
+          key: ${{ steps.libraries.outputs.cache-primary-key }}
+
+      # Carries on after an error, to show all of them at once.
+      - name: Build
+        run: cmake --build --preset windows -- -k 0
+
+      - name: Test
+        run: ctest --test-dir out/windows -j 4 --output-on-failure
+
+      - name: Package
+        run: cmake --install out/windows --prefix package/tanks
+
+      # With no GPU the game must get as far as saying so, which shows that the
+      # program starts away from its build folder and is missing no library.
+      - name: Start the packaged game
+        run: |
+          $game = Start-Process -PassThru -RedirectStandardError error.txt -RedirectStandardOutput output.txt package\tanks\tanks.exe
+          if (!$game.WaitForExit(60000)) { $game.Kill(); throw "The game did not stop" }
+          Get-Content output.txt, error.txt
+          if (!(Select-String -Quiet "Fatal error" error.txt)) { throw "Expected the game to report that it has no GPU" }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tanks-windows
+          path: package
+          retention-days: 30
