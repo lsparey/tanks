@@ -4885,12 +4885,14 @@ void Application::drawFrame() {
     rasterInstances.reserve(trees_.size()*64 + rocks_.size() + smallRocks_.size() +
                                      shrubs_.size());
     auto appendGroups = [&](const auto& groups, bool wind = false) {
-        std::vector<InstanceBatch> batches(groups.size());
-        for (size_t variant = 0; variant < groups.size(); ++variant) {
-            batches[variant].first = static_cast<uint32_t>(rasterInstances.size());
-            batches[variant].count = static_cast<uint32_t>(groups[variant].size());
-            for (const auto& value : groups[variant]) {
-                if constexpr (std::is_same_v<std::decay_t<decltype(value)>,RasterInstance>)
+        // Named out here: MSVC cannot work it out inside the loops.
+        using Instance = typename std::decay_t<decltype(groups)>::value_type::value_type;
+        std::vector<InstanceBatch> batches;
+        batches.reserve(groups.size());
+        for (const auto& group : groups) {
+            batches.push_back({static_cast<uint32_t>(rasterInstances.size()), static_cast<uint32_t>(group.size())});
+            for (const auto& value : group) {
+                if constexpr (std::is_same_v<Instance, RasterInstance>)
                     rasterInstances.push_back(value);
                 else
                     // previousModel = value (not the struct's identity

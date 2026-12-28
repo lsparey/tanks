@@ -273,7 +273,11 @@ void exportDiagnostics(const TerrainGenerator::BuildResult& build, const std::fi
 #else
              << "Debug"
 #endif
+#ifdef _MSC_VER
+             << "; compiler=MSVC " << _MSC_FULL_VER << '\n';
+#else
              << "; compiler=" << __VERSION__ << '\n';
+#endif
     if (!build.generationFields) metadata << "amplitude=" << build.settings.amplitude << '\n';
     if (build.refinement) {
         metadata << "refinement_version=" << TerrainRefinement::kVersion
