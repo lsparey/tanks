@@ -160,7 +160,7 @@ reports the selected GPU in the terminal.
 
 - 64-bit Linux with an X11 or Wayland desktop session, or 64-bit Windows 10 or 11
   (see [Windows](#windows)).
-- A C++20 compiler (GCC, Clang or Visual Studio 2022).
+- A C++20 compiler (GCC, Clang or Visual Studio 2022 or newer).
 - CMake 3.21 or newer and Ninja.
 - Git and a local vcpkg checkout.
 - Vulkan 1.3 headers and loader.
@@ -229,7 +229,7 @@ GitHub compiles the game, runs the tests that need no GPU, and keeps the result 
 graphics card and driver must support ray queries, as on Linux; if they do not, the
 game says what is missing.
 
-To build it yourself, install Visual Studio 2022 with "Desktop development with C++",
+To build it yourself, install Visual Studio 2022 or newer with "Desktop development with C++",
 Git, and the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home#windows). Then, in an
 "x64 Native Tools Command Prompt":
 

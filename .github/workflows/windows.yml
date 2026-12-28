@@ -19,7 +19,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  VCPKG_COMMIT: 6c409c8aead7de1e69cb9ddc7ef9648c9463352a
+  VCPKG_COMMIT: bf8c3105149b710563c4aaadd33716386ca6213d
   VULKAN_VERSION: 1.4.370.0
   VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}\vcpkg-cache
 
