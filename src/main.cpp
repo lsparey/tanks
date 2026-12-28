@@ -5,11 +5,11 @@
 #include <optional>
 #include <stdexcept>
 
-#include "core/Application.h"
-
 #ifdef _WIN32
-#include <windows.h>
+#include <windows.h>  // before GLFW, which would define APIENTRY itself
 #endif
+
+#include "core/Application.h"
 
 namespace {
 

@@ -30,6 +30,10 @@ const std::vector<const char*> kDeviceExtensions = {
     VK_KHR_RAY_TRACING_POSITION_FETCH_EXTENSION_NAME,
 };
 
+constexpr const char* kNoDriver =
+    "No graphics driver that supports Vulkan was found. Install the latest driver from the "
+    "maker of your graphics card.";
+
 struct QueueFamilyIndices {
     std::optional<uint32_t> graphicsFamily;
     std::optional<uint32_t> presentFamily;
@@ -235,7 +239,9 @@ void VulkanContext::createInstance() {
         createInfo.enabledLayerCount = 0;
     }
 
-    VK_CHECK(vkCreateInstance(&createInfo, nullptr, &instance_));
+    const VkResult created = vkCreateInstance(&createInfo, nullptr, &instance_);
+    if (created == VK_ERROR_INCOMPATIBLE_DRIVER) throw std::runtime_error(kNoDriver);
+    VK_CHECK(created);
 }
 
 void VulkanContext::setupDebugMessenger() {
@@ -254,7 +260,7 @@ void VulkanContext::pickPhysicalDevice() {
     uint32_t deviceCount = 0;
     vkEnumeratePhysicalDevices(instance_, &deviceCount, nullptr);
     if (deviceCount == 0) {
-        throw std::runtime_error("no Vulkan-capable physical devices found");
+        throw std::runtime_error(kNoDriver);
     }
     std::vector<VkPhysicalDevice> devices(deviceCount);
     vkEnumeratePhysicalDevices(instance_, &deviceCount, devices.data());
@@ -271,8 +277,9 @@ void VulkanContext::pickPhysicalDevice() {
 
     if (best == VK_NULL_HANDLE || bestScore < 0) {
         throw std::runtime_error(
-            "no suitable device found: need Vulkan 1.3 (dynamic rendering + "
-            "synchronization2) with VK_KHR_ray_query + VK_KHR_acceleration_structure support");
+            "This graphics card, or its driver, cannot run the game. It needs hardware ray tracing: "
+            "Vulkan 1.3 with VK_KHR_ray_query, VK_KHR_acceleration_structure and "
+            "VK_KHR_ray_tracing_position_fetch. A newer driver may add them.");
     }
 
     physicalDevice_ = best;

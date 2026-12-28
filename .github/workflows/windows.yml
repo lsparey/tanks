@@ -87,7 +87,7 @@ jobs:
           $game = Start-Process -PassThru -RedirectStandardError error.txt -RedirectStandardOutput output.txt package\tanks\tanks.exe
           if (!$game.WaitForExit(60000)) { $game.Kill(); throw "The game did not stop" }
           Get-Content output.txt, error.txt
-          if (!(Select-String -Quiet "Fatal error" error.txt)) { throw "Expected the game to report that it has no GPU" }
+          if (!(Select-String -Quiet "No graphics driver" error.txt)) { throw "Expected the game to report that it has no GPU" }
 
       - uses: actions/upload-artifact@v7
         with:
