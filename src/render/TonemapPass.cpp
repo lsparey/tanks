@@ -42,7 +42,7 @@ TonemapPass::TonemapPass(VulkanContext& ctx, VkFormat colorFormat, VkFormat dept
     // resolved velocity buffer, sampled only by the debug visualization
     // mode today (see PushConstants::showVelocityDebug below); a future TAA
     // blend pass will read it for real.
-    VkDescriptorSetLayoutBinding bindings[2]{};
+    VkDescriptorSetLayoutBinding bindings[3]{};
     bindings[0].binding = 0;
     bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     bindings[0].descriptorCount = 1;
@@ -51,16 +51,18 @@ TonemapPass::TonemapPass(VulkanContext& ctx, VkFormat colorFormat, VkFormat dept
     bindings[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     bindings[1].descriptorCount = 1;
     bindings[1].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    bindings[2] = bindings[1];  // the glow, see BloomPass
+    bindings[2].binding = 2;
 
     VkDescriptorSetLayoutCreateInfo setLayoutInfo{};
     setLayoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    setLayoutInfo.bindingCount = 2;
+    setLayoutInfo.bindingCount = 3;
     setLayoutInfo.pBindings = bindings;
     VK_CHECK(vkCreateDescriptorSetLayout(ctx_.device(), &setLayoutInfo, nullptr, &descriptorSetLayout_));
 
     VkDescriptorPoolSize poolSize{};
     poolSize.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    poolSize.descriptorCount = 2 * CommandContext::kFramesInFlight;
+    poolSize.descriptorCount = 3 * CommandContext::kFramesInFlight;
 
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -215,17 +217,25 @@ void TonemapPass::updateSourceDescriptor(size_t frameIndex, VkImageView hdrView,
 }
 
 void TonemapPass::updateVelocityDescriptor(VkImageView velocityView, VkSampler velocitySampler) {
-    // The velocity source doesn't ping-pong -- identical on every set.
+    updateEverySet(1, velocityView, velocitySampler);
+}
+
+void TonemapPass::updateGlowDescriptor(VkImageView glowView, VkSampler glowSampler) {
+    updateEverySet(2, glowView, glowSampler);
+}
+
+void TonemapPass::updateEverySet(uint32_t binding, VkImageView view, VkSampler sampler) {
+    // These sources don't ping-pong -- identical on every set.
     for (VkDescriptorSet set : descriptorSets_) {
         VkDescriptorImageInfo imageInfo{};
         imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        imageInfo.imageView = velocityView;
-        imageInfo.sampler = velocitySampler;
+        imageInfo.imageView = view;
+        imageInfo.sampler = sampler;
 
         VkWriteDescriptorSet write{};
         write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         write.dstSet = set;
-        write.dstBinding = 1;
+        write.dstBinding = binding;
         write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
         write.descriptorCount = 1;
         write.pImageInfo = &imageInfo;

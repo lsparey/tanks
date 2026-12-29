@@ -26,6 +26,7 @@
 #include "../render/HudRenderer.h"
 #include "../render/Mesh.h"
 #include "../render/Pipeline.h"
+#include "../render/BloomPass.h"
 #include "../render/ResolveTarget.h"
 #include "../render/SceneAccelerationStructure.h"
 #include "../render/Swapchain.h"
@@ -637,6 +638,8 @@ private:
     // via TonemapPass for verification.
     std::unique_ptr<ResolveTarget> velocityTarget_;
     std::unique_ptr<TonemapPass> tonemapPass_;
+    std::unique_ptr<BloomPass> bloomPass_;
+    bool glowEnabled_ = true;
     bool showVelocityDebug_ = false;
     // Ping-ponged TAA color history -- reuses HistoryBuffer verbatim (its
     // MSAA scratch image goes unused here; see TaaBlendPass's comment for

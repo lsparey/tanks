@@ -13,6 +13,9 @@ layout(set = 0, binding = 0) uniform sampler2D hdrColor;
 // pass will read it for real.
 layout(set = 0, binding = 1) uniform sampler2D velocityBuffer;
 
+// The glow round very bright things, half size (BloomPass).
+layout(set = 0, binding = 2) uniform sampler2D glow;
+
 layout(push_constant) uniform PushConstants {
     float showVelocityDebug;
 } pc;
@@ -26,6 +29,9 @@ layout(push_constant) uniform PushConstants {
 // contrast a little closer to how a camera/eye actually responds rather
 // than the linear-clip default.
 const float kExposure = 1.0;
+
+// How much of the glow to add. BloomPass leaves it black when it is switched off.
+const float kGlow = 0.4;
 
 // Narkowicz 2015 ACES filmic fit -- a widely-used cheap approximation of the
 // full ACES tonemap curve, accurate enough for this purpose without needing
@@ -60,7 +66,7 @@ const float kVelocityDebugScale = 150.0;
 const float kSharpness = 0.4;
 
 vec3 tonemapAt(vec2 uv) {
-    return acesFilmicTonemap(texture(hdrColor, uv).rgb * kExposure);
+    return acesFilmicTonemap((texture(hdrColor, uv).rgb + texture(glow, uv).rgb * kGlow) * kExposure);
 }
 
 void main() {

@@ -18,7 +18,7 @@ namespace PauseMenu {
 enum class Page { Root, Controls, Graphics, Help };
 
 // One row of the Graphics page; the order here is the order drawn.
-enum class GraphicsRow { Resolution, Shadows, TreeShadows, RayQuality, AmbientOcclusion, TreeDetail, Reflections, AntiAliasing, Sound, Count };
+enum class GraphicsRow { Resolution, Shadows, TreeShadows, RayQuality, AmbientOcclusion, TreeDetail, Reflections, AntiAliasing, Glow, Sound, Count };
 struct Graphics {
     bool shadows = true;
     int treeShadowMode = 1;  // 0 ray traced, 1 shadow maps (see Application::setTreeShadowMode)
@@ -28,6 +28,7 @@ struct Graphics {
     bool fullTreeDetail = false;
     bool reflections = true;
     bool antiAliasing = true;
+    bool glow = true;
     bool sound = false;
 };
 

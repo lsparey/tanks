@@ -36,9 +36,12 @@ public:
     // frame index with that frame's view.
     void updateSourceDescriptor(size_t frameIndex, VkImageView hdrView, VkSampler hdrSampler);
     void updateVelocityDescriptor(VkImageView velocityView, VkSampler velocitySampler);
+    void updateGlowDescriptor(VkImageView glowView, VkSampler glowSampler);
     void render(VkCommandBuffer cmd, size_t frameIndex, bool showVelocityDebug);
 
 private:
+    void updateEverySet(uint32_t binding, VkImageView view, VkSampler sampler);
+
     VulkanContext& ctx_;
     VkDescriptorSetLayout descriptorSetLayout_ = VK_NULL_HANDLE;
     VkDescriptorPool descriptorPool_ = VK_NULL_HANDLE;

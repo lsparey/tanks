@@ -531,6 +531,9 @@ Try the tree reference camera in the optimized build:
 ./out/runtime-release/tanks --seed 7331 --view trees --tree-shadows maps --profile
 ```
 
+GLOW on the Graphics page switches off the light that spreads from the sun, muzzle flashes
+and fire. It costs about 0.2 ms.
+
 `--render-scale 0.25-1` (or RENDER RESOLUTION on the Graphics page) renders
 the 3D scene below window resolution and lets TAA upsample it; 0.85 is the
 default and 1 is native.

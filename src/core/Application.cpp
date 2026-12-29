@@ -394,6 +394,8 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     tonemapPass_ = std::make_unique<TonemapPass>(*context_, swapchain_->imageFormat(),
                                                   swapchain_->depthFormat());
     tonemapPass_->updateVelocityDescriptor(velocityTarget_->imageView(), velocityTarget_->sampler());
+    bloomPass_ = std::make_unique<BloomPass>(*context_, swapchain_->extent());
+    tonemapPass_->updateGlowDescriptor(bloomPass_->imageView(), bloomPass_->sampler());
     // Per-frame-in-flight sets, written once here (and on resize), never
     // from drawFrame -- see TaaBlendPass's header comment. Frame i's blend
     // writes taaHistory_ slot i and reads slot 1-i (last frame's result);
@@ -402,6 +404,7 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
         taaBlendPass_->updateHistoryDescriptor(i, taaHistory_->imageView(1 - i),
                                                taaHistory_->sampler());
         tonemapPass_->updateSourceDescriptor(i, taaHistory_->imageView(i), taaHistory_->sampler());
+        bloomPass_->updateSourceDescriptor(i, taaHistory_->imageView(i), taaHistory_->sampler());
     }
     if (showTerrainMenu) {
         if (!selectTerrain(valleyTerrain, landform, terrainResolution, refinementPasses, matchEnabled, aiDifficulty)) return;
@@ -1226,6 +1229,7 @@ void Application::cleanup() noexcept {
     historyBuffer_.reset();
     foliageHistoryBuffer_.reset();
     tonemapPass_.reset();
+    bloomPass_.reset();
     particlePass_.reset();
     taaBlendPass_.reset();
     taaHistory_.reset();
@@ -1900,6 +1904,7 @@ void Application::activatePauseMenuItem(int item) {
         case PauseMenu::GraphicsRow::TreeDetail: toggleTreeDetail(); break;
         case PauseMenu::GraphicsRow::Reflections: toggleReflections(); break;
         case PauseMenu::GraphicsRow::AntiAliasing: toggleAntiAliasing(); break;
+        case PauseMenu::GraphicsRow::Glow: glowEnabled_ = !glowEnabled_; break;
         case PauseMenu::GraphicsRow::Sound: toggleSound(); break;
         case PauseMenu::GraphicsRow::Count: break;
     }
@@ -1915,6 +1920,7 @@ PauseMenu::Graphics Application::graphicsOptions() const {
     g.fullTreeDetail = treeLodMode_ == TreeLodMode::Full;
     g.reflections = reflectionRaysEnabled_;
     g.antiAliasing = taaEnabled_;
+    g.glow = glowEnabled_;
     g.sound = soundEnabled_;
     return g;
 }
@@ -3906,6 +3912,8 @@ void Application::recreateRenderTargets() {
     taaBlendPass_->updateSourceDescriptor(hdrTarget_->imageView(), hdrTarget_->sampler(),
                                           velocityTarget_->imageView(), velocityTarget_->sampler());
     tonemapPass_->updateVelocityDescriptor(velocityTarget_->imageView(), velocityTarget_->sampler());
+    bloomPass_->recreate(swapchain_->extent());
+    tonemapPass_->updateGlowDescriptor(bloomPass_->imageView(), bloomPass_->sampler());
     for (size_t i = 0; i < CommandContext::kFramesInFlight; ++i) {
         size_t readSlot = 1 - i;
         pipeline_->updateHistoryDescriptor(i, historyBuffer_->imageView(readSlot),
@@ -3916,6 +3924,7 @@ void Application::recreateRenderTargets() {
         taaBlendPass_->updateHistoryDescriptor(i, taaHistory_->imageView(readSlot),
                                                taaHistory_->sampler());
         tonemapPass_->updateSourceDescriptor(i, taaHistory_->imageView(i), taaHistory_->sampler());
+        bloomPass_->updateSourceDescriptor(i, taaHistory_->imageView(i), taaHistory_->sampler());
     }
 }
 
@@ -6078,6 +6087,7 @@ void Application::drawFrame() {
     taaToTonemapDepInfo.imageMemoryBarrierCount = 1;
     taaToTonemapDepInfo.pImageMemoryBarriers = &taaToTonemapBarrier;
     vkCmdPipelineBarrier2(frame.commandBuffer, &taaToTonemapDepInfo);
+    bloomPass_->render(frame.commandBuffer, currentFrame_, glowEnabled_ && !showVelocityDebug_);
 
     // Single exposure/tonemap/display-encoding pass: maps taaHistory_'s
     // TAA-blended linear HDR result down into the swapchain's sRGB image, in

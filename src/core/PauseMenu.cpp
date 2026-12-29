@@ -79,6 +79,7 @@ const char* graphicsLabel(GraphicsRow row) {
         case GraphicsRow::TreeDetail: return "TREE DETAIL";
         case GraphicsRow::Reflections: return "REFLECTIONS";
         case GraphicsRow::AntiAliasing: return "ANTI-ALIASING";
+        case GraphicsRow::Glow: return "GLOW";
         case GraphicsRow::Sound: return "SOUND";
         case GraphicsRow::Count: break;
     }
@@ -94,6 +95,7 @@ const char* graphicsKey(GraphicsRow row) {
         case GraphicsRow::TreeDetail: return "F8";
         case GraphicsRow::Reflections: return "F9";
         case GraphicsRow::AntiAliasing: return "F11";
+        case GraphicsRow::Glow: return "";
         case GraphicsRow::Sound: return "";
         case GraphicsRow::Count: break;
     }
@@ -111,6 +113,7 @@ std::string graphicsValue(GraphicsRow row, const Graphics& g) {
         case GraphicsRow::TreeDetail: return g.fullTreeDetail ? "FULL" : "REDUCED";
         case GraphicsRow::Reflections: return onOff(g.reflections);
         case GraphicsRow::AntiAliasing: return g.antiAliasing ? "TAA ON" : "OFF";
+        case GraphicsRow::Glow: return onOff(g.glow);
         case GraphicsRow::Sound: return onOff(g.sound);
         case GraphicsRow::Count: break;
     }

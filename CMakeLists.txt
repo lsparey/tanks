@@ -188,6 +188,7 @@ add_executable(tanks
     src/render/ResolveTarget.cpp
     src/render/ParticlePass.cpp
     src/render/TonemapPass.cpp
+    src/render/BloomPass.cpp
     src/render/TaaBlendPass.cpp
     src/render/Texture.cpp
     src/render/SingleTimeCommands.cpp
@@ -254,7 +255,7 @@ target_link_libraries(tanks PRIVATE
 )
 
 include(cmake/CompileShaders.cmake)
-compile_shaders(tanks basic.vert basic.frag grass.vert tree_shadow.vert foliage_depth.vert foliage_depth.frag leaf_cutout.frag hud.vert hud.frag tonemap.vert tonemap.frag taa_blend.frag particle.vert particle.frag)
+compile_shaders(tanks basic.vert basic.frag grass.vert tree_shadow.vert foliage_depth.vert foliage_depth.frag leaf_cutout.frag hud.vert hud.frag tonemap.vert tonemap.frag bloom.frag taa_blend.frag particle.vert particle.frag)
 
 # "cpack" in the build folder makes a zip that runs from wherever it is unpacked.
 install(TARGETS tanks RUNTIME DESTINATION .)
