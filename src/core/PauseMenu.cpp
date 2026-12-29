@@ -31,7 +31,8 @@ constexpr ControlLine kControls[] = {
     {"ALT+ENTER", "FULL SCREEN OR WINDOW", false},
     {"F3", "FRAME RATE AND DIAGNOSTICS", false},
     {"F12", "SCREENSHOT", false},
-    {"N", "RESTART MATCH WHEN OVER", false},
+    {"N", "PLAY AGAIN WHEN OVER", false},
+    {"M", "CHANGE LEVEL WHEN OVER", false},
     {"ESC", "PAUSE MENU", false},
 };
 
@@ -46,7 +47,8 @@ constexpr ControlLine kXboxControls[] = {
     {"STICKS", "MOVE AND LOOK IN FREE CAMERA", true},
     {"LB/RB", "FREE CAMERA DOWN / UP", true},
     {"VIEW", "SHOW OR HIDE CONTROLS", false},
-    {"A", "RESTART MATCH WHEN OVER", false},
+    {"A", "PLAY AGAIN WHEN OVER", false},
+    {"X", "CHANGE LEVEL WHEN OVER", false},
     {"MENU", "PAUSE MENU", false},
 };
 constexpr ControlLine kPlayStationControls[] = {
@@ -60,7 +62,8 @@ constexpr ControlLine kPlayStationControls[] = {
     {"STICKS", "MOVE AND LOOK IN FREE CAMERA", true},
     {"L1/R1", "FREE CAMERA DOWN / UP", true},
     {"SHARE", "SHOW OR HIDE CONTROLS", false},
-    {"CROSS", "RESTART MATCH WHEN OVER", false},
+    {"CROSS", "PLAY AGAIN WHEN OVER", false},
+    {"SQUARE", "CHANGE LEVEL WHEN OVER", false},
     {"OPTIONS", "PAUSE MENU", false},
 };
 
@@ -69,6 +72,7 @@ constexpr RootOption kRootOptions[] = {
     {"CONTROLS", "WHAT EACH KEY OR BUTTON DOES"},
     {"GRAPHICS", "SHADOWS, DETAIL, REFLECTIONS AND SOUND"},
     {"HELP", "HOW TO PLAY AND WHAT THE CRATES HOLD"},
+    {"NEW GAME", "CHANGE THE LEVEL, PLAYERS OR MAP"},
     {"QUIT", "EXIT TO DESKTOP"},
 };
 

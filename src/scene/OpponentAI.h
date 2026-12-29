@@ -45,11 +45,13 @@ struct Spot {
     float targetDistance = 0.0f;   // from there
     float shotDamage = 0.0f;       // of the best shot from there, perfectly aimed
     bool hidden = false;           // from where it believes the target is
-    std::optional<PowerUpType> crate;
 };
 // How good it is, about in units of a full hit. targetSeen: whether it can see its target
 // now; if not, somewhere with a view of where it last was is worth more.
 float scoreSpot(const Spot& spot, const Difficulty& difficulty, float spreadRadians, bool targetSeen);
+// How good it is to fetch a crate first, on the same scale. Afterwards it can fire from there,
+// or if it still has fuel, go on to somewhere about as good as the best spot it knows.
+float scoreCrate(PowerUpType crate, float scoreThere, float bestSpot, float drive, float fuelAfterwards);
 
 // Ballistic solve for a shot fired at a fixed `elevationRadians` -- this
 // game's design commits range to shot power, not elevation (the

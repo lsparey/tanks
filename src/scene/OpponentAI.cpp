@@ -34,18 +34,24 @@ float scoreSpot(const Spot& spot, const Difficulty& difficulty, float spreadRadi
     float score = spot.shotDamage / (1.0f + miss * miss);
     if (difficulty.takesCover && spot.hidden) score += 0.3f;
     if (!targetSeen && !spot.hidden) score += 0.4f;
-    if (spot.crate) {
-        switch (*spot.crate) {
-            case PowerUpType::ExtraShell: score += 0.9f; break;
-            case PowerUpType::IncreasedDamage: score += 0.7f; break;
-            case PowerUpType::LargerSplash: score += 0.4f; break;
-            case PowerUpType::MoreFuel: score += 0.3f; break;
-            case PowerUpType::TighterAccuracy: score += 0.3f; break;
-            case PowerUpType::AimAssist: break;  // it has no use for one
-        }
-    }
     // With nothing to shoot at from anywhere, closer is better.
     return score - 0.008f * spot.drive - 0.004f * spot.targetDistance;
+}
+
+float scoreCrate(PowerUpType crate, float scoreThere, float bestSpot, float drive, float fuelAfterwards) {
+    float worth = 0.0f;
+    switch (crate) {
+        case PowerUpType::ExtraShell: worth = 1.2f; break;
+        case PowerUpType::IncreasedDamage: worth = 0.8f; break;
+        case PowerUpType::LargerSplash: worth = 0.5f; break;
+        case PowerUpType::MoreFuel: worth = 0.6f; break;
+        case PowerUpType::TighterAccuracy: worth = 0.5f; break;
+        case PowerUpType::AimAssist: return -1e6f;  // it has no use for one
+    }
+    if (crate == PowerUpType::MoreFuel) fuelAfterwards += 20.0f;
+    constexpr float kEnoughToGoOn = 12.0f;
+    const float then = fuelAfterwards >= kEnoughToGoOn ? std::max(scoreThere, 0.85f * bestSpot) : scoreThere;
+    return worth + then - 0.012f * drive;
 }
 
 float solvePowerForDistance(float horizontalDistance, float dropHeight, float elevationRadians, float gravity,

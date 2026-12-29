@@ -11,7 +11,7 @@ public:
     struct Vertex { glm::vec2 position; glm::vec4 color; };
     // The lettering is vertex-hungry (~250 vertices per glyph); the pause
     // menu's Help page over a full combat HUD is the sizing case.
-    static constexpr size_t kMaxVertices = 393216;
+    static constexpr size_t kMaxVertices = 458752;
     void begin();
     // The window's size, which edges need to be drawn sharp.
     void setViewport(glm::vec2 pixels) { viewport_ = pixels; }

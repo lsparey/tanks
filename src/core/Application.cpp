@@ -278,17 +278,30 @@ glm::vec2 haltonJitter(uint32_t frameIndex) {
 
 }  // namespace
 
-Application::Application(std::optional<ScreenshotRequest> screenshotRequest, bool performanceReporting,
-                         std::optional<uint32_t> worldSeed, std::string referenceView,
-                         bool originalTankModel, bool animateTracks, bool weaponPreview,
-                         bool valleyTerrain, uint32_t terrainAttempts, MacroTerrain::Landform landform, int terrainResolution, int refinementPasses, bool showTerrainMenu,
-                         bool matchEnabled, OpponentAI::Difficulty aiDifficulty, bool fullScreen)
-    : worldSeed_(worldSeed ? *worldSeed : std::random_device{}()),
+GameSession::~GameSession() {
+    if (!window) return;
+    glfwDestroyWindow(window);
+    glfwTerminate();
+}
+
+Application::Application(GameSession& session, std::optional<ScreenshotRequest> screenshotRequest, bool performanceReporting,
+                         std::string referenceView, bool originalTankModel, bool animateTracks, bool weaponPreview,
+                         uint32_t terrainAttempts, bool fullScreen)
+    : session_(session), worldSeed_(session.setup.seed),
       referenceView_(std::move(referenceView)), performanceReporting_(performanceReporting),
       screenshotRequest_(std::move(screenshotRequest)) {
     startFullScreen_ = fullScreen;
+    windowedPlace_ = session.windowedPlace;
+    inputDevice_ = session.inputDevice;
+    score_ = session.score;
     try {
-        initialize(originalTankModel, animateTracks, weaponPreview, valleyTerrain, terrainAttempts, landform, terrainResolution, refinementPasses, showTerrainMenu, matchEnabled, aiDifficulty);
+        initialize(originalTankModel, animateTracks, weaponPreview, terrainAttempts);
+    } catch (const std::exception& e) {
+        const bool refused = makingMap_ && !glfwWindowShouldClose(window_);
+        const std::string why = e.what();
+        cleanup();
+        if (refused) throw MapRefused(why);
+        throw;
     } catch (...) {
         cleanup();
         throw;
@@ -313,9 +326,7 @@ std::pair<TerrainPlayability::Spawn, TerrainPlayability::Spawn> Application::cho
     return {*navigation.spawn, *opponentSpawn};
 }
 
-void Application::initialize(bool originalTankModel, bool animateTracks, bool weaponPreview,
-                             bool valleyTerrain, uint32_t terrainAttempts, MacroTerrain::Landform landform, int terrainResolution, int refinementPasses, bool showTerrainMenu,
-                             bool matchEnabled, OpponentAI::Difficulty aiDifficulty) {
+void Application::initialize(bool originalTankModel, bool animateTracks, bool weaponPreview, uint32_t terrainAttempts) {
     loadingStart_ = std::chrono::steady_clock::now();
     weaponPreview_ = weaponPreview;
     initWindow();
@@ -397,20 +408,29 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
         tonemapPass_->updateSourceDescriptor(i, taaHistory_->imageView(i), taaHistory_->sampler());
         bloomPass_->updateSourceDescriptor(i, taaHistory_->imageView(i), taaHistory_->sampler());
     }
-    if (showTerrainMenu) {
-        if (!selectTerrain(valleyTerrain, landform, terrainResolution, refinementPasses, matchEnabled, aiDifficulty)) return;
+    if (session_.setup.showMenu) {
+        if (!selectTerrain(session_.setup)) return;
+        session_.setup.showMenu = false;
         // Time spent choosing settings is not loading time.
         loadingStart_ = std::chrono::steady_clock::now();
     }
+    const GameSetup setup = session_.setup;
+    const bool valleyTerrain = setup.valleyTerrain, matchEnabled = setup.match;
+    const MacroTerrain::Landform landform = setup.landform;
+    const int terrainResolution = setup.terrainResolution, refinementPasses = setup.refinementPasses;
     // Either the menu's MATCH MODE/DIFFICULTY choice (above) or, with no
     // menu, the CLI --match/--ai-difficulty flags passed straight through
     // from main.cpp -- exactly one assignment point each, so nothing can
     // silently overwrite the other (see matchEnabled_'s own comment for why
     // this used to be a footgun).
     matchEnabled_ = matchEnabled;
-    twoPlayer_ = twoPlayer_ && matchEnabled_;
-    if (twoPlayer_) handOver_.start(firstMover_);
-    aiDifficulty_ = {aiDifficulty, aiDifficulty};
+    twoPlayer_ = setup.twoPlayer && matchEnabled_;
+    if (twoPlayer_) {
+        firstMover_ = setup.firstMover;
+        matchState_ = MatchState(MatchState::kDefaultFuelCapacity, MatchState::kDefaultFuelCapacity, firstMover_);
+        handOver_.start(firstMover_);
+    }
+    aiDifficulty_ = {setup.difficulty, setup.difficulty};
     std::cout << "World seed: " << worldSeed_ << '\n';
     using Stage = LoadingScreen::Stage;
     std::string summary = valleyTerrain ? "ADVANCED TERRAIN - " : "ORIGINAL TERRAIN - ";
@@ -449,6 +469,7 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
                                     gameFile(originalTankModel ? "/assets/models/tank.x"
                                                                : "/assets/models/challenger2.obj"), animateTracks);
     showLoading(Stage::Terrain, 0.0f, "SHAPING THE HILLS AND VALLEYS");
+    makingMap_ = true;
     TerrainGenerator::Settings terrainSettings;
     terrainSettings.seed = worldSeed_;
     if (valleyTerrain) terrainSettings = TerrainRuntime::recipe(worldSeed_, tank_->hullWidth(), tank_->hullLength(), landform, terrainResolution, refinementPasses, tank_->height());
@@ -1046,6 +1067,7 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
         double area = terrain_->state().verifyObstacles(allObstacles);
         std::cout << "Scenery route verified: " << area << " m2 connected; " << trees_.size() << " trees\n";
     }
+    makingMap_ = false;
     std::cout << "Scenery placement/verification: " << std::chrono::duration<double, std::milli>(
         std::chrono::steady_clock::now() - placementStart).count() << " ms\n";
     showLoading(Stage::Lighting, 0.0f, "PREPARING LIGHT AND SHADOWS");
@@ -1309,14 +1331,29 @@ void Application::cleanup() noexcept {
     swapchain_.reset();
     context_.reset();
 
+    // The window is the session's, perhaps for the next game.
     if (window_) {
-        glfwDestroyWindow(window_);
+        glfwSetKeyCallback(window_, nullptr);
+        glfwSetCharCallback(window_, nullptr);
+        glfwSetFramebufferSizeCallback(window_, nullptr);
+        glfwSetWindowUserPointer(window_, nullptr);
         window_ = nullptr;
-        glfwTerminate();
     }
 }
 
 void Application::initWindow() {
+    if (!session_.window) openWindow();
+    window_ = session_.window;
+    glfwSetInputMode(window_, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+    glfwSetWindowUserPointer(window_, this);
+    glfwSetFramebufferSizeCallback(window_, framebufferResizeCallback);
+    glfwSetKeyCallback(window_, keyCallback);
+    int width, height;
+    glfwGetFramebufferSize(window_, &width, &height);
+    std::cout << (glfwGetWindowMonitor(window_) ? "Full screen " : "Window ") << width << 'x' << height << " (Alt+Enter switches)\n";
+}
+
+void Application::openWindow() {
     if (!glfwInit()) throw std::runtime_error("GLFW initialization failed");
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
     GLFWmonitor* screen = startFullScreen_ ? glfwGetPrimaryMonitor() : nullptr;
@@ -1333,12 +1370,7 @@ void Application::initWindow() {
         glfwTerminate();
         throw std::runtime_error("GLFW window creation failed");
     }
-    glfwSetWindowUserPointer(window_, this);
-    glfwSetFramebufferSizeCallback(window_, framebufferResizeCallback);
-    glfwSetKeyCallback(window_, keyCallback);
-    int width, height;
-    glfwGetFramebufferSize(window_, &width, &height);
-    std::cout << (glfwGetWindowMonitor(window_) ? "Full screen " : "Window ") << width << 'x' << height << " (Alt+Enter switches)\n";
+    session_.window = window_;
 }
 
 void Application::keyCallback(GLFWwindow* window, int key, int, int action, int mods) {
@@ -1454,7 +1486,7 @@ void Application::advanceTreeLodBenchmark() {
 void Application::mainLoop() {
     fpsWindowStart_ = glfwGetTime();
     fpsWindowFrames_ = 0;
-    while (!glfwWindowShouldClose(window_)) {
+    while (!glfwWindowShouldClose(window_) && !session_.playOn) {
         const auto frameStart = FrameProfiler::Clock::now();
         performanceSample_ = {};
         performanceFrameValid_ = false;
@@ -1737,15 +1769,15 @@ void Application::mainLoop() {
         prevFireDown_ = fireDown;
         }
 
-        // Restart (see PLAN.md's "Match flow and deterministic replay"):
-        // only reachable once the match has actually ended, checked
-        // unconditionally of matchPreview_ (interactive restart is
-        // meaningful either way, even if a preview run wouldn't normally
-        // have a real key press to receive).
-        bool restartKeyDown = glfwGetKey(window_, GLFW_KEY_N) == GLFW_PRESS;
-        if (((restartKeyDown && !prevRestartKeyDown_) || gamepad_.pressed(Gamepad::A)) && !pauseMenuOpen_ && matchEnabled_ && hasOpponent_ && matchState_.isGameOver())
-            restartMatch();
-        prevRestartKeyDown_ = restartKeyDown;
+        // Once a match is over: another on a new map, or the start menu first. Computer trials
+        // stay on their map (see restartMatch).
+        const bool againKey = glfwGetKey(window_, GLFW_KEY_N) == GLFW_PRESS, changeKey = glfwGetKey(window_, GLFW_KEY_M) == GLFW_PRESS;
+        if (!pauseMenuOpen_ && matchEnabled_ && hasOpponent_ && matchState_.isGameOver()) {
+            if ((againKey && !prevAgainKeyDown_) || gamepad_.pressed(Gamepad::A)) playAnother(false);
+            else if ((changeKey && !prevChangeKeyDown_) || gamepad_.pressed(Gamepad::X)) playAnother(true);
+        }
+        prevAgainKeyDown_ = againKey;
+        prevChangeKeyDown_ = changeKey;
 
         updateTrackMarks(deltaTime);
 
@@ -2013,6 +2045,7 @@ void Application::activatePauseMenuItem(int item) {
         case PauseMenu::ItemControls: open(PauseMenu::Page::Controls); return;
         case PauseMenu::ItemGraphics: open(PauseMenu::Page::Graphics); return;
         case PauseMenu::ItemHelp: open(PauseMenu::Page::Help); return;
+        case PauseMenu::ItemNewGame: playAnother(true); return;
         case PauseMenu::ItemQuit: glfwSetWindowShouldClose(window_, GLFW_TRUE); return;
         case PauseMenu::ItemBack: open(PauseMenu::Page::Root); return;
         default: break;
@@ -3416,12 +3449,20 @@ void Application::updateHandOver(bool wasPaused, float deltaTime) {
     if (wasCovered && !handOver_.covered()) lastHit_ = {};  // the curtain has told them
 }
 
+void Application::playAnother(bool changeSettings) {
+    GameSetup& next = session_.setup;
+    next.showMenu = changeSettings;
+    next.seed = std::random_device{}();
+    // Two players take it in turns to go first.
+    if (matchState_.isGameOver()) next.firstMover = firstMover_ == CombatantId::Player ? CombatantId::Opponent : CombatantId::Player;
+    session_.windowedPlace = windowedPlace_;
+    session_.inputDevice = inputDevice_;
+    session_.score = score_;
+    session_.playOn = true;
+}
+
 void Application::restartMatch() {
-    if (twoPlayer_) {
-        firstMover_ = firstMover_ == CombatantId::Player ? CombatantId::Opponent : CombatantId::Player;
-        handOver_.start(firstMover_);
-        cameraMode_ = CameraMode::HullFollow;
-    }
+    if (twoPlayer_) handOver_.start(firstMover_);
     matchState_ = MatchState(MatchState::kDefaultFuelCapacity, MatchState::kDefaultFuelCapacity, firstMover_);
     tank_->placeAt(playerSpawnPosition_, playerSpawnForward_, *terrain_);
     if (hasOpponent_) opponentTank_->placeAt(opponentSpawnPosition_, opponentSpawnForward_, *terrain_);

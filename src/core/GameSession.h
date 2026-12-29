@@ -1,0 +1,49 @@
+#pragma once
+
+#include <cstdint>
+#include <stdexcept>
+
+#include <glm/glm.hpp>
+
+#include "../scene/MacroTerrain.h"
+#include "../scene/MatchState.h"
+#include "../scene/OpponentAI.h"
+#include "InputDevice.h"
+#include "MatchScore.h"
+
+struct GLFWwindow;
+
+// What to play: from the start menu, or the command line. These are the choices the menu opens on.
+struct GameSetup {
+    bool showMenu = false;  // let the player change the rest first
+    uint32_t seed = 0;
+    bool valleyTerrain = false;
+    MacroTerrain::Landform landform = MacroTerrain::Landform::Mixed;
+    int terrainResolution = 257;
+    int refinementPasses = 0;
+    bool match = true;
+    bool twoPlayer = false;
+    OpponentAI::Difficulty difficulty = OpponentAI::kMedium;
+    CombatantId firstMover = CombatantId::Player;  // with two players
+};
+
+// What outlives one map. Each game is a new Application, so that nothing is left over from the
+// last, but they share a window: closing it would lose full screen and the player's attention.
+struct GameSession {
+    GameSetup setup;
+    bool playOn = false;  // the last game ended by asking for another
+    GLFWwindow* window = nullptr;
+    glm::ivec4 windowedPlace{0};
+    InputDevice inputDevice = InputDevice::Keyboard;
+    MatchScore score;
+
+    GameSession() = default;
+    ~GameSession();  // closes the window
+    GameSession(const GameSession&) = delete;
+    GameSession& operator=(const GameSession&) = delete;
+};
+
+// This seed makes no playable map. Another one will.
+struct MapRefused : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};

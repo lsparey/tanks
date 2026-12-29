@@ -9,9 +9,7 @@
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 
-bool Application::selectTerrain(bool& valleyTerrain, MacroTerrain::Landform& landform,
-                                int& terrainResolution, int& refinementPasses, bool& matchEnabled,
-                                OpponentAI::Difficulty& aiDifficulty) {
+bool Application::selectTerrain(GameSetup& setup) {
     using namespace TerrainMenuScreen;
     constexpr float width = kWidth, height = kHeight;
     struct Mode { int erosion, passes; };
@@ -31,14 +29,20 @@ bool Application::selectTerrain(bool& valleyTerrain, MacroTerrain::Landform& lan
     constexpr OpponentAI::Difficulty difficulties[] = {OpponentAI::kEasy, OpponentAI::kMedium, OpponentAI::kHard};
     constexpr int kControlCount = ItemCount;
     const auto& controls = TerrainMenuScreen::controls();
-    // The menu opens on the fast/original terrain (no erosion simulation,
-    // near-instant load), 1v1 Match and Medium difficulty, regardless of
-    // the CLI flags (which only automation runs set anyway). Advanced
-    // terrain, freeroam and the other difficulties are each one click away.
-    int selected = 0, focus = ItemStart, form = 0, game = ItemMatch, difficultySelected = 1;
+    // Opens on what was played last, or GameSetup's own choices the first time.
+    int selected = setup.valleyTerrain ? ItemAdvanced : ItemOriginal, focus = ItemStart;
+    int form = int(std::find(std::begin(forms), std::end(forms), setup.landform) - std::begin(forms)) % 6;
+    int game = !setup.match ? ItemFreeroam : setup.twoPlayer ? ItemTwoPlayer : ItemMatch;
+    int difficultySelected = 1;
+    for (int i = 0; i < 3; ++i) if (std::string_view(difficulties[i].name) == setup.difficulty.name) difficultySelected = i;
     std::string seed = std::to_string(worldSeed_);
-    bool selectSeed = false, mouseWasDown = false;
+    bool selectSeed = false;
+    // The key, button or click that asked for this menu may still be down, and is not for it.
+    glfwPollEvents();
+    bool mouseWasDown = glfwGetMouseButton(window_, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
     std::array<bool, GLFW_KEY_LAST + 1> keys{};
+    for (int i = GLFW_KEY_SPACE; i <= GLFW_KEY_LAST; ++i) keys[i] = glfwGetKey(window_, i) == GLFW_PRESS;
+    updateGamepad(0.0f);
     auto key = [&](int code) { return glfwGetKey(window_, code) == GLFW_PRESS && !keys[code]; };
     glfwSetCharCallback(window_, [](GLFWwindow* window, unsigned int c) {
         if (c >= '0' && c <= '9')
@@ -116,14 +120,14 @@ bool Application::selectTerrain(bool& valleyTerrain, MacroTerrain::Landform& lan
         bool validSeed = parsed.ec == std::errc{} && parsed.ptr == seed.data() + seed.size();
         if (activated == ItemQuit) { glfwSetWindowShouldClose(window_, GLFW_TRUE); break; }
         if (activated == ItemStart && validSeed) {
-            valleyTerrain = selected != 0;
-            terrainResolution = modes[selected].erosion;
-            refinementPasses = modes[selected].passes;
-            landform = forms[form];
-            worldSeed_ = parsedSeed;
-            matchEnabled = game != ItemFreeroam;
-            twoPlayer_ = game == ItemTwoPlayer;
-            aiDifficulty = difficulties[difficultySelected];
+            setup.valleyTerrain = selected != 0;
+            setup.terrainResolution = modes[selected].erosion;
+            setup.refinementPasses = modes[selected].passes;
+            setup.landform = forms[form];
+            setup.seed = worldSeed_ = parsedSeed;
+            setup.match = game != ItemFreeroam;
+            setup.twoPlayer = game == ItemTwoPlayer;
+            setup.difficulty = difficulties[difficultySelected];
             glfwSetCharCallback(window_, nullptr);
             return true;
         }

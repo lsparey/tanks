@@ -36,7 +36,7 @@ struct Graphics {
 
 // Item ids reported by layout(). Graphics rows are ItemGraphicsRow +
 // int(GraphicsRow).
-enum Item : int { ItemControls, ItemGraphics, ItemHelp, ItemQuit, ItemBack, ItemGraphicsRow };
+enum Item : int { ItemControls, ItemGraphics, ItemHelp, ItemNewGame, ItemQuit, ItemBack, ItemGraphicsRow };
 
 struct State {
     Page page = Page::Root;

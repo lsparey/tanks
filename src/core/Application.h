@@ -13,6 +13,7 @@
 
 #include <vector>
 
+#include "GameSession.h"
 #include "FrameProfiler.h"
 #include "PauseMenu.h"
 
@@ -89,16 +90,14 @@ public:
         bool exitAfter = true;
     };
 
-    explicit Application(std::optional<ScreenshotRequest> screenshotRequest = std::nullopt,
+    // Plays session.setup, which the start menu may change first. Opens the session's window if
+    // it has none. Throws MapRefused when the seed makes no playable map.
+    explicit Application(GameSession& session,
+                         std::optional<ScreenshotRequest> screenshotRequest = std::nullopt,
                          bool performanceReporting = false,
-                         std::optional<uint32_t> worldSeed = std::nullopt,
                          std::string referenceView = {}, bool originalTankModel = false,
                          bool animateTracks = true, bool weaponPreview = false,
-                         bool valleyTerrain = false, uint32_t terrainAttempts = 1,
-                         MacroTerrain::Landform landform = MacroTerrain::Landform::Mixed,
-                         int terrainResolution = 257, int refinementPasses = 0, bool showTerrainMenu = false,
-                         bool matchEnabled = false, OpponentAI::Difficulty aiDifficulty = OpponentAI::kMedium,
-                         bool fullScreen = false);
+                         uint32_t terrainAttempts = 1, bool fullScreen = false);
     ~Application();
 
     Application(const Application&) = delete;
@@ -124,6 +123,8 @@ public:
     // Starts with `start`: the saved choices, changed by any command-line options. Later
     // choices are added to `saved` and written to savedTo; an empty path saves nothing.
     void useGraphics(const PauseMenu::Graphics& start, const PauseMenu::Graphics& saved, std::filesystem::path savedTo);
+    PauseMenu::Graphics chosenGraphics() const;
+    const PauseMenu::Graphics& savedGraphics() const { return savedGraphics_; }
     // Carries on counting from the score in this file. Without one, only this run counts.
     void keepScore(std::filesystem::path file);
     // The GI pipeline variants only do anything in the ray-traced tree
@@ -140,7 +141,6 @@ public:
     void setMatchPreview(bool enabled) { matchPreview_ = enabled; }
     // Two people taking turns at this screen, in place of the computer. The start menu can
     // choose this too.
-    void playTwoPlayer() { twoPlayer_ = true, handOver_.start(firstMover_); }
     void setMatchTrial(int matches, OpponentAI::Difficulty player) {
         trial_.matches = matches;
         aiDifficulty_[static_cast<size_t>(CombatantId::Player)] = player;
@@ -161,13 +161,8 @@ private:
         Free,
     };
 
-    void initialize(bool originalTankModel, bool animateTracks, bool weaponPreview,
-                    bool valleyTerrain, uint32_t terrainAttempts, MacroTerrain::Landform landform,
-                    int terrainResolution, int refinementPasses, bool showTerrainMenu, bool matchEnabled,
-                    OpponentAI::Difficulty aiDifficulty);
-    bool selectTerrain(bool& valleyTerrain, MacroTerrain::Landform& landform,
-                       int& terrainResolution, int& refinementPasses, bool& matchEnabled,
-                       OpponentAI::Difficulty& aiDifficulty);
+    void initialize(bool originalTankModel, bool animateTracks, bool weaponPreview, uint32_t terrainAttempts);
+    bool selectTerrain(GameSetup& setup);  // the start menu; false to quit
     // Player/opponent spawn pair for an accepted playability result: tries
     // TerrainPlayability::randomSpawnPair first (seeded from worldSeed_) so
     // spawns vary between matches instead of always landing at the same
@@ -180,6 +175,7 @@ private:
         const TerrainPlayability::Result& navigation, const TerrainSurface& ground);
     std::string menuTextInput_;
     void initWindow();
+    void openWindow();
     void cleanup() noexcept;
     void mainLoop();
     void drawFrame();
@@ -189,6 +185,8 @@ private:
     static void framebufferResizeCallback(GLFWwindow* window, int width, int height);
 
     GLFWwindow* window_ = nullptr;
+    GameSession& session_;
+    bool makingMap_ = false;  // a failure now is this seed's
     uint32_t worldSeed_ = 0;
     std::string referenceView_;
     glm::vec3 waterReferenceTarget_{0.0f};
@@ -256,7 +254,6 @@ private:
     // Renderer/audio option toggles shared by the F-keys and the pause
     // menu's Graphics page, so both paths do exactly the same bookkeeping
     // (history resets, profiler restarts).
-    PauseMenu::Graphics chosenGraphics() const;
     void rememberDisplay();
     void saveGraphics();
     PauseMenu::Graphics savedGraphics_;
@@ -535,7 +532,7 @@ private:
     std::array<Sighting, 2> sightings_;  // by CombatantId: what that side knows of the other's tank
     float opponentUnseenSeconds_ = 1e3f;
     bool matchEnabled_ = false;
-    bool prevRestartKeyDown_ = false;
+    bool prevAgainKeyDown_ = false, prevChangeKeyDown_ = false;
     // frameCounter_ this match (re)started on -- drives the brief
     // "MATCH START" HUD banner; see restartMatch().
     uint32_t matchStartFrame_ = 0;
@@ -571,11 +568,19 @@ private:
     // How far a computer player has got with its turn; see OpponentTurn.cpp.
     struct AiTurnState {
         enum class Stage { Begin, Choose, Drive, Aim, Done } stage = Stage::Begin;
-        struct Candidate { glm::vec2 at; std::optional<PowerUpType> crate; };
+        struct Candidate {
+            glm::vec2 at;
+            std::optional<PowerUpType> crate;
+            std::optional<glm::vec2> via;  // round something in the way
+        };
         std::vector<Candidate> candidates;  // where it could go
         size_t judged = 0;                  // how many have been scored
         float bestScore = 0.0f;
+        float bestSpot = -1e9f;              // likewise, leaving out crates
         glm::vec2 moveTarget{0.0f};         // the best so far, then where it is going
+        std::optional<glm::vec2> via;       // passing here first
+        std::optional<glm::vec2> fetching;  // the crate it is going for
+        bool backwards = false;             // for a spot close behind it, keeping its front to the target
         int moves = 0;
         bool retreating = false;            // it has fired, and is getting out of sight
         float movementSeconds = 0.0f, stationarySeconds = 0.0f;
@@ -776,6 +781,8 @@ private:
     bool keepChoosing(const Tank& self, CombatantId selfId);  // false once it has chosen
     float spreadFor(CombatantId selfId) const;
     Tank::Controls driveTowards(const Tank& self, AiTurnState& turn, float deltaTime);
+    // Stops rolling, then turns to `yaw`. Nothing left to do: no controls.
+    static Tank::Controls stopFacing(const Tank& self, float yaw);
     // Plans one part of the shot; true after the last. All in one frame would be a visible hitch.
     static constexpr int kPlanParts = 4;
     bool planShot(const Tank& self, CombatantId selfId);
@@ -786,6 +793,8 @@ private:
     // (see PLAN.md's "Match flow and deterministic replay"). Only reachable
     // once matchState_.isGameOver(), via the N key in mainLoop.
     void restartMatch();
+    // Ends this game for another on a new map, by way of the start menu to change settings.
+    void playAnother(bool changeSettings);
     // Player call site is fireProjectile(*tank_, CombatantId::Player);
     // opponent AI calls fireProjectile(*opponentTank_, CombatantId::Opponent).
     void fireProjectile(Tank& firingTank, CombatantId firer);

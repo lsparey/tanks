@@ -268,7 +268,7 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
             if (!tracks.empty()) c.centered(tracks,w/2,top+30,small,accent);
         }
         if (s.showMatchStartBanner) banner(c,"MATCH START",s.scoreText,"");
-        else if (s.showMatchOverBanner) banner(c,s.matchOverText,s.scoreText,std::string(names.restart)+"  PLAY AGAIN");
+        else if (s.showMatchOverBanner) banner(c,s.matchOverText,s.scoreText,std::string(names.restart)+"  PLAY AGAIN     "+names.change+"  CHANGE LEVEL OR PLAYERS");
     } else if (!s.targets.empty()) {
         const size_t remaining=std::count_if(s.targets.begin(),s.targets.end(),[](const Box& b){return b.alive;});
         const std::string count=remaining==0 ? "ALL CRATES DESTROYED"

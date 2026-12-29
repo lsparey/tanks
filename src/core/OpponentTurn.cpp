@@ -122,9 +122,12 @@ void Application::beginChoosing(const Tank& self, CombatantId selfId) {
     turn.candidates.clear();
     turn.judged = 0;
     turn.bestScore = -1e9f;
+    turn.bestSpot = -1e9f;
     const glm::vec2 here(self.position().x, self.position().z);
     turn.moveTarget = here;
-    turn.candidates.push_back({here, {}});
+    turn.via.reset();
+    turn.fetching.reset();
+    turn.candidates.push_back({here, {}, {}});
     const glm::vec3 believed = believedTarget(selfId).position;
     const glm::vec2 target(believed.x, believed.z);
     // Turning costs fuel as well as driving, and some is worth keeping to get away with.
@@ -138,14 +141,44 @@ void Application::beginChoosing(const Tank& self, CombatantId selfId) {
         for (int i = 0; i < kDirections; ++i) {
             const float angle = kTwoPi * (static_cast<float>(i) + (ring > 10.0f ? 0.5f : 0.0f)) / kDirections;
             const glm::vec2 at = here + ring * glm::vec2(std::sin(angle), std::cos(angle));
-            if (glm::length(at - target) >= kNearestToTarget && clearDrive(here, at, clearance)) turn.candidates.push_back({at, {}});
+            if (glm::length(at - target) >= kNearestToTarget && clearDrive(here, at, clearance)) turn.candidates.push_back({at, {}, {}});
         }
     }
-    if (turn.retreating) return;
+    // Last, so that they are weighed against the best spot. After firing there is only time
+    // for one close by, which is well worth it for another shell.
+    const float crateReach = turn.retreating ? std::min(fuel - 2.0f, 14.0f) : fuel - 3.0f;
+    // Touching one with the nose collects it, so it can be right beside a tree.
+    const auto reachable = [&](glm::vec2 from, glm::vec2 crate, float size) {
+        const glm::vec2 way = crate - from;
+        const float distance = glm::length(way), nose = size * 0.5f + self.hullCapsule().radius;
+        return clearDrive(from, distance > nose ? from + way * ((distance - nose) / distance) : from, clearance);
+    };
     for (const auto& box : boxes_) {
-        const glm::vec2 at(box.position.x, box.position.z);
-        if (box.alive && glm::length(at - here) <= reach && glm::length(at - target) >= kNearestToTarget && clearDrive(here, at, clearance))
-            turn.candidates.push_back({at, box.powerUp});
+        const glm::vec2 at(box.position.x, box.position.z), way = at - here;
+        const float distance = glm::length(way);
+        if (!box.alive || distance > crateReach || glm::length(at - target) < kNearestToTarget) continue;
+        if (reachable(here, at, box.size)) {
+            turn.candidates.push_back({at, box.powerUp, {}});
+            continue;
+        }
+        if (turn.retreating || distance < 1.0f) continue;
+        // Round whatever is in the way, or in from another side: the shortest that is clear.
+        const glm::vec2 aside = glm::vec2(-way.y, way.x) / distance;
+        std::vector<glm::vec2> ways;
+        for (float offset : {5.0f, -5.0f, 9.0f, -9.0f}) ways.push_back(here + way * 0.5f + aside * offset);
+        for (int i = 0; i < 8; ++i) {
+            const float angle = kTwoPi * static_cast<float>(i) / 8.0f;
+            ways.push_back(at + 8.0f * glm::vec2(std::sin(angle), std::cos(angle)));
+        }
+        std::optional<glm::vec2> best;
+        float shortest = crateReach;
+        for (const glm::vec2 via : ways) {
+            const float drive = glm::length(via - here) + glm::length(at - via);
+            if (drive > shortest || !clearDrive(here, via, clearance) || !reachable(via, at, box.size)) continue;
+            best = via;
+            shortest = drive;
+        }
+        if (best) turn.candidates.push_back({at, box.powerUp, best});
     }
 }
 
@@ -169,18 +202,30 @@ bool Application::keepChoosing(const Tank& self, CombatantId selfId) {
         ArmourHit::Hull there = me;
         there.position = {candidate.at.x, terrain_->heightAt(candidate.at.x, candidate.at.y), candidate.at.y};
         OpponentAI::Spot spot;
-        spot.drive = glm::length(candidate.at - here);
+        spot.drive = candidate.via ? glm::length(*candidate.via - here) + glm::length(candidate.at - *candidate.via)
+                                   : glm::length(candidate.at - here);
         spot.targetDistance = glm::length(candidate.at - glm::vec2(target.position.x, target.position.z));
-        spot.crate = candidate.crate;
         spot.hidden = !clearLine(target, there);
         float score;
         if (turn.retreating) {
             score = (spot.hidden ? 1.0f : 0.0f) - 0.02f * spot.drive;
+            if (candidate.crate == PowerUpType::ExtraShell) score += 1.5f;
+            else if (candidate.crate && candidate.crate != PowerUpType::AimAssist) score += 0.5f;
         } else {
             spot.shotDamage = planTacticalShot(candidate.at, there.position.y + muzzleUp, muzzleReach, target, selfId, {}).damage;
             score = OpponentAI::scoreSpot(spot, difficulty, spread, inView) + opinion(powerUpRng_);
+            if (candidate.crate)
+                score = OpponentAI::scoreCrate(*candidate.crate, score, turn.bestSpot, spot.drive,
+                                               matchState_.combatant(selfId).fuelRemaining - spot.drive - 4.0f);
         }
-        if (score > turn.bestScore) turn.bestScore = score, turn.moveTarget = candidate.at;
+        // Crates are weighed against this alone, or each would borrow the worth of the one before.
+        if (!candidate.crate) turn.bestSpot = std::max(turn.bestSpot, score);
+        if (score <= turn.bestScore) continue;
+        turn.bestScore = score;
+        turn.moveTarget = candidate.at;
+        turn.via = candidate.via;
+        turn.fetching.reset();
+        if (candidate.crate) turn.fetching = candidate.at;
     }
     return turn.judged < turn.candidates.size();
 }
@@ -204,19 +249,38 @@ Tank::Controls Application::driveTowards(const Tank& self, AiTurnState& turn, fl
         controls.throttle = -1.0f;
         return controls;
     }
-    const glm::vec2 toTarget = turn.moveTarget - glm::vec2(self.position().x, self.position().z);
-    const float error = std::remainder(yawOf(toTarget) - yawOf({self.forward().x, self.forward().z}), kTwoPi);
-    // Turn on the spot until roughly facing it: driving a wide arc can circle for ever.
-    constexpr float kYawTolerance = 0.05f, kMaxYawErrorToThrottle = 0.6f;
-    if (std::abs(error) > kYawTolerance) controls.turn = error > 0.0f ? 1.0f : -1.0f;
-    controls.throttle = std::abs(error) <= kMaxYawErrorToThrottle ? 1.0f : 0.0f;
-    const bool moving = std::abs(self.signedSpeed()) > kStuckSpeed || controls.throttle == 0.0f;
+    const glm::vec2 here(self.position().x, self.position().z), next = turn.via.value_or(turn.moveTarget);
+    const glm::vec2 way = turn.backwards ? here - next : next - here;
+    const float error = std::remainder(yawOf(way) - yawOf({self.forward().x, self.forward().z}), kTwoPi);
+    const float speed = self.signedSpeed() * (turn.backwards ? -1.0f : 1.0f);  // the way it means to go
+    // Facing the wrong way, it stops and turns on the spot: turning while rolling makes wide
+    // arcs, and round a spot close by, circles that never reach it.
+    constexpr float kTurnFirst = 0.35f, kRolling = 0.6f, kSlowWithin = 7.0f;
+    controls.turn = glm::clamp(3.0f * error, -1.0f, 1.0f);
+    float forwards;
+    if (std::abs(error) > kTurnFirst) {
+        forwards = speed > kRolling ? -1.0f : 0.0f;
+        if (forwards < 0.0f) controls.turn = 0.0f;  // both tracks brake
+    } else {
+        forwards = (1.0f - 0.6f * std::abs(error) / kTurnFirst) * glm::clamp(glm::length(way) / kSlowWithin, 0.35f, 1.0f);
+    }
+    controls.throttle = turn.backwards ? -forwards : forwards;
+    const bool moving = std::abs(self.signedSpeed()) > kStuckSpeed || forwards <= 0.0f;
     turn.stationarySeconds = moving ? 0.0f : turn.stationarySeconds + deltaTime;
     if (turn.stationarySeconds >= kStuckSeconds) {
         turn.stationarySeconds = 0.0f;
         turn.backOffSeconds = kBackOffSeconds;
         turn.backOffTurn = std::uniform_real_distribution<float>(0.0f, 1.0f)(powerUpRng_) < 0.5f ? -1.0f : 1.0f;
     }
+    return controls;
+}
+
+Tank::Controls Application::stopFacing(const Tank& self, float yaw) {
+    Tank::Controls controls;
+    constexpr float kRolling = 0.4f, kFacing = 0.08f;
+    const float error = std::remainder(yaw - yawOf({self.forward().x, self.forward().z}), kTwoPi);
+    if (std::abs(self.signedSpeed()) > kRolling) controls.throttle = self.signedSpeed() > 0.0f ? -1.0f : 1.0f;
+    else if (std::abs(error) > kFacing) controls.turn = glm::clamp(3.0f * error, -1.0f, 1.0f);
     return controls;
 }
 
@@ -258,28 +322,34 @@ void Application::driveTankWithAI(Tank& self, const Tank& other, CombatantId sel
         turn.stage = Stage::Drive;
         turn.movementSeconds = turn.stationarySeconds = turn.backOffSeconds = 0.0f;
         ++turn.moves;
+        const glm::vec2 way = turn.via.value_or(turn.moveTarget) - here;
+        constexpr float kBehind = 2.0f, kFarthestBackwards = 15.0f;
+        turn.backwards = glm::length(way) < kFarthestBackwards && !turn.via &&
+                         std::abs(std::remainder(yawOf(way) - yawOf({self.forward().x, self.forward().z}), kTwoPi)) > kBehind;
     }
     if (turn.stage == Stage::Drive) {
         turn.movementSeconds += deltaTime;
         constexpr float kArrived = 2.0f, kMaxMovementSeconds = 25.0f, kMaxFacingSeconds = 6.0f;
-        const float left = glm::length(turn.moveTarget - here);
+        if (turn.via && glm::length(*turn.via - here) < kArrived) turn.via.reset();
+        // Reaching any part of a crate collects it, and another appears elsewhere.
+        const bool collected = turn.fetching && std::none_of(boxes_.begin(), boxes_.end(), [&](const Box& box) {
+            return box.alive && glm::distance(glm::vec2(box.position.x, box.position.z), *turn.fetching) < 0.1f; });
+        const bool there = collected || (!turn.via && glm::length(turn.moveTarget - here) <= kArrived);
         const ArmourHit::Hull target = believedTarget(selfId);
         // At its spot, turn the front armour to the target: its turn is next.
-        const float facing = std::remainder(yawOf(glm::vec2(target.position.x, target.position.z) - here) -
-                                            yawOf({self.forward().x, self.forward().z}), kTwoPi);
-        if (mayDrive && left > kArrived && turn.movementSeconds < kMaxMovementSeconds) {
+        const Tank::Controls settling = stopFacing(self, yawOf(glm::vec2(target.position.x, target.position.z) - here));
+        if (mayDrive && !there && turn.movementSeconds < kMaxMovementSeconds) {
             controls = driveTowards(self, turn, deltaTime);
-        } else if (mayDrive && std::abs(facing) > 0.08f && turn.movementSeconds < kMaxMovementSeconds + kMaxFacingSeconds) {
-            controls.turn = facing > 0.0f ? 1.0f : -1.0f;
+        } else if (mayDrive && !(collected && !turn.retreating) && (settling.throttle != 0.0f || settling.turn != 0.0f) &&
+                   turn.movementSeconds < kMaxMovementSeconds + kMaxFacingSeconds) {
+            controls = settling;
         } else if (turn.retreating) {
             turn.stage = Stage::Done;
         } else {
             turn.stage = Stage::Aim;
             // Fetching a crate leaves it somewhere chosen for the crate, not the shot.
-            constexpr float kFuelToMoveAgain = 20.0f;
-            const bool fetched = turn.judged > 0 && std::any_of(turn.candidates.begin(), turn.candidates.end(), [&](const auto& c) {
-                return c.crate && glm::length(c.at - turn.moveTarget) < 0.1f; });
-            if (fetched && me.fuelRemaining >= kFuelToMoveAgain && turn.moves < kMostMoves) turn.stage = Stage::Begin;
+            constexpr float kFuelToMoveAgain = 12.0f;
+            if (turn.fetching && me.fuelRemaining >= kFuelToMoveAgain && turn.moves < kMostMoves) turn.stage = Stage::Begin;
         }
     }
     if (turn.stage == Stage::Aim && myTurn) {

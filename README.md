@@ -301,8 +301,9 @@ settings, so results stay comparable.
 | `F12` | Save a PNG under `screenshots/` |
 | `T` / `G` | Raise / lower shot power |
 | `V` | Arm a held power-up (match) |
-| `N` | Restart a finished match |
-| `Esc` | Pause menu: controls, graphics, help and quit |
+| `N` | After a match: play again on a new map |
+| `M` | After a match: back to the start menu, to change level, players or map |
+| `Esc` | Pause menu: controls, graphics, help, new game and quit |
 
 An Xbox or PlayStation controller also works, and can be plugged in at any time. The
 on-screen hints name the buttons of whichever was used last.
@@ -319,7 +320,8 @@ on-screen hints name the buttons of whichever was used last.
 | `View` (Share) | Show/hide the in-game controls panel |
 | `Menu` (Options) | Pause menu |
 | D-pad or left stick, `A` (Cross), `B` (Circle) | Move, select and go back in menus |
-| `A` (Cross) | Restart a finished match |
+| `A` (Cross) | After a match: play again on a new map |
+| `X` (Square) | After a match: back to the start menu |
 
 In free-camera mode the sticks and bumpers move the camera instead of the tank.
 Unplugging the controller in use pauses the game. A seed can only be typed on the
@@ -351,9 +353,14 @@ controller), and says whether they were hit. They take it in turns to go first. 
 leave tracks, so either can be followed.
 
 The computer (`OpponentTurn.cpp`, judgement in `OpponentAI`) compares places it can reach by
-the shot from there, cover, crates and distance, plans a shot around the ground and trees, and
-corrects its aim while you stay put. Easy aims poorly and ignores cover; Medium and Hard use
+the shot from there, cover and distance, plans a shot around the ground and trees, and
+corrects its aim while you stay put. It fetches a crate it can reach first when that is worth
+the detour, then moves on if it has the fuel; it has no use for aim assist. Easy aims poorly and ignores cover; Medium and Hard use
 cover, and work out where you may have gone.
+
+Every game gets a new map. Each is a new `Application`, so nothing is left over from the last;
+the window, settings and score carry over in a `GameSession`. If a seed makes no playable map,
+another is tried, unless it was given with `--seed`.
 
 Matches won and lost against each level, and between two players, are kept in `score.txt` beside the settings (see
 [Settings](#settings)) and shown when a match starts and ends. Delete it to start again.

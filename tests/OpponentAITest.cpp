@@ -105,8 +105,14 @@ int main() {
         const Spot hidden = with([](Spot& s) { s.hidden = true; });
         require(score(hidden) > score(plain) && score(hidden, kEasy) == score(plain, kEasy), "Cover counts, except to Easy");
         require(score(plain, kMedium, false) > score(hidden, kMedium, false), "With its target lost, a view of the place is worth more");
-        require(score(with([](Spot& s) { s.crate = PowerUpType::ExtraShell; })) > score(plain), "A crate is worth fetching");
-        require(score(with([](Spot& s) { s.crate = PowerUpType::AimAssist; })) == score(plain), "But not one it cannot use");
+        // Crates: worth a detour, less so further away, and it goes on from there if it can.
+        const float best = 1.2f;
+        require(scoreCrate(PowerUpType::ExtraShell, 0, best, 8, 25) > best, "An extra shell close by is worth fetching first");
+        require(scoreCrate(PowerUpType::ExtraShell, 0, best, 8, 5) < scoreCrate(PowerUpType::ExtraShell, 0, best, 8, 25),
+                "Less so when that leaves it stranded without a shot");
+        require(scoreCrate(PowerUpType::IncreasedDamage, 0, best, 30, 25) < scoreCrate(PowerUpType::IncreasedDamage, 0, best, 5, 25),
+                "Or when it is far");
+        require(scoreCrate(PowerUpType::AimAssist, 1, best, 1, 25) < 0, "It never fetches one it cannot use");
     }
     // Names and numbers on the command line.
     {

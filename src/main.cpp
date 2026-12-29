@@ -1,3 +1,5 @@
+#include <random>
+#include <memory>
 #include <cstdlib>
 #include <cstring>
 #include <charconv>
@@ -232,19 +234,51 @@ int main(int argc, char** argv) {
             throw std::runtime_error("--tree-lod-benchmark cannot be combined with menu, weapon preview or screenshot capture");
         if (treeLodBenchmark && view.empty()) view = "trees";
         if (!view.empty() && !seed) seed = 7331;
-        Application app(parseScreenshotRequest(argc, argv), profile, seed, view, originalTankModel, animateTracks, weaponPreview, valleyTerrain, terrainAttempts,
-                        landform.value_or(MacroTerrain::Landform::Mixed), terrainResolution.value_or(257), *refinementPasses, showTerrainMenu,
-                        matchEnabled, aiDifficulty, *fullScreen);
-        app.useGraphics(graphics, saved, settingsFile);
-        if (remember) app.keepScore(MatchScore::file(isPackagedGame()));
-        app.setShadowPreview(shadowPreview,freezeWind);
-        app.setDrivePreview(drivePreview);
-        app.setMatchPreview(matchPreview);
-        if (twoPlayer && !showTerrainMenu) app.playTwoPlayer();
-        app.setMatchTrial(matchTrial, playerDifficulty.value_or(aiDifficulty));
-        if (treeLodMode) app.setTreeLodMode(*treeLodMode);
-        if (treeLodBenchmark) app.beginTreeLodBenchmark();
-        app.run();
+        GameSession session;
+        GameSetup& setup = session.setup;
+        setup.showMenu = showTerrainMenu;
+        setup.seed = seed.value_or(std::random_device{}());
+        // The menu opens on its own choices, whatever the other options say.
+        if (!showTerrainMenu) {
+            setup.valleyTerrain = valleyTerrain;
+            setup.landform = landform.value_or(setup.landform);
+            setup.terrainResolution = terrainResolution.value_or(setup.terrainResolution);
+            setup.refinementPasses = *refinementPasses;
+            setup.match = matchEnabled;
+            setup.twoPlayer = twoPlayer;
+            setup.difficulty = aiDifficulty;
+        }
+        // A few seeds make no playable map. One asked for by name has to be that one or nothing.
+        bool anySeed = showTerrainMenu || !seed;
+        do {
+            session.playOn = false;
+            std::unique_ptr<Application> app;
+            for (int tries = 1; !app; ++tries) {
+                try {
+                    app = std::make_unique<Application>(session, parseScreenshotRequest(argc, argv), profile, view, originalTankModel,
+                                                        animateTracks, weaponPreview, terrainAttempts, *fullScreen);
+                } catch (const MapRefused& e) {
+                    constexpr int kMostTries = 8;
+                    if (!anySeed || tries == kMostTries) throw;
+                    std::cerr << "Seed " << setup.seed << " makes no playable map (" << e.what() << "); trying another\n";
+                    setup.seed = std::random_device{}();
+                }
+            }
+            app->useGraphics(graphics, saved, settingsFile);
+            if (remember) app->keepScore(MatchScore::file(isPackagedGame()));
+            app->setShadowPreview(shadowPreview,freezeWind);
+            app->setDrivePreview(drivePreview);
+            app->setMatchPreview(matchPreview);
+            app->setMatchTrial(matchTrial, playerDifficulty.value_or(aiDifficulty));
+            if (treeLodMode) app->setTreeLodMode(*treeLodMode);
+            if (treeLodBenchmark) app->beginTreeLodBenchmark();
+            app->run();
+            // Another game carries on with whatever was changed in this one.
+            graphics = app->chosenGraphics();
+            saved = app->savedGraphics();
+            treeLodMode.reset();
+            anySeed = true;
+        } while (session.playOn);
     } catch (const std::exception& e) {
         std::cerr << "Fatal error: " << e.what() << std::endl;
 #ifdef _WIN32
