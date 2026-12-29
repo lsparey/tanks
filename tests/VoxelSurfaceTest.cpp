@@ -1,4 +1,5 @@
 #include "render/VoxelSurface.h"
+#include "scene/PowerUpShape.h"
 
 #include <algorithm>
 #include <array>
@@ -120,9 +121,29 @@ void sphereAndBranch() {
     require(high - low > 0.8f, "Thin branch collapsed during smoothing");
 }
 
+// The solid power-ups: upright, thick enough to be seen edge-on, and glowing.
+void powerUps() {
+    for (PowerUpType type : kAllPowerUpTypes) {
+        std::vector<Vertex> vertices;
+        std::vector<uint32_t> indices;
+        PowerUpShape::append(type, vertices, indices);
+        require(indices.size() > 1000 && indices.size() < 60000, "A power-up has a sensible amount of detail");
+        glm::vec3 low(9), high(-9);
+        for (const auto& v : vertices) {
+            low = glm::min(low, v.position);
+            high = glm::max(high, v.position);
+            require(std::abs(glm::length(v.normal) - 1.0f) < 0.01f, "Its surface can be lit");
+            require(std::abs(std::max({v.color.r, v.color.g, v.color.b}) - 1.0f) < 0.001f, "Its colour is full strength");
+        }
+        require(glm::length(glm::max(high, -low)) < 1.8f && high.x - low.x > 0.9f, "It fills its space");
+        require(high.z - low.z > 0.25f * (high.x - low.x), "It is thick enough to turn");
+    }
+}
+
 }  // namespace
 
 int main() {
     singleCell();
     sphereAndBranch();
+    powerUps();
 }

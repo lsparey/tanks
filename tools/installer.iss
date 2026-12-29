@@ -20,10 +20,11 @@ OutputBaseFilename=tanks-setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile=icon\tanks.ico
 UninstallDisplayIcon={app}\tanks.exe
 
 [Tasks]
-Name: desktopicon; Description: "Create a &desktop shortcut"; Flags: unchecked
+Name: desktopicon; Description: "Create a &desktop shortcut"
 
 [InstallDelete]
 ; Nothing from an older version is left to be picked up.

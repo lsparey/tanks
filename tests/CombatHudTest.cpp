@@ -213,11 +213,46 @@ int main() {
         require(count()>unknown+3,"Out of view, an outline");
     }
 
+    // A power-up just collected: every kind, wherever it is, at every size of window.
+    for (PowerUpType type : kAllPowerUpTypes)
+        for (glm::vec4 at : {glm::vec4(0,.3f,.5f,1),glm::vec4(9,-9,.5f,1),glm::vec4(0,0,.5f,-1)})
+            for (auto extent : {glm::vec2(640,480),glm::vec2(1280,720),glm::vec2(720,1280),glm::vec2(3840,2160)}) {
+                CombatHud::State plain, found;
+                hud.begin();
+                CombatHud::draw(hud,extent,plain);
+                const size_t without=hud.vertices().size();
+                for (bool named : {false,true}) {
+                    found.pickup=CombatHud::State::Pickup{type,at,named};
+                    hud.begin();
+                    CombatHud::draw(hud,extent,found);
+                    require((hud.vertices().size()>without)==(named && at.w>0),"A power-up is named once it is out, and only in front of the camera");
+                    require(hud.missingGlyphs()==0,"Its name can be written");
+                    for (auto& v : hud.vertices())
+                        require(std::abs(v.position.x)<=1.001f && std::abs(v.position.y)<=1.001f,"It stays in the viewport");
+                }
+            }
+
+    // Out of fuel, the display says what to do about it.
+    {
+        CombatHud::State stuck;
+        stuck.matchActive=true;
+        stuck.turnLabel="YOUR TURN";
+        hud.begin();
+        CombatHud::draw(hud,{1280,720},stuck);
+        const size_t before=hud.vertices().size();
+        stuck.mustFire=true;
+        hud.begin();
+        CombatHud::draw(hud,{1280,720},stuck);
+        require(hud.vertices().size()>before && hud.missingGlyphs()==0,"Out of fuel, the display says to fire");
+    }
+
     // Every hint also has a controller's wording. The panels here are the widest.
     for (auto device : {InputDevice::Keyboard,InputDevice::Xbox,InputDevice::PlayStation}) {
         CombatHud::State pad;
         pad.device=device;
         pad.help=true;
+        pad.mustFire=true;
+        pad.playerCombat.shellsRemaining=3;
         pad.inventoryText="MORE DAMAGE X2    BIGGER BLAST X2    AIM ASSIST X2 (ARMED)";
         for (bool match : {false,true}) {
             pad.matchActive=pad.showMatchOverBanner=match;

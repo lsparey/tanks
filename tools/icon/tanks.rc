@@ -1,0 +1,2 @@
+// The program's icon. GLFW also gives an icon of this name to the window.
+GLFW_ICON ICON "tanks.ico"

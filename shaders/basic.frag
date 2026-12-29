@@ -1504,6 +1504,15 @@ void main() {
 
     if (unlit > 0.5) {
         outColor = vec4(albedo, finalAlpha);
+        if (pc.materialType > 10.5) {
+            // A collected power-up shines by itself: shaded enough to look solid, and
+            // brightest round its edges.
+            vec3 n = normalize(fragNormal), v = normalize(frame.cameraPos.xyz - fragWorldPos);
+            float lit = 0.5 + 0.5 * dot(n, normalize(-frame.lightDir.xyz));
+            float rim = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 2.5);
+            float shine = pow(max(dot(reflect(-v, n), normalize(-frame.lightDir.xyz)), 0.0), 24.0);
+            outColor.rgb = albedo * (0.35 + 1.9 * lit * lit + 5.0 * rim) + vec3(1.2 * shine);
+        }
         outShadowHistory = vec4(1.0, 1.0, 50000.0, 0.0);
         outRayHistory = vec4(0.0);
         // Real reprojection velocity: this path covers both genuinely

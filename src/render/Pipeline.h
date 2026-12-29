@@ -239,7 +239,8 @@ public:
         float isDynamicObject = 0.0f;
         // Material-specific shading without another descriptor set. Values
         // must match basic.frag: 0 generic, 1 terrain, 2 foliage, 3 rock,
-        // 4 sky, 5 armour, 6 tracks, 7 barrel, 10 opaque bark.
+        // 4 sky, 5 armour, 6 tracks, 7 barrel, 10 opaque bark,
+        // 11 collected power-up (unlit; tankSurface is its motion).
         float materialType = 0.0f;
         // Nonzero selects instances[gl_InstanceIndex] in basic.vert
         // instead of model, allowing repeated static meshes to batch.

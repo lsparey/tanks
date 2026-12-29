@@ -58,6 +58,10 @@ void main() {
         outColor = vec4(fire(glow) * 1.6 * (1.0 - r * r) * soft * fragColourOpacity.a, 0.0);
         return;
     }
+    if (look == 3) {
+        outColor = vec4(fragColourOpacity.rgb * pow(1.0 - r, 2.0) * soft * fragColourOpacity.a, 0.0);
+        return;
+    }
     const vec2 at = fragPoint * (look == 1 ? 4.5 : 1.5) + vec2(seed * 3.7, seed * 1.9 - age * 0.8);
     const float cloud = billow(at);
     // Ragged from the start, and eaten away from its thin parts as it ages.

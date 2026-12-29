@@ -17,7 +17,7 @@ option(TANKS_BUILD_GAME "Build the Vulkan game and its renderer/gameplay tests" 
 find_package(glm CONFIG REQUIRED)
 find_package(Threads REQUIRED)
 
-add_library(combat_hud STATIC src/core/CombatHud.cpp src/core/PauseMenu.cpp src/core/LoadingScreen.cpp
+add_library(combat_hud STATIC src/core/CombatHud.cpp src/core/PowerUpIcon.cpp src/core/PauseMenu.cpp src/core/LoadingScreen.cpp
     src/core/TerrainMenuScreen.cpp src/render/HudGeometry.cpp
     src/scene/CrateTextureGenerator.cpp)
 target_include_directories(combat_hud PUBLIC src)
@@ -182,6 +182,7 @@ add_executable(tanks
     src/render/CragGeometry.cpp
     src/render/Countryside.cpp src/render/Buildings.cpp src/render/Hedgerows.cpp
     src/render/VoxelSurface.cpp
+    src/scene/PowerUpShape.cpp
     src/render/Pipeline.cpp
     src/render/GrassField.cpp
     src/render/HudRenderer.cpp
@@ -253,6 +254,13 @@ target_link_libraries(tanks PRIVATE
     # runtime rather than linking it.
     ${CMAKE_DL_LIBS}
 )
+
+if(WIN32)
+    target_sources(tanks PRIVATE tools/icon/tanks.rc)
+    set_source_files_properties(tools/icon/tanks.rc PROPERTIES
+        INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/tools/icon"
+        OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/tools/icon/tanks.ico")
+endif()
 
 include(cmake/CompileShaders.cmake)
 compile_shaders(tanks basic.vert basic.frag grass.vert tree_shadow.vert foliage_depth.vert foliage_depth.frag leaf_cutout.frag hud.vert hud.frag tonemap.vert tonemap.frag bloom.frag taa_blend.frag particle.vert particle.frag)
@@ -337,7 +345,8 @@ if(BUILD_TESTING)
     target_include_directories(tree_generator_test PRIVATE src)
     target_link_libraries(tree_generator_test PRIVATE glm::glm)
     add_test(NAME tree_generator COMMAND tree_generator_test)
-    add_executable(voxel_surface_test tests/VoxelSurfaceTest.cpp src/render/VoxelSurface.cpp)
+    add_executable(voxel_surface_test tests/VoxelSurfaceTest.cpp src/render/VoxelSurface.cpp
+        src/scene/PowerUpShape.cpp src/scene/CrateTextureGenerator.cpp)
     target_include_directories(voxel_surface_test PRIVATE src)
     target_link_libraries(voxel_surface_test PRIVATE glm::glm Vulkan::Vulkan)
     add_test(NAME voxel_surface COMMAND voxel_surface_test)

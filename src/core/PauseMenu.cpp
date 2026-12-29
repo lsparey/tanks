@@ -7,7 +7,7 @@
 #include <string>
 
 #include "HudCanvas.h"
-#include "../scene/CrateTextureGenerator.h"
+#include "PowerUpIcon.h"
 #include "../scene/PowerUp.h"
 
 namespace PauseMenu {
@@ -126,14 +126,14 @@ std::string graphicsValue(GraphicsRow row, const Graphics& g) {
     return "";
 }
 
-struct CrateHelp { PowerUpType type; const char* name; const char* effect; bool armed = false; };
+struct CrateHelp { PowerUpType type; const char* effect; bool armed = false; };
 constexpr CrateHelp kCrates[] = {
-    {PowerUpType::ExtraShell, "EXTRA SHELL", "ONE MORE SHOT THIS TURN. APPLIES ON PICKUP."},
-    {PowerUpType::IncreasedDamage, "MORE DAMAGE", "NEXT SHOT DEALS DOUBLE DAMAGE.", true},
-    {PowerUpType::LargerSplash, "BIGGER BLAST", "NEXT SHOT HAS A 1.5X BLAST RADIUS.", true},
-    {PowerUpType::AimAssist, "AIM ASSIST", "SHOWS THE PREDICTED SHOT PATH WHILE ARMED.", true},
-    {PowerUpType::TighterAccuracy, "TIGHTER ACCURACY", "PERMANENTLY REDUCES SHOT SCATTER."},
-    {PowerUpType::MoreFuel, "MORE FUEL", "10 FUEL NOW AND 10 MORE TANK CAPACITY. PERMANENT."},
+    {PowerUpType::ExtraShell, "ONE MORE SHOT THIS TURN. APPLIES ON PICKUP."},
+    {PowerUpType::IncreasedDamage, "NEXT SHOT DEALS DOUBLE DAMAGE.", true},
+    {PowerUpType::LargerSplash, "NEXT SHOT HAS A 1.5X BLAST RADIUS.", true},
+    {PowerUpType::AimAssist, "SHOWS THE PREDICTED SHOT PATH WHILE ARMED.", true},
+    {PowerUpType::TighterAccuracy, "PERMANENTLY REDUCES SHOT SCATTER."},
+    {PowerUpType::MoreFuel, "20 FUEL NOW AND 20 MORE TANK CAPACITY. PERMANENT."},
 };
 constexpr const char* kHowToPlay[] = {
     "TURN-BASED DUEL AGAINST ONE OPPONENT TANK.",
@@ -210,25 +210,6 @@ const char* pageTitle(Page page) {
     return "";
 }
 
-// The crate stencil, rasterised from the same signed-distance glyph the
-// crate texture is stamped with -- a grid of tiny quads with coverage-based
-// alpha, since the HUD pipeline draws flat colour only, no textures.
-void crateIcon(HudCanvas& c, float x, float y, float box, PowerUpType type) {
-    constexpr int kCells = 18;
-    const float cell = box / kCells, radius = box * .42f;
-    glm::vec3 paint = CrateTextureGenerator::iconPaint(type);
-    c.rect(x, y, box, box, glm::vec3(.42f, .31f, .18f));  // wood-toned backing
-    for (int j = 0; j < kCells; ++j) {
-        for (int i = 0; i < kCells; ++i) {
-            glm::vec2 centre(x + (i + .5f) * cell, y + (j + .5f) * cell);
-            glm::vec2 p = (centre - glm::vec2(x + box / 2, y + box / 2)) / radius;
-            float distancePx = CrateTextureGenerator::iconDistance(type, p) * radius;
-            float coverage = glm::clamp(.5f - distancePx / cell, 0.f, 1.f);
-            if (coverage > .02f) c.rect(x + i * cell, y + j * cell, cell, cell, paint, coverage);
-        }
-    }
-}
-
 }  // namespace
 
 std::span<const ControlLine> controlLines(InputDevice device) {
@@ -291,8 +272,10 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
             for (const char* line : kHowToPlay) { c.text(line, x, y + 3, small, white); y += kLineH; }
             y += 10;
             for (const auto& crate : kCrates) {
-                crateIcon(c, x, y + (kCrateRowH - kIconBox) / 2, kIconBox, crate.type);
-                c.text(crate.name, x + kIconBox + 14, y + 5, body, white);
+                const float top = y + (kCrateRowH - kIconBox) / 2;
+                c.rect(x, top, kIconBox, kIconBox, glm::vec3(.42f, .31f, .18f));  // wood
+                PowerUpIcon::draw(c, glm::vec2(x, top) + kIconBox / 2, kIconBox * .42f, crate.type);
+                c.text(PowerUpIcon::name(crate.type), x + kIconBox + 14, y + 5, body, white);
                 const std::string effect = crate.armed ? std::string(crate.effect) + " ARM WITH " + names.arm + "." : crate.effect;
                 c.text(effect, x + kIconBox + 14, y + 22, small, grey);
                 y += kCrateRowH;

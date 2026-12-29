@@ -455,6 +455,18 @@ private:
     std::vector<float> treeFootRadii_;     // of trunk and leaves within reach of the ground, by variant
     float wreckFlamesDue_ = 0, wreckSmokeDue_ = 0;
     std::vector<CrateCollapse> collapses_;
+    // The player's latest power-up, shown leaving its crate and riding over the tank.
+    struct Collected {
+        static constexpr float kSeconds = 2.8f;
+        PowerUpType type;
+        glm::vec3 from;  // the crate, from the tank
+        float age = 0.0f;
+        // As last drawn.
+        glm::vec3 position{0.0f};
+        float turn = 0.0f, size = 0.0f;
+    };
+    std::optional<Collected> collected_;
+    std::vector<std::unique_ptr<Mesh>> powerUpMeshes_;  // by PowerUpType
     WeaponEffects::Particles particles_;
     std::mt19937 effectsRng_{1};  // looks only, so it can be the same every run
     std::vector<WeaponEffects::Scorch> scorches_;

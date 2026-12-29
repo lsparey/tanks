@@ -26,7 +26,7 @@ template<class T, class... More> void update(std::vector<T>& items, float dt, Mo
 }
 
 // Values must match particle.frag.
-enum class Look { Cloud, Spray, Spark };
+enum class Look { Cloud, Spray, Spark, Halo };  // Halo: plain light in the particle's own colour
 
 struct Particle {
     glm::vec3 position{0}, velocity{0};

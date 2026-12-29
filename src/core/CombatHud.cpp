@@ -2,6 +2,8 @@
 
 #include "HudCanvas.h"
 #include "PauseMenu.h"
+#include "PowerUpIcon.h"
+#include "../scene/CrateTextureGenerator.h"
 
 #include <algorithm>
 #include <cmath>
@@ -155,6 +157,17 @@ void gunSight(HudCanvas& c, const State& s) {
     c.centered(range,p.x,below+25,heading,mark);
 }
 
+// What a crate held, on a plate over the tank with its name.
+void pickup(HudCanvas& c, const State& s) {
+    if (!s.pickup || !s.pickup->named || s.pickup->clip.w<=.01f) return;
+    const glm::vec2 ndc=glm::vec2(s.pickup->clip)/s.pickup->clip.w;
+    const char* name=PowerUpIcon::name(s.pickup->type);
+    const glm::vec2 half(textWidth(name,body)/2+kPad,13), margin=half+kMargin;
+    const glm::vec2 p=glm::clamp(glm::vec2((ndc.x+1)*c.size.x/2,(1-ndc.y)*c.size.y/2),margin,c.size-margin);
+    c.chip(p.x-half.x,p.y-half.y,half.x*2,half.y*2);
+    c.centered(name,p.x,p.y-6,body,white);
+}
+
 // The whole playable area from above: the crates, and the opponent as far as the
 // player knows (see Sighting).
 float map(HudCanvas& c, const State& s) {
@@ -223,6 +236,16 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
             c.chip(w/2-width/2,kMargin,width,38);
             c.centered(s.turnLabel,w/2,kMargin+11,heading,accent);
         }
+        if (s.mustFire) {
+            const int shells=s.playerCombat.shellsRemaining;
+            const std::string what=shells>1 ? "FIRE YOUR "+std::to_string(shells)+" SHELLS TO END YOUR TURN" : "FIRE TO END YOUR TURN";
+            const float key=textWidth(names.fire,body)+10, line=key+textWidth(what,body);
+            const float half=std::max(line,textWidth("OUT OF FUEL",body))/2, top=kMargin+46;
+            c.chip(w/2-half-kPad,top,2*(half+kPad),50);
+            c.centered("OUT OF FUEL",w/2,top+9,body,warn);
+            c.text(names.fire,w/2-line/2,top+29,body,accent);
+            c.text(what,w/2-line/2+key,top+29,body,white);
+        }
         if (s.showMatchStartBanner) banner(c,"MATCH START","");
         else if (s.showMatchOverBanner) banner(c,s.matchOverText,std::string(names.restart)+"  PLAY AGAIN");
     } else if (!s.targets.empty()) {
@@ -235,6 +258,7 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
     }
 
     gunSight(c,s);
+    pickup(c,s);
 
     // Predicted shot while aim assist is armed. A point behind the camera
     // (w <= 0) breaks the line rather than crossing the screen.

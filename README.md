@@ -230,8 +230,10 @@ graphics card and driver must support ray queries, as on Linux; if they do not, 
 game says what is missing.
 
 The installer (`tools/installer.iss`) needs no administrator, adds a Start menu entry
-and can be removed from Windows' settings. It is not signed, so Windows asks before
-running it: choose "More info", then "Run anyway".
+and a desktop shortcut, and can be removed from Windows' settings. It is not signed, so
+Windows asks before running it: choose "More info", then "Run anyway".
+
+The icon is `tools/icon/tanks.png`; `make_ico.py` beside it rebuilds `tanks.ico` after a change.
 
 To release a version, push a tag such as `v0.1.0`. The workflow then drafts a release
 with the installer and the zip attached, which stays hidden until published from the
@@ -345,8 +347,11 @@ seen; hills, trees, rocks and crates hide it.
 In free play the counter at the top includes crates crushed by driving.
 
 In a match, mirrored panels show each tank's hull, fuel and shells, and held power-ups
-appear above the speed. H opens controls; F3 shows the frame rate and rendering states.
-The layout scales with the window, keeping the center clear for aiming.
+appear above the speed. One you collect rises out of its crate as a glowing solid shape
+and turns over the tank for a moment with its name. With no fuel left, a message says
+that the turn lasts until you fire. H opens controls; F3 shows the frame rate and
+rendering states. The layout scales with the window, keeping the center clear for
+aiming.
 
 The lettering is drawn from strokes in `src/render/HudGeometry.cpp`: capitals, digits
 and common punctuation. Colours, sizes and panels shared by every screen are in

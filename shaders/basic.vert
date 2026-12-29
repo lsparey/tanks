@@ -113,6 +113,13 @@ void main() {
         // transform. This keeps illumination attached to the bent surface.
         renderNormal.y -= 2.0 * height * dot(bend, inNormal);
     }
+    if (pc.materialType > 10.5) {
+        // A collected power-up turns and travels: tankSurface is how far it moved
+        // since the last frame, and the angle it turned.
+        float c = cos(pc.tankSurface.w), s = sin(pc.tankSurface.w);
+        vec3 arm = worldPos.xyz - model[3].xyz;
+        previousPos.xyz = model[3].xyz - pc.tankSurface.xyz + vec3(c * arm.x - s * arm.z, arm.y, s * arm.x + c * arm.z);
+    }
     gl_Position = frame.proj * frame.view * renderPos;
     if (pc.materialType > 3.5 && pc.materialType < 4.5)
         gl_Position.z = gl_Position.w * 0.99999;

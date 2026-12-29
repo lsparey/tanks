@@ -1,4 +1,6 @@
 #include "Application.h"
+#include "../scene/PowerUpShape.h"
+#include "PowerUpIcon.h"
 
 #include "../io/GameFiles.h"
 
@@ -812,6 +814,12 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
                         shardPalettes[i].fracture, static_cast<uint32_t>(i) * 31u + 7u,
                         shardPalettes[i].proportions)));
     }
+    for (PowerUpType type : kAllPowerUpTypes) {
+        std::vector<Vertex> vertices;
+        std::vector<uint32_t> indices;
+        PowerUpShape::append(type, vertices, indices);
+        powerUpMeshes_.push_back(std::make_unique<Mesh>(*context_, *commands_, vertices, indices));
+    }
     for (int row = 0; row < CrateCollapse::kRows; ++row)
         plankMeshes_.push_back(std::make_unique<Mesh>(Mesh::plank(*context_, *commands_, row, CrateCollapse::kRows, CrateCollapse::kThickness)));
     // White so the track texture's own baked-in brown color shows through
@@ -1295,6 +1303,7 @@ void Application::cleanup() noexcept {
     trackMarkMesh_.reset();
     debrisChunkMeshes_.clear();
     plankMeshes_.clear();
+    powerUpMeshes_.clear();
     shellMesh_.reset();
     boxMesh_.reset();
     tank_.reset();
@@ -3141,7 +3150,10 @@ void Application::updateWakes(float deltaTime) {
 
 void Application::collectBox(Box& box, CombatantId collector) {
     matchState_.collectPowerUp(collector, box.powerUp);
-    if (collector == CombatantId::Player) audio_->playPickup();
+    if (collector == CombatantId::Player) {
+        audio_->playPickup();
+        collected_ = Collected{box.powerUp, box.position - tank_->position()};
+    }
 
     // Top up: same crate, relocated to a fresh valid spot with a fresh
     // power-up (and so a fresh icon) -- immediately collectible again,
@@ -3682,6 +3694,7 @@ void Application::restartMatch() {
     projectiles_.clear();
     boxes_.clear();
     collapses_.clear();
+    collected_.reset();
     chaseCamera_.reset();
     particles_.clear();  // a wreck's smoke would hang over the new match
     spawnBoxes();
@@ -4613,6 +4626,7 @@ void Application::updateProjectilesAndCollisions(float deltaTime) {
 
     updateWakes(deltaTime);
     for (auto& collapse : collapses_) collapse.update(deltaTime);
+    if (collected_ && (collected_->age += deltaTime) >= Collected::kSeconds) collected_.reset();
     std::erase_if(collapses_, [](const CrateCollapse& c) { return c.finished(); });
     WeaponEffects::update(particles_, deltaTime, static_cast<float>(windTime_));
     for (auto& particle : particles_) {
@@ -4813,12 +4827,35 @@ void Application::drawFrame() {
         ubo.dynamicLightPosRadius[i] = glm::vec4(light.position, light.radius);
         ubo.dynamicLightColorIntensity[i] = glm::vec4(light.color, light.currentIntensity());
     }
+    // A power-up just collected: up out of its crate and over the tank, which it then
+    // travels with. Looking down the gun, that is where the target is, so it goes to
+    // one side.
+    float powerUpSize = 0.0f;
+    glm::vec4 powerUpMotion(0.0f);
+    if (collected_ && awayCameraTarget_ == AwayCameraTarget::None) {
+        const bool aiming = referenceView_.empty() && cameraMode_ == CameraMode::TurretAim;
+        const float rise = 1.0f - std::pow(1.0f - std::min(collected_->age / 0.7f, 1.0f), 3.0f);
+        const glm::vec3 right = glm::normalize(glm::cross(camera_.front(), glm::vec3(0, 1, 0)) + glm::vec3(1e-5f, 0, 0));
+        const glm::vec3 over = aiming ? right * 2.4f + glm::vec3(0, 1.5f, 0) : glm::vec3(0, 3.3f, 0);
+        const glm::vec3 at = tank_->position() + glm::mix(collected_->from, over, rise);
+        const float turn = collected_->age * 3.6f;
+        powerUpSize = (aiming ? 0.46f : 0.80f) * glm::smoothstep(0.0f, 0.35f, collected_->age) *
+                      glm::smoothstep(0.0f, 0.25f, Collected::kSeconds - collected_->age);
+        if (collected_->size > 0.0f) powerUpMotion = glm::vec4(at - collected_->position, turn - collected_->turn);
+        collected_->position = at;
+        collected_->turn = turn;
+        collected_->size = powerUpSize;
+        if (const size_t slot = dynamicLights_.size(); slot < size_t(kMaxDynamicLights)) {
+            ubo.dynamicLightPosRadius[slot] = glm::vec4(at, 6.0f);
+            ubo.dynamicLightColorIntensity[slot] = glm::vec4(PowerUpShape::glow(collected_->type), 5.0f * powerUpSize);
+        }
+    }
     // A burning wreck's own glow and blackened ground. Added here rather than to
     // the lists above, where they would expire or be pushed out by newer ones.
     for (size_t i = 0; i < wrecks_.size(); ++i) {
         if (!wrecks_[i].wrecked()) continue;
         const TankWreck::Hull place = wreckHull(static_cast<CombatantId>(i));
-        if (const size_t slot = dynamicLights_.size(); slot < size_t(kMaxDynamicLights)) {
+        if (const size_t slot = dynamicLights_.size() + (powerUpSize > 0.0f); slot < size_t(kMaxDynamicLights)) {
             ubo.dynamicLightPosRadius[slot] = glm::vec4(wrecks_[i].seat(place, {0.0f, 1.25f, -0.2f}), 9.0f);
             ubo.dynamicLightColorIntensity[slot] = glm::vec4(1.0f, 0.42f, 0.10f, 3.2f * wrecks_[i].fire() * wrecks_[i].flicker());
         }
@@ -5451,7 +5488,7 @@ void Application::drawFrame() {
     depthAttachment.imageView = swapchain_->depthImageView();
     depthAttachment.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
     depthAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-    const bool drawParticles = !particles_.empty() || !projectiles_.empty();
+    const bool drawParticles = !particles_.empty() || !projectiles_.empty() || powerUpSize > 0.0f;
     depthAttachment.storeOp = drawParticles ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
     depthAttachment.clearValue.depthStencil = {1.0f, 0};
 
@@ -5779,6 +5816,20 @@ void Application::drawFrame() {
                 plankMeshes_[row]->bindAndDraw(frame.commandBuffer);
             }
     }
+    if (powerUpSize > 0.0f) {
+        vkCmdBindDescriptorSets(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_->layout(),
+                                1, 1, &whiteMaterialSet_, 0, nullptr);
+        Pipeline::PushConstants shapePc{};
+        shapePc.model = glm::translate(glm::mat4(1.0f), collected_->position);
+        shapePc.model = glm::rotate(shapePc.model, collected_->turn, glm::vec3(0, 1, 0));
+        shapePc.model = glm::scale(shapePc.model, glm::vec3(powerUpSize));
+        shapePc.unlit = 1.0f;
+        shapePc.materialType = 11.0f;
+        shapePc.tankSurface = powerUpMotion;
+        vkCmdPushConstants(frame.commandBuffer, pipeline_->layout(),
+                           VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(shapePc), &shapePc);
+        powerUpMeshes_[static_cast<size_t>(collected_->type)]->bindAndDraw(frame.commandBuffer);
+    }
     vkCmdWriteTimestamp2(frame.commandBuffer, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                          gpuTimestampPool_, timestampBase + 3);
 
@@ -5947,6 +5998,11 @@ void Application::drawFrame() {
             const glm::vec3 da = glm::vec3(a.positionSize) - eye, db = glm::vec3(b.positionSize) - eye;
             return glm::dot(da, da) > glm::dot(db, db);
         });
+        // The glow around a power-up just collected, from its far side so it stays solid.
+        if (powerUpSize > 0.0f)
+            instances.push_back({glm::vec4(collected_->position + glm::normalize(collected_->position - eye) * powerUpSize, powerUpSize * 2.4f),
+                                 glm::vec4(0.0f), glm::vec4(PowerUpShape::glow(collected_->type), 0.9f),
+                                 glm::vec4(0.0f, 0.0f, 0.0f, float(WeaponEffects::Look::Halo))});
         // A tracer in each shell's base, bright enough to follow through the gun's own
         // smoke, so it is drawn over that. Never smaller than a couple of pixels.
         for (const auto& shell : projectiles_) {
@@ -6018,6 +6074,10 @@ void Application::drawFrame() {
         hudState.gunHighest = Tank::kMaximumGunElevation;
     }
     if (matchEnabled_) hudState.opponent = opponentSighting_.known();
+    if (powerUpSize > 0.0f)
+        hudState.pickup = CombatHud::State::Pickup{collected_->type,
+            unjitteredProj * ubo.view * glm::vec4(collected_->position - glm::vec3(0, powerUpSize * 1.25f, 0), 1.0f),
+            collected_->age > 0.35f && Collected::kSeconds - collected_->age > 0.25f};
     hudState.device = inputDevice_;
     hudState.help = showHudHelp_;
     hudState.diagnostics = performanceReporting_;
@@ -6052,6 +6112,10 @@ void Application::drawFrame() {
             frameCounter_ - matchStartFrame_ < kMatchBannerFrames;
         hudState.showMatchOverBanner = matchState_.isGameOver();
         hudState.matchOverText = turnLabelStorage;
+        const auto& mover = matchState_.combatant(CombatantId::Player);
+        hudState.mustFire = !matchState_.isGameOver() && matchState_.activeCombatant() == CombatantId::Player &&
+                            matchState_.phase() == Phase::Turn && mover.fuelRemaining <= 0.0f && mover.shellsRemaining > 0 &&
+                            awayCameraTarget_ == AwayCameraTarget::None;
         const auto& playerCombatState = matchState_.combatant(CombatantId::Player);
         hudState.playerCombat = {playerCombatState.alive, playerCombatState.health, MatchState::kMaxHealth,
                                   playerCombatState.fuelRemaining, playerCombatState.fuelCapacity,
@@ -6062,16 +6126,12 @@ void Application::drawFrame() {
                                         opponentCombatState.fuelRemaining, opponentCombatState.fuelCapacity,
                                         opponentCombatState.shellsRemaining, opponentCombatState.shellsPerTurn};
         }
-        static constexpr std::array<std::pair<PowerUpType, const char*>, 3> kArmableLabels = {{
-            {PowerUpType::IncreasedDamage, "MORE DAMAGE"}, {PowerUpType::LargerSplash, "BIGGER BLAST"},
-            {PowerUpType::AimAssist, "AIM ASSIST"},
-        }};
         const auto& player = matchState_.combatant(CombatantId::Player);
-        for (auto [type, label] : kArmableLabels) {
+        for (PowerUpType type : {PowerUpType::IncreasedDamage, PowerUpType::LargerSplash, PowerUpType::AimAssist}) {
             int count = player.powerUps[static_cast<size_t>(type)];
             if (count <= 0) continue;
             if (!inventoryTextStorage.empty()) inventoryTextStorage += "    ";
-            inventoryTextStorage += label;
+            inventoryTextStorage += PowerUpIcon::name(type);
             if (count > 1) inventoryTextStorage += " X" + std::to_string(count);
             if (player.armedPowerUp == type) inventoryTextStorage += " (ARMED)";
         }

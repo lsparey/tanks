@@ -28,6 +28,10 @@ struct State {
     // unless aim assist is currently armed. Drawn as connected line
     // segments between consecutive points.
     std::span<const glm::vec4> trajectoryClip;
+    // A power-up just collected, which the scene shows floating: where its name goes on
+    // screen, and whether it is far enough out of its crate to have one.
+    struct Pickup { PowerUpType type; glm::vec4 clip; bool named; };
+    std::optional<Pickup> pickup;
     std::string_view camera;  // named only when it is not one of the two driving views
     // Gunner's sight, drawn around aimClip only while the player is
     // actually looking down the gun (GUN AIM camera, no away view) --
@@ -58,6 +62,7 @@ struct State {
     // Pre-formatted by the caller (e.g. "YOUR TURN", "OPPONENT'S TURN",
     // "SHELL IN FLIGHT", "YOU WIN"), same reasoning as inventoryText.
     std::string_view turnLabel;
+    bool mustFire = false;  // no fuel left, and the turn lasts until every shell is fired
 
     // Big center-screen banner, distinct from the small persistent
     // turnLabel chip above -- shown briefly at the start of a match/after

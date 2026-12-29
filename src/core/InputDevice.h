@@ -9,14 +9,15 @@ struct ButtonNames {
     const char* arm;
     const char* help;
     const char* restart;
+    const char* fire;
     const char* move;         // moving between choices in a menu
 };
 
 inline const ButtonNames& buttonNames(InputDevice device) {
     static constexpr ButtonNames kNames[] = {
-        {"ENTER OR CLICK", "ESC", "V", "H", "N", "UP / DOWN"},
-        {"A", "B", "X", "VIEW", "A", "STICK OR D-PAD"},
-        {"CROSS", "CIRCLE", "SQUARE", "SHARE", "CROSS", "STICK OR D-PAD"},
+        {"ENTER OR CLICK", "ESC", "V", "H", "N", "SPACE", "UP / DOWN"},
+        {"A", "B", "X", "VIEW", "A", "RT", "STICK OR D-PAD"},
+        {"CROSS", "CIRCLE", "SQUARE", "SHARE", "CROSS", "R2", "STICK OR D-PAD"},
     };
     return kNames[static_cast<int>(device)];
 }
