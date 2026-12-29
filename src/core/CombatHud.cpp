@@ -308,8 +308,8 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
         };
         line("FPS",fixed(s.fps));
         if (s.gpuMs>0) line("GPU",fixed(s.gpuMs,1)+" MS");
-        line("F8  TREE LOD",s.treeLod ? "ON" : "OFF");
-        line("F9  REFLECTIONS",s.reflectionRays ? "ON" : "OFF");
+        line("TREE LOD",s.treeLod ? "ON" : "OFF");
+        line("REFLECTIONS",s.reflectionRays ? "ON" : "OFF");
     }
     if (s.help) {
         // Same table as the pause menu's Controls page; free-camera lines are

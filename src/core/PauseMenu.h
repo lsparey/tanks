@@ -31,7 +31,7 @@ struct Graphics {
     bool reflections = true;
     bool antiAliasing = true;
     bool glow = true;
-    bool sound = false;
+    bool sound = true;
 };
 
 // Item ids reported by layout(). Graphics rows are ItemGraphicsRow +

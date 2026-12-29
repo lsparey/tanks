@@ -1,4 +1,5 @@
 #include "Application.h"
+#include "SavedSettings.h"
 #include "../scene/PowerUpShape.h"
 #include "PowerUpIcon.h"
 
@@ -1362,6 +1363,7 @@ bool Application::altHeld() const {
 
 void Application::applyFullScreenRequest() {
     if (!std::exchange(fullScreenRequested_, false)) return;
+    displayChosen_ = true;
     if (GLFWmonitor* screen = glfwGetWindowMonitor(window_)) {
         glm::ivec4 place = windowedPlace_;
         if (place.z <= 0) {
@@ -1469,6 +1471,7 @@ void Application::mainLoop() {
         performanceFrameValid_ = false;
         glfwPollEvents();
         applyFullScreenRequest();
+        rememberDisplay();
 
         const bool usingGamepad = inputDevice_ != InputDevice::Keyboard;
         updateGamepad(static_cast<float>(glfwGetTime() - lastFrameTime_));
@@ -1543,27 +1546,6 @@ void Application::mainLoop() {
             }
             prevPerformanceResetKeyDown_ = resetKeyDown;
 
-            bool shadowsKeyDown = glfwGetKey(window_, GLFW_KEY_F5) == GLFW_PRESS;
-            if (shadowsKeyDown && !prevShadowsKeyDown_) toggleShadows();
-            prevShadowsKeyDown_ = shadowsKeyDown;
-            bool treeShadowKey = glfwGetKey(window_, GLFW_KEY_F6) == GLFW_PRESS;
-            if (treeShadowKey && !prevTreeShadowKeyDown_) cycleTreeShadows();
-            prevTreeShadowKeyDown_ = treeShadowKey;
-            bool aoKey = glfwGetKey(window_, GLFW_KEY_F7) == GLFW_PRESS;
-            if (aoKey && !prevAoKeyDown_) toggleAmbientOcclusion();
-            prevAoKeyDown_ = aoKey;
-            bool giKey = glfwGetKey(window_, GLFW_KEY_G) == GLFW_PRESS;
-            if (giKey && !prevGiKeyDown_) setBouncedLight((bouncedLight_ + 1) % 3);
-            prevGiKeyDown_ = giKey;
-
-            bool treeLodKey = glfwGetKey(window_, GLFW_KEY_F8) == GLFW_PRESS;
-            if (treeLodKey && !prevTreeLodKeyDown_) toggleTreeDetail();
-            prevTreeLodKeyDown_ = treeLodKey;
-
-            bool reflectionKey = glfwGetKey(window_, GLFW_KEY_F9) == GLFW_PRESS;
-            if (reflectionKey && !prevReflectionKeyDown_) toggleReflections();
-            prevReflectionKeyDown_ = reflectionKey;
-
             bool velocityDebugKey = glfwGetKey(window_, GLFW_KEY_F10) == GLFW_PRESS;
             if (velocityDebugKey && !prevVelocityDebugKeyDown_) {
                 showVelocityDebug_ = !showVelocityDebug_;
@@ -1571,10 +1553,6 @@ void Application::mainLoop() {
                           << " (F10 toggles)\n";
             }
             prevVelocityDebugKeyDown_ = velocityDebugKey;
-
-            bool taaKey = glfwGetKey(window_, GLFW_KEY_F11) == GLFW_PRESS;
-            if (taaKey && !prevTaaKeyDown_) toggleAntiAliasing();
-            prevTaaKeyDown_ = taaKey;
 
             bool cameraToggleDown = glfwGetKey(window_, GLFW_KEY_C) == GLFW_PRESS;
             if ((cameraToggleDown && !prevCameraToggleKeyDown_) || gamepad_.pressed(Gamepad::Y)) {
@@ -2002,6 +1980,7 @@ void Application::activatePauseMenuItem(int item) {
         case PauseMenu::ItemBack: open(PauseMenu::Page::Root); return;
         default: break;
     }
+    const PauseMenu::Graphics before = chosenGraphics();
     switch (PauseMenu::GraphicsRow(item - PauseMenu::ItemGraphicsRow)) {
         case PauseMenu::GraphicsRow::Display: fullScreenRequested_ = true; break;
         case PauseMenu::GraphicsRow::Resolution: {
@@ -2025,6 +2004,46 @@ void Application::activatePauseMenuItem(int item) {
         case PauseMenu::GraphicsRow::Sound: toggleSound(); break;
         case PauseMenu::GraphicsRow::Count: break;
     }
+    SavedSettings::keepChanges(savedGraphics_, before, chosenGraphics());
+    saveGraphics();
+}
+
+void Application::useGraphics(const PauseMenu::Graphics& start, const PauseMenu::Graphics& saved, std::filesystem::path savedTo) {
+    savedGraphics_ = saved;
+    settingsFile_ = std::move(savedTo);
+    if (start.shadows != shadowsEnabled_) toggleShadows();
+    setTreeShadowMode(start.treeShadowMode);
+    setRayQuality(start.rayQuality);
+    if (start.renderScale != renderScale_) setRenderScale(start.renderScale);
+    setBouncedLight(start.bouncedLight);
+    if (start.ambientOcclusion != aoEnabled_) toggleAmbientOcclusion();
+    if (start.fullTreeDetail) setTreeLodMode(TreeLodMode::Full);
+    if (start.reflections != reflectionRaysEnabled_) toggleReflections();
+    if (start.antiAliasing != taaEnabled_) toggleAntiAliasing();
+    glowEnabled_ = start.glow;
+    if (start.sound) {
+        audio_->setEnabled(true);
+        soundEnabled_ = audio_->enabled();
+    }
+    rememberDisplay();  // it can be switched from the start menu, before this
+}
+
+void Application::rememberDisplay() {
+    if (!std::exchange(displayChosen_, false)) return;
+    savedGraphics_.fullScreen = glfwGetWindowMonitor(window_) != nullptr;
+    saveGraphics();
+}
+
+void Application::saveGraphics() {
+    if (settingsFile_.empty()) return;
+    if (!SavedSettings::save(settingsFile_, savedGraphics_))
+        std::cerr << "Could not save the settings to " << settingsFile_ << "\n";
+}
+
+PauseMenu::Graphics Application::chosenGraphics() const {
+    PauseMenu::Graphics g = graphicsOptions();
+    g.bouncedLight = bouncedLight_;  // still chosen while shadows being off hides it
+    return g;
 }
 
 PauseMenu::Graphics Application::graphicsOptions() const {
@@ -2047,14 +2066,14 @@ PauseMenu::Graphics Application::graphicsOptions() const {
 void Application::toggleShadows() {
     shadowsEnabled_ = !shadowsEnabled_;
     shadowHistoryReset_ = true;
-    std::cout << "Shadows " << (shadowsEnabled_ ? "on" : "off") << " (F5 toggles)\n";
+    std::cout << "Shadows " << (shadowsEnabled_ ? "on" : "off") << "\n";
 }
 
 void Application::cycleTreeShadows() {
     setTreeShadowMode((treeShadowMode_ + 1) % 2);
     if (treeShadowMode_ != 0) bouncedLight_ = 0;  // it needs the rays
     const char* names[] = {"ray traced", "shadow maps (PCSS)"};
-    std::cout << "Tree shadows: " << names[treeShadowMode_] << " (F6 cycles)\n";
+    std::cout << "Tree shadows: " << names[treeShadowMode_] << "\n";
     profiler_.clear();
     performanceWarmup_ = 60;
     gpuTimingInitialized_ = false;
@@ -2075,7 +2094,7 @@ void Application::setRayQuality(int preset) {
 void Application::toggleAmbientOcclusion() {
     aoEnabled_ = !aoEnabled_;
     shadowHistoryReset_ = true;
-    std::cout << "Ambient occlusion " << (aoEnabled_ ? "on" : "off") << " (F7 toggles)\n";
+    std::cout << "Ambient occlusion " << (aoEnabled_ ? "on" : "off") << "\n";
 }
 
 void Application::setBouncedLight(int level) {
@@ -2087,7 +2106,7 @@ void Application::setBouncedLight(int level) {
     gpuTimingInitialized_ = false;
     gpuTimestampsReady_.fill(false);
     const char* names[] = {"off", "on", "full"};
-    std::cout << "Bounced light: " << names[bouncedLight_] << " (G cycles)\n";
+    std::cout << "Bounced light: " << names[bouncedLight_] << "\n";
 }
 
 void Application::toggleTreeDetail() {
@@ -2108,12 +2127,12 @@ void Application::toggleReflections() {
     fpsWindowStart_ = glfwGetTime();
     fpsWindowFrames_ = 0;
     std::cout << "Reflection rays " << (reflectionRaysEnabled_ ? "on" : "off")
-              << " (F9 toggles; sky reflection retained)\n" << std::flush;
+              << " (sky reflection retained)\n" << std::flush;
 }
 
 void Application::toggleAntiAliasing() {
     taaEnabled_ = !taaEnabled_;
-    std::cout << "TAA " << (taaEnabled_ ? "on" : "off") << " (F11 toggles)\n";
+    std::cout << "TAA " << (taaEnabled_ ? "on" : "off") << "\n";
 }
 
 void Application::toggleSound() {
@@ -4903,7 +4922,7 @@ void Application::drawFrame() {
     // they never both land on the same frame. Their content lags wind sway
     // and camera translation by up to 1/3 frames, which is below what reads
     // at 18+/50+ units. All three refresh together whenever the map is
-    // uninitialized or a mode toggle just reset shadow history (F5/F6). The
+    // uninitialized or a mode toggle just reset shadow history. The
     // UBO carries each cascade's *rendered* matrix, so skipped cascades stay
     // self-consistent -- see treeShadowRenderedMatrices_'s comment.
     std::array<bool, TreeShadowCascades::kCount> cascadeUpdates{};
@@ -6448,7 +6467,7 @@ void Application::drawFrame() {
     VK_CHECK(vkQueueSubmit2(context_->graphicsQueue(), 1, &submitInfo, frame.inFlight));
     performanceSample_.ms[FrameProfiler::Submit] = FrameProfiler::elapsedMs(phaseStart);
     // Readbacks are a profiling feature, independent of the CPU sample
-    // warmup. F8 must not remove this work for 60 frames and then restore it.
+    // warmup. TREE DETAIL must not remove this work for 60 frames and then restore it.
     gpuTimestampsReady_[currentFrame_] = performanceReporting_ && !captureScreenshot;
 
     if (captureScreenshot) {

@@ -2,6 +2,7 @@
 
 #include <array>
 #include <chrono>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -117,6 +118,9 @@ public:
     void setRenderScale(float scale);
     // 0 off, 1 one bounce, 2 full: two bounces and twice the rays. Any needs ray-traced tree shadows.
     void setBouncedLight(int level);
+    // Starts with `start`: the saved choices, changed by any command-line options. Later
+    // choices are added to `saved` and written to savedTo; an empty path saves nothing.
+    void useGraphics(const PauseMenu::Graphics& start, const PauseMenu::Graphics& saved, std::filesystem::path savedTo);
     // The GI pipeline variants only do anything in the ray-traced tree
     // shadow mode (basic.frag gates on both), so don't pay for them elsewhere.
     bool giPipelineActive() const { return bouncedLight_ > 0 && treeShadowMode_ == 0 && shadowsEnabled_; }
@@ -137,7 +141,6 @@ private:
     void advanceTreeLodBenchmark();
     TreeLodMode treeLodMode_ = TreeLodMode::Reduced;
     TreeLodMode treeLodResumeMode_ = TreeLodMode::Reduced;
-    bool prevTreeLodKeyDown_ = false;
     bool treeLodBenchmark_ = false;
     uint32_t treeLodBenchmarkStage_ = 0, treeLodBenchmarkFrames_ = 0;
     enum class CameraMode {
@@ -182,7 +185,7 @@ private:
     static void keyCallback(GLFWwindow* window, int key, int scancode, int action, int mods);
     void applyFullScreenRequest();
     bool altHeld() const;
-    bool startFullScreen_ = false, fullScreenRequested_ = false;
+    bool startFullScreen_ = false, fullScreenRequested_ = false, displayChosen_ = false;
     glm::ivec4 windowedPlace_{0};  // position and size to go back to; none if it began full screen
     size_t currentFrame_ = 0;
     double lastFrameTime_ = 0.0;
@@ -241,6 +244,11 @@ private:
     // Renderer/audio option toggles shared by the F-keys and the pause
     // menu's Graphics page, so both paths do exactly the same bookkeeping
     // (history resets, profiler restarts).
+    PauseMenu::Graphics chosenGraphics() const;
+    void rememberDisplay();
+    void saveGraphics();
+    PauseMenu::Graphics savedGraphics_;
+    std::filesystem::path settingsFile_;
     void toggleShadows();
     void cycleTreeShadows();
     void toggleAmbientOcclusion();
@@ -249,16 +257,14 @@ private:
     void toggleAntiAliasing();
     void toggleSound();
     bool prevScreenshotKeyDown_ = false;
-    // F5 toggles sun shadows/AO off entirely (see basic.frag's
+    // SHADOWS in the pause menu turns sun shadows/AO off entirely (see basic.frag's
     // rawShadow/rawAO) -- lets a perf/quality comparison run without
     // restarting, and doubles as the terrain menu's SHADOWS button default.
     bool shadowsEnabled_ = true;
-    // Sound effects are opt-in from the terrain menu's SOUND toggle and
-    // default off -- there is no in-game key for this, so with the menu
-    // skipped (no --menu flag) the audio device is never opened at all.
+    // On unless switched off in the pause menu; useGraphics() starts it. Automated runs
+    // and measurements leave it off, and then the audio device is never opened at all.
     bool soundEnabled_ = false;
     int treeShadowMode_ = 1;
-    bool prevTreeShadowKeyDown_ = false;
     bool aoEnabled_ = true;
     // Ray-quality preset: 0 low, 1 medium (default), 2 high (the original
     // budgets). Scales the mapped-shadow modes' per-pixel shadow/AO rays
@@ -267,22 +273,18 @@ private:
     // menu's Graphics page; --ray-quality on the command line.
     int rayQualityPreset_ = 1;
     float renderScale_ = 0.85f;  // default: near-identical to native, ~2 ms cheaper
-    bool prevAoKeyDown_ = false;
     // One-bounce ray-traced indirect lighting (basic.frag's traceIndirect),
     // only active in the ray-traced tree-shadow mode. Off by default: it is
     // the most expensive thing in that already-expensive quality path.
-    // --gi enables it from the command line; G toggles in game.
+    // --gi enables it from the command line; BOUNCED LIGHT in the pause menu.
     int bouncedLight_ = 0;
-    bool prevGiKeyDown_ = false;
     bool reflectionRaysEnabled_ = true;
-    bool prevReflectionKeyDown_ = false;
     bool prevVelocityDebugKeyDown_ = false;
     bool shadowHistoryReset_ = true;
     bool shadowPreview_ = false;
     bool freezeWind_ = false;
     bool drivePreview_ = false;
     bool matchPreview_ = false;
-    bool prevShadowsKeyDown_ = false;
     std::optional<ScreenshotRequest> screenshotRequest_;
     int screenshotCounter_ = 0;  // suffixes F12-triggered screenshot filenames
     glm::mat4 prevViewProj_{1.0f};
@@ -675,7 +677,6 @@ private:
     std::unique_ptr<ParticlePass> particlePass_;
     std::unique_ptr<TaaBlendPass> taaBlendPass_;
     bool taaEnabled_ = true;
-    bool prevTaaKeyDown_ = false;
     // Both ping-pong slots need one real write before either holds a
     // meaningful "previous frame" -- unlike firstFrame_'s single-frame case.
     uint32_t taaHistoryPrimedFrames_ = 0;

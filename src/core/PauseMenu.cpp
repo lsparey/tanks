@@ -90,24 +90,6 @@ const char* graphicsLabel(GraphicsRow row) {
     }
     return "";
 }
-const char* graphicsKey(GraphicsRow row) {
-    switch (row) {
-        case GraphicsRow::Display: return "ALT+ENTER";
-        case GraphicsRow::Resolution: return "";
-        case GraphicsRow::Shadows: return "F5";
-        case GraphicsRow::TreeShadows: return "F6";
-        case GraphicsRow::BouncedLight: return "G";
-        case GraphicsRow::RayQuality: return "";
-        case GraphicsRow::AmbientOcclusion: return "F7";
-        case GraphicsRow::TreeDetail: return "F8";
-        case GraphicsRow::Reflections: return "F9";
-        case GraphicsRow::AntiAliasing: return "F11";
-        case GraphicsRow::Glow: return "";
-        case GraphicsRow::Sound: return "";
-        case GraphicsRow::Count: break;
-    }
-    return "";
-}
 std::string graphicsValue(GraphicsRow row, const Graphics& g) {
     auto onOff = [](bool v) { return std::string(v ? "ON" : "OFF"); };
     switch (row) {
@@ -268,7 +250,7 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
                 std::string value = graphicsValue(row, s.graphics);
                 bool on = value != "OFF" && value != "REDUCED";
                 c.right(value, r.x + r.w - 18, r.y + 9, body, on ? white : grey);
-                c.text(graphicsKey(row), r.x + r.w - 190, r.y + 11, small, grey);
+                if (row == GraphicsRow::Display) c.text("ALT+ENTER", r.x + r.w - 190, r.y + 11, small, grey);
             }
             break;
         case Page::Help:

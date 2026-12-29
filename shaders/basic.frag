@@ -1625,7 +1625,7 @@ void main() {
     // the near gameplay area keeps the original quality. AO's 0.35-unit
     // contact detail is too small to see at long range, so it can disappear
     // entirely beyond 45 units without changing the readable image.
-    // The fully ray-traced mode (F6 / --tree-shadows rays) is the quality
+    // The fully ray-traced mode (--tree-shadows rays) is the quality
     // mode and is explicitly aimed at hardware well above the Arc A370M this
     // project's other budgets are tuned for, so it gets a much larger ray
     // allowance than the mapped-shadow modes' distance LOD allows. It is
@@ -1685,7 +1685,7 @@ void main() {
     // inside a crown) don't read at gameplay distance. Measured ~3.5ms of an
     // 18ms foliage-lighting pass on the Arc A370M target. kSurface is a
     // specialization constant, so the main pipeline compiles this away and
-    // every other material's rays are untouched; the legacy ray mode (F6)
+    // every other material's rays are untouched; the legacy ray mode
     // also keeps the full ray path for comparison.
     bool foliageRaysSkipped = kSurface == kSurfaceTreeFoliage && frame.treeShadowParams.x > .5;
     // Skip the ray queries entirely rather than just discarding their
@@ -2024,7 +2024,7 @@ void main() {
     // Applied after the temporal-history writes above (which carry only the
     // noisy ray-based terms): cloud shadow is smooth and deterministic, so
     // it needs no accumulation and must not contaminate the history's
-    // disagreement classifier. Shares the F5 master shadows toggle.
+    // disagreement classifier. Shares the master SHADOWS setting.
     if (shadowsEnabled) shadowFactor *= cloudShadow(fragWorldPos);
     vec3 countrysideLight = vec3(1.0);
     if (kSurface == kSurfaceTerrain) {
@@ -2509,7 +2509,7 @@ void main() {
         envColor = mix(sharpEnv, roughEnv, roughness);
         vec3 reflectionHit;
         vec3 reflOrigin = fragWorldPos + normal * kShadowBias;
-        // Independent of shadow/AO toggles. Keep the sky fallback when F9
+        // Independent of shadow/AO toggles. Keep the sky fallback when REFLECTIONS
         // disables closest-hit rays, isolating reflected-geometry cost.
         if (frame.windTime.w > .5 && traceReflection(reflOrigin, reflectDir, kShadowTMax, reflectionHit)) {
             envColor = mix(reflectionHit, roughEnv, roughness);

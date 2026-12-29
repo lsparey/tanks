@@ -20,7 +20,7 @@ layout(push_constant) uniform PushConstants {
     // 0 on the first couple of frames, before both ping-pong history slots
     // hold a real blended result -- see Application's taaHistoryPrimed_.
     float historyValid;
-    // F11 toggle, for direct before/after comparison without restarting.
+    // ANTI-ALIASING setting, for direct before/after comparison without restarting.
     float taaEnabled;
     // How far this frame's picture is shifted, in rendered pixels.
     vec2 jitter;

@@ -10,6 +10,7 @@
 #endif
 
 #include "core/Application.h"
+#include "core/SavedSettings.h"
 #include "io/GameFiles.h"
 
 namespace {
@@ -39,12 +40,10 @@ std::optional<Application::ScreenshotRequest> parseScreenshotRequest(int argc, c
 int main(int argc, char** argv) {
     try {
         bool profile = false;
-        int treeShadowMode = 1;
-        int rayQuality = 1;
-        float renderScale = 0.85f;
-        int bouncedLight = 0;
+        std::optional<int> treeShadowMode, rayQuality, bouncedLight;
+        std::optional<float> renderScale;
         bool shadowPreview = false, freezeWind = false, drivePreview = false;
-        auto treeLodMode = Application::TreeLodMode::Reduced;
+        std::optional<Application::TreeLodMode> treeLodMode;
         bool treeLodBenchmark = false;
         std::optional<uint32_t> seed;
         std::string view;
@@ -103,7 +102,7 @@ int main(int argc, char** argv) {
             if (std::strcmp(argv[i], "--render-scale") == 0) {
                 char* end = nullptr;
                 if (++i < argc) renderScale = std::strtof(argv[i], &end);
-                if (i >= argc || end == argv[i] || *end != '\0' || !(renderScale >= 0.25f && renderScale <= 1.0f))
+                if (i >= argc || end == argv[i] || *end != '\0' || !(*renderScale >= 0.25f && *renderScale <= 1.0f))
                     throw std::runtime_error("--render-scale requires a fraction from 0.25 to 1");
             }
             if (std::strcmp(argv[i], "--menu") == 0) showTerrainMenu = true;
@@ -181,9 +180,28 @@ int main(int argc, char** argv) {
         bool automated = weaponPreview || drivePreview || shadowPreview || matchPreview ||
                          treeLodBenchmark || !view.empty() || parseScreenshotRequest(argc, argv).has_value();
         if (noMenu || automated) showTerrainMenu = false;
-        // Someone playing a released copy gets the whole screen. Working on the game,
-        // or measuring it, wants the same small window every time.
-        if (!fullScreen) fullScreen = isPackagedGame() && !automated && !profile;
+        // Checks and measurements start the same way every time, whatever was last chosen.
+        const bool remember = !automated && !profile;
+        PauseMenu::Graphics saved;
+        saved.fullScreen = isPackagedGame();
+        std::filesystem::path settingsFile;
+        saved.sound = remember;
+        if (remember) {
+            settingsFile = SavedSettings::file(isPackagedGame());
+            saved = SavedSettings::load(settingsFile, saved);
+        }
+        PauseMenu::Graphics graphics = saved;
+        if (bouncedLight) graphics.bouncedLight = *bouncedLight;
+        if (treeShadowMode) {
+            graphics.treeShadowMode = *treeShadowMode;
+            if (*treeShadowMode != 0 && !bouncedLight) graphics.bouncedLight = 0;  // it would bring the rays back
+        }
+        if (rayQuality) graphics.rayQuality = *rayQuality;
+        if (renderScale) graphics.renderScale = *renderScale;
+        if (treeLodMode) graphics.fullTreeDetail = *treeLodMode == Application::TreeLodMode::Full;
+        // Someone playing a released copy gets the whole screen unless they chose otherwise.
+        // Working on the game wants a window every time.
+        if (!fullScreen) fullScreen = isPackagedGame() && remember && saved.fullScreen;
         if (!valleyTerrain && !matchEnabled && terrainAttempts != 1)
             throw std::runtime_error("--terrain-attempts above 1 with --terrain legacy requires --match");
         if (!valleyTerrain && landform)
@@ -203,14 +221,11 @@ int main(int argc, char** argv) {
         Application app(parseScreenshotRequest(argc, argv), profile, seed, view, originalTankModel, animateTracks, weaponPreview, valleyTerrain, terrainAttempts,
                         landform.value_or(MacroTerrain::Landform::Mixed), terrainResolution.value_or(257), *refinementPasses, showTerrainMenu,
                         matchEnabled, aiDifficulty, *fullScreen);
-        app.setTreeShadowMode(treeShadowMode);
-        app.setRayQuality(rayQuality);
-        app.setRenderScale(renderScale);
-        app.setBouncedLight(bouncedLight);
+        app.useGraphics(graphics, saved, settingsFile);
         app.setShadowPreview(shadowPreview,freezeWind);
         app.setDrivePreview(drivePreview);
         app.setMatchPreview(matchPreview);
-        app.setTreeLodMode(treeLodMode);
+        if (treeLodMode) app.setTreeLodMode(*treeLodMode);
         if (treeLodBenchmark) app.beginTreeLodBenchmark();
         app.run();
     } catch (const std::exception& e) {

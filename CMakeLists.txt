@@ -17,7 +17,7 @@ option(TANKS_BUILD_GAME "Build the Vulkan game and its renderer/gameplay tests" 
 find_package(glm CONFIG REQUIRED)
 find_package(Threads REQUIRED)
 
-add_library(combat_hud STATIC src/core/CombatHud.cpp src/core/PowerUpIcon.cpp src/core/PauseMenu.cpp src/core/LoadingScreen.cpp
+add_library(combat_hud STATIC src/core/CombatHud.cpp src/core/PowerUpIcon.cpp src/core/PauseMenu.cpp src/core/SavedSettings.cpp src/core/LoadingScreen.cpp
     src/core/TerrainMenuScreen.cpp src/render/HudGeometry.cpp
     src/scene/CrateTextureGenerator.cpp)
 target_include_directories(combat_hud PUBLIC src)
@@ -75,6 +75,9 @@ if(BUILD_TESTING)
     add_executable(combat_hud_test tests/CombatHudTest.cpp)
     target_link_libraries(combat_hud_test PRIVATE combat_hud)
     add_test(NAME combat_hud COMMAND combat_hud_test)
+    add_executable(saved_settings_test tests/SavedSettingsTest.cpp)
+    target_link_libraries(saved_settings_test PRIVATE combat_hud)
+    add_test(NAME saved_settings COMMAND saved_settings_test)
     add_executable(loading_screen_test tests/LoadingScreenTest.cpp)
     target_link_libraries(loading_screen_test PRIVATE combat_hud)
     add_test(NAME loading_screen COMMAND loading_screen_test)

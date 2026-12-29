@@ -56,8 +56,8 @@ lists retain their allocated storage between frames. Coarse foliage stays
 farther away when it would otherwise appear as large blocks; performance
 improvement from this quality policy alone is not assumed.
 
-Press `F8` to toggle tree LOD off/on. Off forces full-detail visible bark and
-foliage and restores the original near reflection proxies. On restores the
+TREE DETAIL on the pause menu's Graphics page switches tree LOD: FULL forces full-detail visible bark and
+foliage and restores the original near reflection proxies. REDUCED restores the
 selected LOD mode. The F3 diagnostics HUD shows the state. Use `--tree-lod full` to start
 with tree LOD disabled.
 
@@ -71,10 +71,10 @@ reflections remain static, as the original proxies were, and need not match
 individual visible bough switches exactly. All meshes and their BLASes are
 built once during loading.
 
-F9 independently disables reflected-geometry rays, retaining sky reflections.
+REFLECTIONS on the Graphics page disables only reflected-geometry rays, retaining sky reflections.
 The ray-tracing scene reuses each frame slot's TLAS when addresses, transforms,
 and masks are unchanged. Moving tanks, projectiles, destruction and reflection
-LOD changes trigger rebuilds. When F5 shadows/AO and F9 reflection rays are
+LOD changes trigger rebuilds. When SHADOWS and REFLECTIONS are
 both off, scene gathering and TLAS rebuilding are skipped entirely.
 
 F3 reports `tree reflection triangles` (instanced geometry eligible for those
@@ -271,6 +271,16 @@ and ray-query support. An installed or unzipped copy starts full screen and a bu
 folder's in a window; `--fullscreen` and `--windowed` choose. Resize the window normally;
 the swapchain and dependent render targets are recreated automatically.
 
+### Settings
+
+Graphics and sound are set on the pause menu's Graphics page (`Esc`), and only there, apart
+from `Alt`+`Enter`. Choices are remembered between runs in a small text file:
+`%LOCALAPPDATA%\Tanks\settings.txt` on Windows and `~/.config/tanks/settings.txt` on Linux.
+Delete it to go back to the defaults. A build folder's game keeps its own
+`settings-development.txt` beside it and always starts in a window. Command-line options apply
+to one run and are not saved; screenshots, previews, benchmarks and `--profile` ignore saved
+settings, so results stay comparable.
+
 ### Controls
 
 | Input | Action |
@@ -287,12 +297,6 @@ the swapchain and dependent render targets are recreated automatically.
 | `Space` / Left `Ctrl` | Move up / down in free-camera mode |
 | `F3` | Toggle HUD diagnostics, performance summary in the window title, and detailed terminal reports |
 | `F4` | Reset performance samples for a new measurement |
-| `F5` | Toggle shadows and ambient occlusion together |
-| `F6` | Toggle tree shadows: shadow maps ↔ ray traced |
-| `G` | Bounced light: off, on, full |
-| `F7` | Toggle ambient occlusion independently while shadows are enabled |
-| `F8` | Toggle tree LOD; off forces full-detail bark and foliage |
-| `F9` | Toggle reflected-geometry rays; retain sky reflections |
 | `Alt`+`Enter` | Switch between full screen and a window |
 | `F12` | Save a PNG under `screenshots/` |
 | `T` / `G` | Raise / lower shot power |
@@ -390,7 +394,7 @@ baseline. After an intended change in cost, store new figures with
 other GPUs need their own, using `--baseline FILE`.
 
 The F3 HUD FPS counter counts completed frames over half-second wall-clock windows.
-F8 starts a fresh window. It is separate from the longer F3 report window.
+Changing TREE DETAIL starts a fresh window. It is separate from the longer F3 report window.
 GPU timestamp readbacks run only while F3/`--profile` reporting is enabled,
 and continue during its CPU-sample warmup so changing LOD does not temporarily
 remove and then restore profiling work.
@@ -472,13 +476,12 @@ Click the landform to cycle it; click the seed to replace it, or use
 quits. Invalid seeds disable Start Game.
 See the [menu preview](docs/archive/terrain-menu.png).
 
-The menu's **SOUND** toggle enables sound effects, and so does the pause menu's Graphics
-page: a two-layer engine sound modelled on the Challenger 2's CV12 diesel, the 120 mm
+Sound is on unless **SOUND** on the pause menu's Graphics page is switched off: a two-layer engine sound modelled on the Challenger 2's CV12 diesel, the 120 mm
 gun, shells bursting in earth, on trees and boulders or on armour, splashes, crates
 breaking, and power-ups being stowed. In a match the opponent's engine is heard too.
 Sounds come from their own side, and with distance grow quieter, duller and, for all
-but the engines, later. Sound defaults to off, and until it is turned on the audio
-device is never opened. Everything is synthesized at startup (no audio asset files) and
+but the engines, later. Automated runs and measurements
+are silent and never open the audio device. Everything is synthesized at startup (no audio asset files) and
 played through miniaudio; turning it on fires a confirmation shot, and if no playback
 device exists it stays off. `audio_probe` plays each effect without launching the game;
 `audio_probe shot armour` plays only those named.
@@ -565,12 +568,12 @@ are checked every frame. Anything new that casts ray-traced shadows must be adde
 to one or the other (`buildSolidReach`, `gatherMovingSolids`), or its shadow will
 be missing from the ground. The ray-traced mode still traces everywhere.
 
-Press **F6** to switch between the two tree-shadow modes: contact-hardening
+TREE SHADOWS on the Graphics page switches between the two tree-shadow modes: contact-hardening
 PCSS shadow maps (the default) and fully ray-traced shadows, which trace the
 same LOD1 leaf meshes the cascades draw. Alternatively, launch with
 `--tree-shadows maps` or `--tree-shadows rays` (`soft` is still accepted as an
-alias for `maps`). F6 resets performance warmup and lighting history. **F7** helps
-separate AO noise from sun shadows; **F5** remains the master shadows/AO toggle.
+alias for `maps`). Switching resets performance warmup and lighting history. AMBIENT
+OCCLUSION helps separate AO noise from sun shadows; SHADOWS switches both off.
 GPU reports include `tree shadows` for map generation; map sampling cost is
 included in the terrain/foreground/scenery shading stages.
 
@@ -590,14 +593,14 @@ static while the foliage sways, so the maps remain the default.
 The shadow maps add one 48 MiB depth array, shared under the existing serialized
 frame submission. PCSS has a bounded filter radius; nearest-depth tree maps
 approximate opaque coverage, not transmission through multiple leaf layers.
-The ray path and its history attachments remain available via F6.
+The ray path and its history attachments remain available as RAY TRACED.
 The filter reuses shared texels through texture gathers. Matched Arc A370M
 captures measured 11–14% less foliage-lighting GPU time and 5–6% less total
 GPU time, with at most two 8-bit colour levels of image difference outside the
 HUD. See [the filter measurements](docs/archive/FOLIAGE_FILTER_PERFORMANCE.md).
 See [the redesign and validation notes](docs/archive/SHADOW_REDESIGN.md).
 
-**Bounced light** (`G`, BOUNCED LIGHT on the Graphics page, `--gi` or `--gi-full`) traces
+**Bounced light** (BOUNCED LIGHT on the Graphics page, `--gi` or `--gi-full`) traces
 the light that surfaces pass to each other, so shade picks up colour from what is around
 it. It turns ray-traced tree shadows on. FULL follows light for a second bounce with twice
 the rays, and needs a much faster graphics card.
