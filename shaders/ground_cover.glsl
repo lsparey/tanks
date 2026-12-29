@@ -144,3 +144,30 @@ vec3 turfTint(vec4 control, vec4 fields, float fieldsOn, float slope) {
                      min(slope, 0.6) * 0.2;
     return kTurfDepth * mix(vec3(0.76, 0.86, 0.80), vec3(1.07, 1.04, 0.95), smoothstep(0.18, 0.85, openness));
 }
+
+// The mixture of grasses, in patches a few metres across: lush, tall and dark where
+// stock leave it alone; fine, short and bright; or gone to seed, with buff in it.
+// Needs no maps, so a ray that lands on the ground can ask as well.
+struct Sward {
+    vec3 tint;      // of the turf's own colour; about 1 on average
+    float height;
+    float tufted;   // 0 an even lawn, 1 separate tussocks
+    float dry;      // share of dead and seeding blades
+};
+Sward swardAt(vec2 xz) {
+    float ragged = (valueNoise2D(xz * 1.9 + vec2(8.7, 51.3)) - 0.5) * 0.22;
+    float a = valueNoise2D(xz * 0.115 + vec2(41.7, 9.1)) * 0.6 + valueNoise2D(xz * 0.37 + vec2(3.3, 67.9)) * 0.4 + ragged;
+    float b = valueNoise2D(xz * 0.095 + vec2(77.1, 30.7)) * 0.6 + valueNoise2D(xz * 0.31 + vec2(19.9, 5.7)) * 0.4 - ragged;
+    float lush = smoothstep(0.52, 0.68, a), fine = smoothstep(0.50, 0.34, a);
+    float seeding = smoothstep(0.52, 0.70, b) * (1.0 - 0.8 * lush);
+    Sward s;
+    s.tint = mix(mix(vec3(1.0), vec3(0.62, 0.77, 0.84), lush), vec3(1.20, 1.12, 0.86), fine);
+    s.tint *= mix(vec3(1.0), vec3(1.34, 1.02, 1.12), seeding * 0.75);
+    s.height = (1.0 + 0.75 * lush - 0.26 * fine) * (1.0 + 0.35 * seeding);
+    s.tufted = clamp(0.62 + 0.38 * lush - 0.35 * fine + 0.2 * seeding, 0.0, 1.0);
+    s.dry = 0.05 + 0.20 * seeding + 0.04 * lush;
+    return s;
+}
+
+// Tussocks: each square of ground this wide has one, somewhere near its middle.
+const float kTuftSize = 0.42;

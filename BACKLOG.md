@@ -116,7 +116,7 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 | R6 | Tank dirt and mud that build up from the ground driven over. | M | Base | carried |
 | R8 | Wheels that follow the ground, visually only, with track sag and wheelspin as extras. No handling change. | M | Base | carried |
 | R12 | Ray-traced tree shadows that sway with the trees, and a check for grain in motion. | M | High | carried |
-| R13 | **Full GI mode.** Extend the `--gi` module with denoising and textured hits. Do not strip it. Luke has a Windows 11 machine with an RTX 5080 to aim it at. | L | High | carried |
+| R13 | **Finish bounced light.** It is in the Graphics menu now: ON (one bounce, 23.6 ms in a match on the A370M) and FULL (two bounces and twice the rays, 50 ms there; meant for Luke's RTX 5080, and not yet tried on it). Left: textured hits other than grass, a proper denoiser, hedges, bushes and grass in the ray-traced scene. | L | High | carried |
 | R14 | Cached light probes, if indirect light still looks wrong on base hardware. | L | Base | carried |
 | R16 | Time of day, weather and volumetric fog. | L | High | carried |
 
@@ -207,6 +207,11 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 - **Fallen leaves** are blades of grass that `grass.vert` lays flat, so they add no
   geometry. The field map's alpha says what fell where: 0.75 is none, above it broad
   leaves, below it pine needles. `leafLitter` in `ground_cover.glsl` reads it for both shaders.
+- **Grass grows in patches and tufts.** `swardAt` in `ground_cover.glsl` gives each patch its colour, height and
+  tuftedness from noise alone, so blades, the ground beneath, and rays that land on it all agree. `grass.vert` draws
+  most blades into tufts 0.42 m apart. Keep new contrast at that scale, not blade by blade, which shimmers.
+- **Bounced light** is compiled as separate shaders (`basic_gi`, `basic_gi_full`): having the second bounce present but
+  unused made ON a third slower. Pipelines are made on several threads, which cut a first start from 12.8 s to 7.5 s.
 - **Grass is drawn before the ground** and shares its material rules through
   `ground_cover.glsl`; change those there, never in one shader alone. The density rule
   is written twice, in `GrassTiles::density` and `grass.vert`, and must match.

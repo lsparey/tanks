@@ -78,6 +78,7 @@ const char* graphicsLabel(GraphicsRow row) {
         case GraphicsRow::Resolution: return "RENDER RESOLUTION";
         case GraphicsRow::Shadows: return "SHADOWS";
         case GraphicsRow::TreeShadows: return "TREE SHADOWS";
+        case GraphicsRow::BouncedLight: return "BOUNCED LIGHT";
         case GraphicsRow::RayQuality: return "RAY QUALITY";
         case GraphicsRow::AmbientOcclusion: return "AMBIENT OCCLUSION";
         case GraphicsRow::TreeDetail: return "TREE DETAIL";
@@ -95,6 +96,7 @@ const char* graphicsKey(GraphicsRow row) {
         case GraphicsRow::Resolution: return "";
         case GraphicsRow::Shadows: return "F5";
         case GraphicsRow::TreeShadows: return "F6";
+        case GraphicsRow::BouncedLight: return "G";
         case GraphicsRow::RayQuality: return "";
         case GraphicsRow::AmbientOcclusion: return "F7";
         case GraphicsRow::TreeDetail: return "F8";
@@ -114,6 +116,7 @@ std::string graphicsValue(GraphicsRow row, const Graphics& g) {
         case GraphicsRow::Shadows: return onOff(g.shadows);
         case GraphicsRow::TreeShadows:
             return g.treeShadowMode == 0 ? "RAY TRACED" : "SHADOW MAPS";
+        case GraphicsRow::BouncedLight: return g.bouncedLight >= 2 ? "FULL" : g.bouncedLight == 1 ? "ON" : "OFF";
         case GraphicsRow::RayQuality: return g.rayQuality >= 2 ? "HIGH" : g.rayQuality == 1 ? "MEDIUM" : "LOW";
         case GraphicsRow::AmbientOcclusion: return onOff(g.ambientOcclusion);
         case GraphicsRow::TreeDetail: return g.fullTreeDetail ? "FULL" : "REDUCED";

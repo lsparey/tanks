@@ -772,7 +772,24 @@ const vec3 kCanopyTransmitTint = vec3(0.72, 1.0, 0.55);
 // took this branch. With the phases separated, each loop body holds
 // exactly one query, like every other trace helper in this file.
 const int kMaxIndirectSamples = 4;
-vec3 traceIndirect(vec3 origin, vec3 normal, float seedBase, int sampleCount) {
+
+// The n-th of a sequence of points that fills a square evenly however many are taken
+// (Roberts' R2), so each frame's rays go where earlier frames' did not.
+vec2 indirectPoint(vec2 start, int n) {
+    return fract(start + float(n) * vec2(0.7548776662, 0.5698402910));
+}
+
+// What a bounce ray sees the ground as: the mixture of grasses growing there.
+vec3 indirectAlbedoAt(uint material, vec3 position) {
+    vec3 albedo = indirectHitAlbedo(material);
+    if (material == 1u && max(abs(position.x), abs(position.z)) < 0.5 * kTerrainWorldSize)
+        albedo *= swardAt(position.xz).tint;
+    return albedo;
+}
+
+// start: where in the sequence's square this pixel begins; first: how many of its
+// points have been used. SECOND_BOUNCE follows the light back one more surface.
+vec3 traceIndirect(vec3 origin, vec3 normal, vec2 start, int first, int sampleCount) {
     vec3 toLight = normalize(-frame.lightDir.xyz);
     sampleCount = min(sampleCount, kMaxIndirectSamples);
 
@@ -787,11 +804,8 @@ vec3 traceIndirect(vec3 origin, vec3 normal, float seedBase, int sampleCount) {
     for (int i = 0; i < kMaxIndirectSamples; ++i) {
         hit[i] = false;
         if (i >= sampleCount) continue;
-        // Its own irrational offsets so these don't correlate with the
-        // shadow or AO sample sets sharing this seed.
-        float u1 = fract(seedBase + float(i) * 0.4142135624);
-        float u2 = fract(seedBase * 1.7320508076 + float(i) * 0.2360679775);
-        vec3 dir = cosineSampleHemisphere(normal, u1, u2);
+        vec2 u = indirectPoint(start, first + i);
+        vec3 dir = cosineSampleHemisphere(normal, u.x, u.y);
 
         rayQueryInitializeEXT(rayQuery, sceneTLAS, gl_RayFlagsOpaqueEXT, 0x07u, origin, 0.001, dir,
                               kIndirectRange);
@@ -822,11 +836,40 @@ vec3 traceIndirect(vec3 origin, vec3 normal, float seedBase, int sampleCount) {
         hit[i] = true;
         hitPos[i] = origin + dir * rayQueryGetIntersectionTEXT(rayQuery, true);
         hitNormal[i] = n;
-        hitAlbedo[i] = indirectHitAlbedo(material);
+        hitAlbedo[i] = indirectAlbedoAt(material, hitPos[i]);
         hitLeaf[i] = material == 2u ? 1.0 : 0.0;
         // Sky seen through a crown, attenuated -- see kCanopySkyTransmit.
         if (material == 2u && dir.y > 0.0)
             sum += skyRadiance(dir) * kCanopySkyTransmit * kCanopyTransmitTint;
+    }
+
+    // Between them: what light reaches each hit from everything else. One more ray says
+    // whether that is sky or another surface; otherwise assume open sky.
+    vec3 hitFill[kMaxIndirectSamples];
+    for (int i = 0; i < kMaxIndirectSamples; ++i) {
+        hitFill[i] = vec3(0.0);
+        if (!hit[i]) continue;
+        hitFill[i] = skyAmbientTint(hitNormal[i]) * frame.ambientColor.w;
+#ifdef SECOND_BOUNCE
+        vec2 u = indirectPoint(start.yx + 0.37, first + i);
+        vec3 dir = cosineSampleHemisphere(hitNormal[i], u.x, u.y);
+        rayQueryInitializeEXT(rayQuery, sceneTLAS, gl_RayFlagsOpaqueEXT, 0x07u, hitPos[i] + hitNormal[i] * 0.02,
+                              0.001, dir, kIndirectRange);
+        while (rayQueryProceedEXT(rayQuery)) {}
+        if (rayQueryGetIntersectionTypeEXT(rayQuery, true) == gl_RayQueryCommittedIntersectionNoneEXT) {
+            hitFill[i] = dir.y >= 0.0 ? skyRadiance(dir)
+                       : indirectHitAlbedo(1u) * (frame.sunColor.rgb * frame.sunColor.w * max(toLight.y, 0.0) + hitFill[i]);
+        } else {
+            // No more rays from here: ground is mostly in the sun, and other things about
+            // half of the time.
+            uint material = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rayQuery, true));
+            vec3 sun = frame.sunColor.rgb * frame.sunColor.w * max(toLight.y, 0.0);
+            vec3 there = indirectAlbedoAt(material, hitPos[i] + dir * rayQueryGetIntersectionTEXT(rayQuery, true)) *
+                         (sun * (material == 1u ? 0.6 : 0.3) + hitFill[i] * 0.6);
+            if (material == 2u && dir.y > 0.0) there += skyRadiance(dir) * kCanopySkyTransmit * kCanopyTransmitTint;
+            hitFill[i] = there;
+        }
+#endif
     }
 
     // Phase 2: shade each hit point -- N.L, then a shadow ray to find out
@@ -842,10 +885,7 @@ vec3 traceIndirect(vec3 origin, vec3 normal, float seedBase, int sampleCount) {
         // so no shadow ray is needed for this part.
         direct += hitLeaf[i] * frame.sunColor.rgb * frame.sunColor.w * kLeafUndersideTransmit *
                   max(dot(-hitNormal[i], toLight), 0.0);
-        // The hit point's own sky fill, as the analytic term would estimate
-        // it -- a second bounce stand-in so shade-on-shade isn't pure black.
-        vec3 fill = skyAmbientTint(hitNormal[i]) * frame.ambientColor.w;
-        sum += hitAlbedo[i] * (direct + fill);
+        sum += hitAlbedo[i] * (direct + hitFill[i]);
     }
     return sum / float(sampleCount);
 }
@@ -1151,7 +1191,7 @@ void main() {
         vec2 grassUV = sampleUV + grassNoise * 0.22;
         // Where real blades stand (see grass.vert), the picture under them only
         // fills gaps: sample it blurred, or its large flat blades show through.
-        float underBlades = mix(2.5, 1.0, smoothstep(18.0, 42.0, currentViewDist));
+        float underBlades = mix(1.3, 1.0, smoothstep(18.0, 42.0, currentViewDist));
         vec2 grassDx = dFdx(grassUV) * underBlades, grassDy = dFdy(grassUV) * underBlades;
         vec2 grassScale = vec2(1.5, 1.03);  // about 2 m and 3 m a tile
         vec2 bareScale = vec2(bareLayer < 0.5 ? 0.61 : 1.0, bareLayer > 1.5 ? 0.57 : 1.0);
@@ -1216,7 +1256,16 @@ void main() {
             grassColor *= mix(vec3(1.0), fieldTint(fragWorldPos.xz, fragUV.y, length(uvDx + uvDy) * 3.0), worked);
         }
         // Under standing blades the ground sees little of the sky or sun.
-        grassColor *= mix(0.66, 0.88, smoothstep(6.0, 38.0, currentViewDist));
+        grassColor *= mix(0.46, 0.88, smoothstep(8.0, 42.0, currentViewDist));
+        // The same patches as the blades, and beyond those the light and dark of tufts,
+        // until they are smaller than a pixel.
+        Sward sward = swardAt(fragWorldPos.xz);
+        float managed = smoothstep(4.0, 16.0, outsideMap);
+        grassColor *= mix(sward.tint, vec3(1.0), managed);
+        float footprint = max(length(uvDx), length(uvDy)) * 3.0;
+        float tufts = valueNoise2D(fragWorldPos.xz * 2.4 + 5.0) * 0.55 + valueNoise2D(fragWorldPos.xz * 0.95 + 71.0) * 0.45;
+        grassColor *= mix(1.0, 0.48 + 1.04 * tufts, sward.tufted * smoothstep(8.0, 30.0, currentViewDist) *
+                          (1.0 - smoothstep(0.35, 1.6, footprint)) * (1.0 - managed));
         // Dead leaves and earth show between the thin grass under trees.
         if (outsideMap < 0.0) {
             bool needles;
@@ -1673,9 +1722,18 @@ void main() {
         ? traceAO(rayOrigin, rayNormal, aoSeed, aoSamples, kAORadius, kAOStrength) : 1.0;
     vec3 rawIndirect = vec3(0.0);
 #ifdef GLOBAL_ILLUMINATION
-    float giSeed = fract(noiseSeed * 3.1415926 + 0.7071067);
-    if (giEnabled && !foliageRaysSkipped)
-        rawIndirect = traceIndirect(rayOrigin, rayNormal, giSeed, giSamples);
+    // Full bounced light takes twice the rays and follows them further.
+#ifdef SECOND_BOUNCE
+    const int passes = 2;
+#else
+    const int passes = 1;
+#endif
+    if (giEnabled && !foliageRaysSkipped) {
+        vec2 start = vec2(interleavedGradientNoise(gl_FragCoord.xy), interleavedGradientNoise(gl_FragCoord.yx + vec2(113.0, 47.0)));
+        int used = int(frame.cameraPos.w) * giSamples * passes;
+        for (int pass = 0; pass < passes; ++pass)
+            rawIndirect += traceIndirect(rayOrigin, rayNormal, start, used + pass * giSamples, giSamples) / float(passes);
+    }
 #endif
 
     // Temporal accumulation: blend this frame's noisy few-sample estimates
@@ -1931,8 +1989,26 @@ void main() {
                 // tank is the exception: its reprojection is approximate and
                 // its lighting genuinely moves with it, so it takes a faster
                 // blend and accepts some residual noise.
-                float giAlpha = isTank ? 0.35 : 0.10;
-                indirect = mix(historyRaySample.gba, rawIndirect, giAlpha);
+                float giAlpha = isTank ? 0.20 : 0.08;
+                vec3 before = historyRaySample.gba;
+#ifdef GLOBAL_ILLUMINATION
+                // Bounced light varies gently, so neighbours on the same surface help
+                // settle it. (Shadows must not be spread like this; see above.)
+                if (giEnabled) {
+                    vec2 texel = 1.0 / vec2(textureSize(historyShadow, 0));
+                    float angle = 6.2831853 * noiseSeed, weight = 1.0;
+                    vec2 reach = vec2(cos(angle), sin(angle)) * (currentViewDist < 20.0 ? 3.5 : 2.0);
+                    for (int i = 0; i < 4; ++i) {
+                        vec2 at = prevUV + reach * texel;
+                        reach = vec2(-reach.y, reach.x);
+                        if (abs(texture(historyShadow, at).z - expectedPrevDist) > 0.5 * tolerance) continue;
+                        before += 0.5 * texture(historyFoliage, at).gba;
+                        weight += 0.5;
+                    }
+                    before /= weight;
+                }
+#endif
+                indirect = mix(before, rawIndirect, giAlpha);
             }
         }
     }
@@ -2102,12 +2178,18 @@ void main() {
         bladeNormal = normalize(cross(fragModelPos, fragTangent));
         if (dot(bladeNormal, frame.cameraPos.xyz - fragWorldPos) < 0.0) bladeNormal = -bladeNormal;
         float facingSun = dot(bladeNormal, toLight);
-        bladeOpen = mix(0.88, mix(0.34, 1.12, up * (1.6 - 0.6 * up)), nearBlades);
+        vec2 open = petals || dead ? vec2(0.34, 1.12) : fragFoliageFade.xy;
+        bladeOpen = mix(mix(0.88, 0.80 * open.y, petals || dead ? 0.0 : fragFoliageFade.z),
+                        mix(open.x, open.y, up * (1.6 - 0.6 * up)), nearBlades);
         float ground = max(dot(normal, toLight), 0.0);
         float reflected = mix(ground, 0.35 * ground + 0.75 * max(facingSun, 0.0), nearBlades);
         float through = 0.75 * max(-facingSun, 0.0) * nearBlades;
         vec3 sun = frame.sunColor.rgb * frame.sunColor.w * shadowFactor * bladeOpen;
-        lighting = ambientFill * mix(bladeOpen, 1.0, 0.35) + sun * (reflected + through * vec3(1.38, 1.38, 0.45));
+        // Deep in a tuft, what light there is has come off and through other blades.
+        float enclosed = (1.0 - clamp(bladeOpen, 0.0, 1.0)) * nearBlades;
+        lighting = ambientFill * mix(bladeOpen, 1.0, 0.35) * mix(vec3(1.0), vec3(0.86, 1.12, 0.50), enclosed) +
+                   sun * (reflected + through * vec3(1.38, 1.38, 0.45)) +
+                   frame.sunColor.rgb * frame.sunColor.w * shadowFactor * ground * enclosed * vec3(0.10, 0.15, 0.03);
         if (dead) {
             // Lying among the grass, and too dry to let light through.
             lighting = ambientFill * 0.85 + sun * mix(ground, max(facingSun, 0.0), 0.7 * nearBlades) * 0.92;

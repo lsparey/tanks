@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <memory>
 #include <vector>
@@ -104,7 +105,7 @@ public:
         // This also feeds skyAmbientTint and the fog colour, both of which
         // wanted it: a paler sky fills shadows with a greyer, flatter light
         // and hazes mid-distance ground toward near-white.
-        // skyZenith.w: one-bounce indirect lighting enabled (basic.frag's
+        // skyZenith.w: bounces of indirect lighting, 0 to 2 (basic.frag's
         // traceIndirect; only honoured in the ray-traced tree-shadow mode).
         glm::vec4 skyZenith{0.055f, 0.175f, 0.52f, 0.0f};
         glm::vec4 skyHorizon{0.22f, 0.34f, 0.60f, 0.0f};
@@ -306,12 +307,13 @@ public:
     void updateHistoryDescriptor(size_t frameIndex, VkImageView historyView, VkSampler historySampler,
                                   VkImageView foliageHistoryView, VkSampler foliageHistorySampler);
 
-    // gi selects the variant built from the GLOBAL_ILLUMINATION module -- see
+    // bounces (0 to 2) selects the variant built with that much bounced light -- see
     // Pipeline.cpp for why the indirect gather has to be compiled out of the
-    // default variant entirely. Sky traces no rays, so both values return the
+    // default variant entirely. Sky traces no rays, so every value returns the
     // same pipeline.
-    VkPipeline handle(Surface surface, bool gi) const {
-        return surfacePipelines_[gi && surface != Surface::Sky]
+    // Leaves stop at one bounce: a second hardly shows in a crown, and costs the most there.
+    VkPipeline handle(Surface surface, int bounces) const {
+        return surfacePipelines_[surface == Surface::Sky ? 0 : surface == Surface::TreeFoliage ? std::min(bounces, 1) : bounces]
                                 [static_cast<size_t>(surface)];
     }
     VkDescriptorSetLayout sceneSetLayout() const { return descriptorSetLayout_; }
@@ -353,8 +355,8 @@ private:
     VkPipeline foliageDepthPipeline_ = VK_NULL_HANDLE;
     VkPipeline leafCutoutPipeline_ = VK_NULL_HANDLE;
     VkPipeline foliageShadowPipeline_ = VK_NULL_HANDLE;
-    // [default, one-bounce indirect lighting][Surface].
-    std::array<std::array<VkPipeline, static_cast<size_t>(Surface::Grass) + 1>, 2> surfacePipelines_{};
+    // [bounces of indirect light][Surface].
+    std::array<std::array<VkPipeline, static_cast<size_t>(Surface::Grass) + 1>, 3> surfacePipelines_{};
     VkDescriptorPool descriptorPool_ = VK_NULL_HANDLE;
     std::array<VkDescriptorSet, CommandContext::kFramesInFlight> descriptorSets_{};
     std::array<VkDescriptorSet, CommandContext::kFramesInFlight> tlasDescriptorSets_{};

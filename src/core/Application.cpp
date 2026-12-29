@@ -1553,7 +1553,7 @@ void Application::mainLoop() {
             if (aoKey && !prevAoKeyDown_) toggleAmbientOcclusion();
             prevAoKeyDown_ = aoKey;
             bool giKey = glfwGetKey(window_, GLFW_KEY_G) == GLFW_PRESS;
-            if (giKey && !prevGiKeyDown_) toggleGlobalIllumination();
+            if (giKey && !prevGiKeyDown_) setBouncedLight((bouncedLight_ + 1) % 3);
             prevGiKeyDown_ = giKey;
 
             bool treeLodKey = glfwGetKey(window_, GLFW_KEY_F8) == GLFW_PRESS;
@@ -2015,6 +2015,7 @@ void Application::activatePauseMenuItem(int item) {
         }
         case PauseMenu::GraphicsRow::Shadows: toggleShadows(); break;
         case PauseMenu::GraphicsRow::TreeShadows: cycleTreeShadows(); break;
+        case PauseMenu::GraphicsRow::BouncedLight: setBouncedLight((bouncedLight_ + 1) % 3); break;
         case PauseMenu::GraphicsRow::RayQuality: setRayQuality((rayQualityPreset_ + 2) % 3); break;
         case PauseMenu::GraphicsRow::AmbientOcclusion: toggleAmbientOcclusion(); break;
         case PauseMenu::GraphicsRow::TreeDetail: toggleTreeDetail(); break;
@@ -2031,6 +2032,7 @@ PauseMenu::Graphics Application::graphicsOptions() const {
     g.fullScreen = glfwGetWindowMonitor(window_) != nullptr;
     g.shadows = shadowsEnabled_;
     g.treeShadowMode = treeShadowMode_;
+    g.bouncedLight = giPipelineActive() ? bouncedLight_ : 0;
     g.rayQuality = rayQualityPreset_;
     g.renderScale = renderScale_;
     g.ambientOcclusion = aoEnabled_;
@@ -2050,6 +2052,7 @@ void Application::toggleShadows() {
 
 void Application::cycleTreeShadows() {
     setTreeShadowMode((treeShadowMode_ + 1) % 2);
+    if (treeShadowMode_ != 0) bouncedLight_ = 0;  // it needs the rays
     const char* names[] = {"ray traced", "shadow maps (PCSS)"};
     std::cout << "Tree shadows: " << names[treeShadowMode_] << " (F6 cycles)\n";
     profiler_.clear();
@@ -2075,15 +2078,16 @@ void Application::toggleAmbientOcclusion() {
     std::cout << "Ambient occlusion " << (aoEnabled_ ? "on" : "off") << " (F7 toggles)\n";
 }
 
-void Application::toggleGlobalIllumination() {
-    giEnabled_ = !giEnabled_;
+void Application::setBouncedLight(int level) {
+    bouncedLight_ = std::clamp(level, 0, 2);
+    if (bouncedLight_ > 0) setTreeShadowMode(0);
     shadowHistoryReset_ = true;
     profiler_.clear();
     performanceWarmup_ = 60;
     gpuTimingInitialized_ = false;
     gpuTimestampsReady_.fill(false);
-    std::cout << "Global illumination " << (giEnabled_ ? "on" : "off")
-              << " (G toggles; ray-traced tree shadow mode only)\n";
+    const char* names[] = {"off", "on", "full"};
+    std::cout << "Bounced light: " << names[bouncedLight_] << " (G cycles)\n";
 }
 
 void Application::toggleTreeDetail() {
@@ -4925,7 +4929,7 @@ void Application::drawFrame() {
         2.f*TreeShadowCascades::kHalfWidths[1],2.f*TreeShadowCascades::kHalfWidths[2],TreeShadowCascades::kDepthRange);
     ubo.treeShadowParams = glm::vec4(float(treeShadowMode_),float(TreeShadowCascades::kResolution),
                                     shadowHistoryReset_ ? 1.f : 0.f, aoEnabled_ ? 1.f : 0.f);
-    ubo.skyZenith.w = giEnabled_ ? 1.f : 0.f;
+    ubo.skyZenith.w = float(bouncedLight_);
     ubo.rayBudget.x = float(rayQualityPreset_);
     gatherMovingSolids(ubo);
     pipeline_->updateFrameUBO(currentFrame_, ubo);
@@ -5526,7 +5530,7 @@ void Application::drawFrame() {
 
     auto bindSurface = [&](Pipeline::Surface surface) {
         vkCmdBindPipeline(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                          pipeline_->handle(surface, giPipelineActive()));
+                          pipeline_->handle(surface, giPipelineActive() ? bouncedLight_ : 0));
     };
     VkDescriptorSet descriptorSet = pipeline_->descriptorSet(currentFrame_);
     vkCmdBindDescriptorSets(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
@@ -5546,7 +5550,7 @@ void Application::drawFrame() {
         const auto stream = depthOnly ? Mesh::Stream::Positions : Mesh::Stream::Full;
         vkCmdBindPipeline(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
                           depthOnly ? pipeline_->foliageDepthHandle()
-                                    : pipeline_->handle(Pipeline::Surface::TreeFoliage, giPipelineActive()));
+                                    : pipeline_->handle(Pipeline::Surface::TreeFoliage, giPipelineActive() ? bouncedLight_ : 0));
         for (size_t variant = 0; variant < treeVariantCount; ++variant) {
             const auto& batch = foliageBatches[variant];
             if (!batch.count) continue;

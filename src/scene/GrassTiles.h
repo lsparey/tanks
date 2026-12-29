@@ -15,7 +15,7 @@
 class GrassTiles {
 public:
     static constexpr float kTileSize = 2.0f;
-    static constexpr int kBladesPerTile = 1500;
+    static constexpr int kBladesPerTile = 2100;
     static constexpr float kFullDensityDistance = 5.0f;
     static constexpr float kRange = 48.0f;
     // Beyond this a blade is one triangle instead of three.

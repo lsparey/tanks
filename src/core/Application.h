@@ -115,10 +115,11 @@ public:
     // per-pixel (ray queries above all) scales with it while the HUD stays
     // native. RESOLUTION in the pause menu; --render-scale on the CLI.
     void setRenderScale(float scale);
-    void setGlobalIllumination(bool enabled) { giEnabled_ = enabled; shadowHistoryReset_ = true; }
+    // 0 off, 1 one bounce, 2 full: two bounces and twice the rays. Any needs ray-traced tree shadows.
+    void setBouncedLight(int level);
     // The GI pipeline variants only do anything in the ray-traced tree
     // shadow mode (basic.frag gates on both), so don't pay for them elsewhere.
-    bool giPipelineActive() const { return giEnabled_ && treeShadowMode_ == 0 && shadowsEnabled_; }
+    bool giPipelineActive() const { return bouncedLight_ > 0 && treeShadowMode_ == 0 && shadowsEnabled_; }
     // App-local deterministic driving check (fixed timestep, forward drive
     // held between fixed frames) for inspecting temporal artifacts --
     // ghosting/trails behind the moving tank -- in automated captures,
@@ -243,7 +244,6 @@ private:
     void toggleShadows();
     void cycleTreeShadows();
     void toggleAmbientOcclusion();
-    void toggleGlobalIllumination();
     void toggleTreeDetail();
     void toggleReflections();
     void toggleAntiAliasing();
@@ -272,7 +272,7 @@ private:
     // only active in the ray-traced tree-shadow mode. Off by default: it is
     // the most expensive thing in that already-expensive quality path.
     // --gi enables it from the command line; G toggles in game.
-    bool giEnabled_ = false;
+    int bouncedLight_ = 0;
     bool prevGiKeyDown_ = false;
     bool reflectionRaysEnabled_ = true;
     bool prevReflectionKeyDown_ = false;

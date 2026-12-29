@@ -42,7 +42,7 @@ int main(int argc, char** argv) {
         int treeShadowMode = 1;
         int rayQuality = 1;
         float renderScale = 0.85f;
-        bool globalIllumination = false;
+        int bouncedLight = 0;
         bool shadowPreview = false, freezeWind = false, drivePreview = false;
         auto treeLodMode = Application::TreeLodMode::Reduced;
         bool treeLodBenchmark = false;
@@ -111,7 +111,8 @@ int main(int argc, char** argv) {
             if (std::strcmp(argv[i], "--fullscreen") == 0) fullScreen = true;
             if (std::strcmp(argv[i], "--windowed") == 0) fullScreen = false;
             if (std::strcmp(argv[i], "--profile") == 0) profile = true;
-            if (std::strcmp(argv[i], "--gi") == 0) globalIllumination = true;
+            if (std::strcmp(argv[i], "--gi") == 0) bouncedLight = 1;
+            if (std::strcmp(argv[i], "--gi-full") == 0) bouncedLight = 2;
             if (std::strcmp(argv[i], "--static-tracks") == 0) animateTracks = false;
             if (std::strcmp(argv[i], "--weapon-preview") == 0) weaponPreview = true;
             if (std::strcmp(argv[i], "--match") == 0) matchEnabled = true;
@@ -205,7 +206,7 @@ int main(int argc, char** argv) {
         app.setTreeShadowMode(treeShadowMode);
         app.setRayQuality(rayQuality);
         app.setRenderScale(renderScale);
-        app.setGlobalIllumination(globalIllumination);
+        app.setBouncedLight(bouncedLight);
         app.setShadowPreview(shadowPreview,freezeWind);
         app.setDrivePreview(drivePreview);
         app.setMatchPreview(matchPreview);

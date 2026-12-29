@@ -29,24 +29,30 @@ function(compile_shaders TARGET_NAME)
         )
         list(APPEND SHADER_OUTPUTS ${SHADER_OUTPUT})
         if(SHADER_SOURCE STREQUAL "basic.frag")
-            # Second build of the lighting shader with the one-bounce indirect
-            # gather compiled in (see basic.frag's kGlobalIllumination for
-            # why this must be a separate module rather than a specialization
-            # constant). Pipeline loads it for its GI pipeline variants.
-            set(GI_OUTPUT "${CMAKE_SOURCE_DIR}/shaders/basic_gi.frag.spv")
-            add_custom_command(
-                OUTPUT ${GI_OUTPUT}
-                COMMAND ${GLSLC_EXECUTABLE} ${SHADER_OPTIONS} -DGLOBAL_ILLUMINATION ${SHADER_INPUT} -o ${GI_OUTPUT}
-                DEPENDS ${SHADER_INPUT}
-                    "${CMAKE_SOURCE_DIR}/shaders/frame.glsl"
-                    "${CMAKE_SOURCE_DIR}/shaders/ground_cover.glsl"
-                    "${CMAKE_SOURCE_DIR}/shaders/leaf_shape.glsl"
-                    "${CMAKE_SOURCE_DIR}/shaders/tree_wind.glsl"
-                    "${CMAKE_SOURCE_DIR}/shaders/tree_shadow_filter.glsl"
-                COMMENT "Compiling shader ${SHADER_SOURCE} (GLOBAL_ILLUMINATION)"
-                VERBATIM
-            )
-            list(APPEND SHADER_OUTPUTS ${GI_OUTPUT})
+            # The lighting shader again with bounced light compiled in, and once more
+            # with its second bounce (see basic.frag's kGlobalIllumination for why
+            # these must be separate modules rather than a specialization constant).
+            # Pipeline loads them for its bounced-light variants.
+            foreach(VARIANT gi gi_full)
+                set(GI_OUTPUT "${CMAKE_SOURCE_DIR}/shaders/basic_${VARIANT}.frag.spv")
+                set(GI_DEFINES -DGLOBAL_ILLUMINATION)
+                if(VARIANT STREQUAL "gi_full")
+                    list(APPEND GI_DEFINES -DSECOND_BOUNCE)
+                endif()
+                add_custom_command(
+                    OUTPUT ${GI_OUTPUT}
+                    COMMAND ${GLSLC_EXECUTABLE} ${SHADER_OPTIONS} ${GI_DEFINES} ${SHADER_INPUT} -o ${GI_OUTPUT}
+                    DEPENDS ${SHADER_INPUT}
+                        "${CMAKE_SOURCE_DIR}/shaders/frame.glsl"
+                        "${CMAKE_SOURCE_DIR}/shaders/ground_cover.glsl"
+                        "${CMAKE_SOURCE_DIR}/shaders/leaf_shape.glsl"
+                        "${CMAKE_SOURCE_DIR}/shaders/tree_wind.glsl"
+                        "${CMAKE_SOURCE_DIR}/shaders/tree_shadow_filter.glsl"
+                    COMMENT "Compiling shader ${SHADER_SOURCE} (${VARIANT})"
+                    VERBATIM
+                )
+                list(APPEND SHADER_OUTPUTS ${GI_OUTPUT})
+            endforeach()
         endif()
     endforeach()
 

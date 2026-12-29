@@ -289,6 +289,7 @@ the swapchain and dependent render targets are recreated automatically.
 | `F4` | Reset performance samples for a new measurement |
 | `F5` | Toggle shadows and ambient occlusion together |
 | `F6` | Toggle tree shadows: shadow maps ↔ ray traced |
+| `G` | Bounced light: off, on, full |
 | `F7` | Toggle ambient occlusion independently while shadows are enabled |
 | `F8` | Toggle tree LOD; off forces full-detail bark and foliage |
 | `F9` | Toggle reflected-geometry rays; retain sky reflections |
@@ -595,6 +596,11 @@ captures measured 11–14% less foliage-lighting GPU time and 5–6% less total
 GPU time, with at most two 8-bit colour levels of image difference outside the
 HUD. See [the filter measurements](docs/archive/FOLIAGE_FILTER_PERFORMANCE.md).
 See [the redesign and validation notes](docs/archive/SHADOW_REDESIGN.md).
+
+**Bounced light** (`G`, BOUNCED LIGHT on the Graphics page, `--gi` or `--gi-full`) traces
+the light that surfaces pass to each other, so shade picks up colour from what is around
+it. It turns ray-traced tree shadows on. FULL follows light for a second bounce with twice
+the rays, and needs a much faster graphics card.
 
 ## Following camera
 

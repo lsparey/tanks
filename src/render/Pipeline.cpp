@@ -1,5 +1,7 @@
 #include "Pipeline.h"
 
+#include <future>
+#include <initializer_list>
 #include <fstream>
 #include <stdexcept>
 #include <vector>
@@ -466,6 +468,7 @@ void Pipeline::createPipeline(VkFormat colorFormat, VkFormat depthFormat, VkForm
     // kGlobalIllumination for why this is a separate module and not a
     // specialization constant.
     VkShaderModule giFragModule = loadShaderModule("basic_gi.frag.spv");
+    VkShaderModule fullGiFragModule = loadShaderModule("basic_gi_full.frag.spv");
 
     VkPipelineShaderStageCreateInfo vertStage{};
     vertStage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -611,23 +614,33 @@ void Pipeline::createPipeline(VkFormat colorFormat, VkFormat depthFormat, VkForm
     // the gather code present in the default shader (behind a branch that
     // never ran, or behind a specialization constant fixed to false) doubled
     // the cost of every fragment, so it is preprocessed out instead.
-    auto createSurface = [&](Surface surface, bool gi) {
-        const int32_t surfaceId = static_cast<int32_t>(surface);
-        const VkSpecializationMapEntry entry{0, 0, sizeof(surfaceId)};
-        const VkSpecializationInfo specialization{1, &entry, sizeof(surfaceId), &surfaceId};
-        stages[1].module = gi ? giFragModule : fragModule;
-        stages[1].pSpecializationInfo = &specialization;
-        VK_CHECK(vkCreateGraphicsPipelines(ctx_.device(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr,
-                                            &surfacePipelines_[gi][static_cast<size_t>(surface)]));
-        stages[1].module = fragModule;
-        stages[1].pSpecializationInfo = nullptr;
+    //
+    // They are the slowest part of a first start, before the driver has cached them, so
+    // they are made on several threads. Everything pipelineInfo points to must stay as
+    // it is until this returns.
+    auto createSurfaces = [&](std::initializer_list<Surface> surfaces, int mostBounces) {
+        std::vector<std::future<VkResult>> made;
+        for (Surface surface : surfaces)
+            for (int bounces = 0; bounces <= mostBounces; ++bounces)
+                made.push_back(std::async(std::launch::async, [&, surface, bounces] {
+                    const int32_t surfaceId = static_cast<int32_t>(surface);
+                    const VkSpecializationMapEntry entry{0, 0, sizeof(surfaceId)};
+                    const VkSpecializationInfo specialization{1, &entry, sizeof(surfaceId), &surfaceId};
+                    VkPipelineShaderStageCreateInfo ownStages[] = {pipelineInfo.pStages[0], pipelineInfo.pStages[1]};
+                    ownStages[1].module = bounces == 2 ? fullGiFragModule : bounces == 1 ? giFragModule : fragModule;
+                    ownStages[1].pSpecializationInfo = &specialization;
+                    VkGraphicsPipelineCreateInfo info = pipelineInfo;
+                    info.pStages = ownStages;
+                    return vkCreateGraphicsPipelines(ctx_.device(), VK_NULL_HANDLE, 1, &info, nullptr,
+                                                     &surfacePipelines_[bounces][static_cast<size_t>(surface)]);
+                }));
+        VkResult worst = VK_SUCCESS;
+        for (auto& one : made)
+            if (const VkResult result = one.get(); result != VK_SUCCESS) worst = result;
+        VK_CHECK(worst);
     };
-    createSurface(Surface::Sky, false);
-    for (Surface surface : {Surface::Terrain, Surface::Water, Surface::Tank, Surface::Bark, Surface::Rock,
-                            Surface::Plant, Surface::Prop}) {
-        createSurface(surface, false);
-        createSurface(surface, true);
-    }
+    createSurfaces({Surface::Sky}, 0);
+    createSurfaces({Surface::Terrain, Surface::Water, Surface::Tank, Surface::Bark, Surface::Rock, Surface::Plant, Surface::Prop}, 2);
 
     // Resolve the complementary LOD masks with a tiny depth-only shader.
     // Keeping discard out of the lighting shader preserves early depth rejection
@@ -666,8 +679,7 @@ void Pipeline::createPipeline(VkFormat colorFormat, VkFormat depthFormat, VkForm
     colorBlendAttachments[3] = velocityBlendAttachment;
     depthStencil.depthWriteEnable = VK_FALSE;
     depthStencil.depthCompareOp = VK_COMPARE_OP_EQUAL;
-    createSurface(Surface::TreeFoliage, false);
-    createSurface(Surface::TreeFoliage, true);
+    createSurfaces({Surface::TreeFoliage}, 1);
 
     // Grass works the same way, from blades generated in its own vertex
     // shader and visible from both sides.
@@ -676,8 +688,7 @@ void Pipeline::createPipeline(VkFormat colorFormat, VkFormat depthFormat, VkForm
     stages[0].module = grassModule;
     pipelineInfo.pVertexInputState = &noVertices;
     rasterizer.cullMode = VK_CULL_MODE_NONE;
-    createSurface(Surface::Grass, false);
-    createSurface(Surface::Grass, true);
+    createSurfaces({Surface::Grass}, 2);
     depthStencil.depthWriteEnable = VK_TRUE;
     depthStencil.depthCompareOp = VK_COMPARE_OP_LESS;
     stages[1].module = foliageDepthModule;
@@ -718,6 +729,7 @@ void Pipeline::createPipeline(VkFormat colorFormat, VkFormat depthFormat, VkForm
     vkDestroyShaderModule(ctx_.device(), vertModule, nullptr);
     vkDestroyShaderModule(ctx_.device(), fragModule, nullptr);
     vkDestroyShaderModule(ctx_.device(), giFragModule, nullptr);
+    vkDestroyShaderModule(ctx_.device(), fullGiFragModule, nullptr);
 }
 
 void Pipeline::updateTreeShadowDescriptor(VkImageView view, VkSampler sampler) {

@@ -136,6 +136,27 @@ void main() {
             head = (blade & 1) == 0;
         }
     }
+    // Most blades belong to a tuft: drawn in towards its middle and splayed outwards,
+    // tallest at the centre. The rest are a low, dark carpet between them.
+    Sward sward = swardAt(xz);
+    vec2 outward = vec2(0.0);
+    float tuftHeight = 0.78, tuftRoll = 0.5, tuftHue = 0.5, rim = 0.0;
+    bool tuft = flower == 0 && random01(state) < mix(0.45, 0.86, sward.tufted);
+    if (tuft) {
+        vec2 cell = floor(xz / kTuftSize);
+        tuftRoll = hash21(cell + 13.7);
+        tuftHue = hash21(cell + 57.1);
+        float big = hash21(cell + 91.3);
+        vec2 middle = (cell + 0.5) * kTuftSize, from = (xz - middle) / (0.5 * kTuftSize);
+        // A square of blades becomes a round tuft.
+        from *= max(abs(from.x), abs(from.y)) / max(length(from), 1e-3);
+        rim = min(length(from), 1.0);
+        vec2 centre = middle + (vec2(hash21(cell + 3.1), hash21(cell + 29.9)) - 0.5) * 0.7 * kTuftSize;
+        float spread = mix(0.62, 0.34, sward.tufted) * mix(0.75, 1.35, big) * kTuftSize;
+        xz = centre + from * spread;
+        outward = from;
+        tuftHeight = mix(0.90, mix(1.05, 1.95, big), sward.tufted) * (1.0 - 0.45 * rim * rim);
+    }
     if (max(abs(xz.x), abs(xz.y)) > 0.5 * kTerrainWorldSize) { hide(); return; }
 
     // Blades thin out with distance in index order and shrink into the ground
@@ -187,17 +208,16 @@ void main() {
         twig = fallen && roll < litter * 0.018;
         if (!fallen && roll > 1.0 - litter * 0.25) { hide(); return; }
     }
-    // Rougher clumps stand above the rest here and there.
-    float clump = smoothstep(0.62, 0.85, valueNoise2D(xz * 0.9 + vec2(31.0, 7.0)));
-    float bladeHeight = mix(0.055, 0.12, meadow) * (1.0 + 0.9 * clump) * (0.6 + 0.8 * sizeRoll) *
-                        (0.75 + 0.5 * valueNoise2D(xz * 1.7)) * mix(0.35, 1.0, grass) * grow;
+    float bladeHeight = mix(0.070, 0.120, meadow) * sward.height * tuftHeight * (0.65 + 0.7 * sizeRoll) *
+                        mix(0.35, 1.0, grass) * grow;
+    bool dry = flower == 0 && fract(shadeRoll * 7.13 + phase) < sward.dry * (tuft ? 1.0 : 2.0);
     // Seed heads stand above the longer grass.
-    bool seeding = flower == 0 && meadow > 0.35 && phase < 0.05 * meadow;
+    bool seeding = flower == 0 && tuft && phase < 0.02 * meadow + 0.30 * max(sward.dry - 0.08, 0.0);
     if (seeding) bladeHeight *= 1.55;
     bladeHeight *= 1.0 - 0.25 * litter;
     if (flower > 0) {
         // Flowers reach the light just above the grass around them.
-        float stand = mix(0.062, 0.115, meadow) * (1.0 + 0.7 * clump);
+        float stand = mix(0.070, 0.115, meadow) * sward.height;
         bladeHeight = stand * (flower == kButtercup ? 1.35 : flower == kRedClover ? 1.2 : 1.0) *
                       (0.85 + 0.4 * sizeRoll) * mix(0.35, 1.0, grass) * grow;
     }
@@ -222,7 +242,7 @@ void main() {
     float edge = (corner & 1) == 0 ? -0.5 : 0.5;
     if (corner == 4) edge = 0.0;
 
-    vec2 lean = facing * mix(0.15, 0.75, leanRoll) + facing * bent * 2.0;
+    vec2 lean = facing * mix(0.12, tuft ? 0.45 : 0.75, leanRoll) + outward * (0.25 + 0.65 * rim) + facing * bent * 2.0;
     vec2 now = lean + sway(xz, frame.windTime.x, phase) * (1.0 - bent);
     vec2 before = lean + sway(xz, frame.windTime.y, phase) * (1.0 - bent);
     float rise = bladeHeight * t * (1.0 - bent * 0.8);
@@ -239,7 +259,11 @@ void main() {
     vec3 colour = mix(textureLod(groundColourTex, vec3(uv * 1.5, 0.0), 5.0).rgb,
                       textureLod(groundColourTex, vec3(uv * 1.03, 1.0), 5.0).rgb, meadow);
     colour *= turfTint(control, fields, fieldsOn, cover.slope);
-    float near = 1.0 - smoothstep(4.0, 22.0, dist);
+    float near = 1.0 - smoothstep(6.0, 30.0, dist);
+    colour *= sward.tint;
+    // Tufts can be told apart for further than blades can.
+    float apart = 1.0 - smoothstep(20.0, 46.0, dist);
+    colour *= mix(vec3(1.0), mix(0.68, 1.30, tuftRoll) * mix(vec3(0.86, 0.98, 1.10), vec3(1.16, 1.03, 0.84), tuftHue), apart);
     colour *= mix(1.0, mix(0.82, 1.22, shadeRoll), mix(0.2, 1.0, near));
     colour *= mix(vec3(1.0), mix(vec3(0.94, 1.0, 0.9), vec3(1.12, 1.02, 0.9), leanRoll), near);
     // Paler towards the tip; basic.frag darkens the root by what shades it.
@@ -252,7 +276,13 @@ void main() {
     fragTangent = vec3(0.0, 1.0 - bent * 0.8, 0.0) + vec3(now.x, 0.0, now.y) * 2.0 * t;
     // How far up the blade, and how much single blades count here.
     fragUV = vec2(t, near);
-    fragFoliageFade = vec4(0.0);
+    // How open to the light its root and tip are: least low down among a big tuft,
+    // or beside one, and on the side of it away from the sun.
+    float sunSide = dot(outward, normalize(-frame.lightDir.xz + 1e-4));
+    float deep = clamp(sward.height * sward.tufted, 0.0, 1.5);
+    fragFoliageFade = vec4(tuft ? mix(0.36, 0.20, deep / 1.5) : mix(0.34, 0.17, deep / 1.5),
+                           tuft ? 1.12 + 0.16 * sunSide : mix(0.95, 0.62, deep / 1.5), apart, 0.0);
+    if (dry) colour = mix(colour, mix(vec3(0.165, 0.128, 0.058), vec3(0.215, 0.180, 0.088), sizeRoll), 0.85 * near);
     if (fallen) {
         // Flat on the ground or caught a little way up in the grass, curled,
         // and at rest whatever the wind does.
