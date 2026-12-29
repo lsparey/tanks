@@ -286,7 +286,7 @@ settings, so results stay comparable.
 | Input | Action |
 | --- | --- |
 | `W` / `S` | Drive forward / reverse |
-| `A` / `D` | Steer left / right; pivot at low speed |
+| `A` / `D` | Steer left / right, in reverse too, as in a car; pivot at low speed |
 | `Q` / `E` | Traverse turret left / right |
 | `R` / `F` | Raise / lower the main gun (+20° / −10° limits) |
 | Left mouse button or `Space` | Fire |

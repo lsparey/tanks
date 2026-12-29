@@ -1,5 +1,6 @@
 #include "Application.h"
 #include "SavedSettings.h"
+#include "../scene/Steering.h"
 #include "../scene/PowerUpShape.h"
 #include "PowerUpIcon.h"
 
@@ -1676,6 +1677,7 @@ void Application::mainLoop() {
             // The sticks fly the free camera while it is in use; the keyboard
             // has keys enough for both.
             if (cameraMode_ != CameraMode::Free) playerControls.addGamepad(gamepad_, driveEnabled, playerTurnActive);
+            playerControls.turn = hullTurn(playerControls.throttle, playerControls.turn, tank_->signedSpeed());
             tank_->update(playerControls, deltaTime, *terrain_,
                           playerObstacles, boundaryHalfExtent_, wadeDepth);
         }

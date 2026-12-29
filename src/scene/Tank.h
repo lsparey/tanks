@@ -86,7 +86,7 @@ public:
     // sticks for anything between.
     struct Controls {
         float throttle = 0.0f;
-        float turn = 0.0f;
+        float turn = 0.0f;      // of the hull, positive left; see hullTurn for a driver's steering
         float traverse = 0.0f;  // positive left, like turn
         float elevate = 0.0f;
         float power = 0.0f;

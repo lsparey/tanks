@@ -1,5 +1,6 @@
 #include "scene/Gamepad.h"
 #include "scene/KeyRamp.h"
+#include "scene/Steering.h"
 
 #include <cmath>
 #include <stdexcept>
@@ -112,4 +113,10 @@ int main() {
         require(ramp.update(0, 1 / rate) == 0, "Letting go stops at once");
         require(ramp.update(-1, 1 / rate) == -KeyRamp::kStart, "Pressing again starts slowly");
     }
+    // Steering left is positive, and so is the hull swinging left.
+    require(hullTurn(1, 1, 5) == 1 && hullTurn(1, -1, 0) == -1, "Forwards, the front goes the way you steer");
+    require(hullTurn(-1, 1, 0) == -1 && hullTurn(-1, -1, -5) == 1, "In reverse, the back does");
+    require(hullTurn(0, 1, 0) == 1 && hullTurn(0, 1, -2) == 1, "With no throttle it pivots as usual");
+    require(hullTurn(-1, 1, 5) == 1, "Braking from forward does not swap it");
+    require(hullTurn(-.2f, 1, 0) == 1 && hullTurn(-.7f, .7f, 0) == -.7f, "A stick pushed sideways still pivots");
 }
