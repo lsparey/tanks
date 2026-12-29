@@ -244,6 +244,12 @@ int main() {
         hud.begin();
         CombatHud::draw(hud,{1280,720},stuck);
         require(hud.vertices().size()>before && hud.missingGlyphs()==0,"Out of fuel, the display says to fire");
+        const size_t without=hud.vertices().size();
+        stuck.hitText="OPPONENT: SIDE HIT  -33%";
+        stuck.tracksHit=true;
+        hud.begin();
+        CombatHud::draw(hud,{1280,720},stuck);
+        require(hud.vertices().size()>without && hud.missingGlyphs()==0,"A hit is announced");
     }
 
     // Every hint also has a controller's wording. The panels here are the widest.
@@ -254,9 +260,13 @@ int main() {
         pad.mustFire=true;
         pad.playerCombat.shellsRemaining=3;
         pad.inventoryText="MORE DAMAGE X2    BIGGER BLAST X2    AIM ASSIST X2 (ARMED)";
-        for (bool match : {false,true}) {
-            pad.matchActive=pad.showMatchOverBanner=match;
+        for (int stage : {0,1,2}) {  // free play, a match, and its end
+            pad.matchActive=stage>0;
+            pad.showMatchOverBanner=stage==2;
             pad.matchOverText="OPPONENT WINS";
+            pad.scoreText="MEDIUM: 104 WON, 102 LOST";
+            pad.hitText="OPPONENT: FRONT HIT  -17%";
+            pad.tracksHit=true;
             for (auto extent : {glm::vec2(640,480),glm::vec2(1280,720),glm::vec2(720,1280)}) {
                 hud.begin();
                 CombatHud::draw(hud,extent,pad);

@@ -16,11 +16,12 @@ is the record of what was done.
 ## Where the project stands
 
 **Works today.** A complete 1v1 turn-based duel (fuel, shot power, splash damage,
-front armour, six crate power-ups, three AI tiers, replayable matches, menus, HUD),
+front, side and rear armour, track damage, hiding, six crate power-ups, three AI
+levels, a saved score, replayable matches, menus, HUD),
 plus free roam. An eroded terrain generator with lakes, material fields and
 playable spawns. PBR shading, linear HDR, TAA with upsampling, ray-traced or
 mapped shadows, and an experimental one-bounce GI module. The Debug build is clean
-and all 49 tests pass. Land and hazy hills continue past the play area
+and all 51 tests pass. Land and hazy hills continue past the play area
 (`TerrainSurround`; drawn only, with no collision or ray tracing). The ground blends
 turf, meadow, mud, soil, gravel and rock by height (`GroundMaterials`), from pictures
 in `assets/ground` made by an image model and prepared by `prepare_ground_textures`. Within
@@ -124,7 +125,7 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 
 | ID | Item | Size | Source |
 | --- | --- | --- | --- |
-| G4 | Seed sweep for AI difficulty. Hard was only checked on two seeds. | S | carried |
+| G13 | Two players on one computer, taking turns. Sight, armour, tracks and the score already treat both sides alike; needs a hand-over screen that hides the last player's view, and a menu choice. **Next.** | M | requested |
 | G5 | Track noise from recorded samples. Synthesised clatter was rejected twice. | S | carried |
 | G6 | Ground-dependent grip and braking, once terrain changes settle. | M | carried |
 | G7 | Pushable crates and other moving props. | L | carried |

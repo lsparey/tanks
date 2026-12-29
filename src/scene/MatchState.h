@@ -59,15 +59,6 @@ public:
         return (std::abs(forwardSpeed) * kFuelPerMeter + std::abs(angularSpeed) * kFuelPerRadian) * deltaTime;
     }
 
-    // Damage from a hit at `distance` from the hull surface (see
-    // Tank::distanceToHull), within a splashRadius: 1.0 (a full hit) at
-    // distance 0 -- which is exactly what a direct hit is, distanceToHull's
-    // own zero case, so this one formula covers both -- falling linearly to
-    // 0.0 at distance >= splashRadius. splashRadius must be > 0.
-    static float splashDamage(float distance, float splashRadius) {
-        return std::clamp(1.0f - distance / splashRadius, 0.0f, 1.0f);
-    }
-
     // Shot dispersion in degrees at a given permanent accuracyBonus (see
     // CombatantState::accuracyBonus, raised by collecting TighterAccuracy).
     // "Introduced as a small default" (PLAN.md): this baseline inaccuracy is
@@ -92,6 +83,7 @@ public:
         float damageMultiplier = 1.0f;        // this shot only; reset every consumeArmedPowerUp call
         float splashRadiusMultiplier = 1.0f;  // this shot only
         float accuracyBonus = 0.0f;           // permanent; see dispersionDegrees
+        bool tracksDamaged = false;           // half fuel for one turn: the coming one, or this one
     };
 
     explicit MatchState(float playerFuelCapacity = kDefaultFuelCapacity,
@@ -124,6 +116,10 @@ public:
     // Health cannot go below zero; reaching zero destroys the target and
     // ends the match immediately (Resolving -> GameOver).
     void applyDamage(CombatantId target, float damageInFullHits);
+
+    // Valid only in Phase::Resolving, for the side whose turn it is not: its next turn
+    // starts with half its fuel. Hit twice, it is no worse.
+    void damageTracks(CombatantId target);
 
     // Valid only in Phase::Resolving: every shell fired this turn has now
     // landed and settled. Returns to Turn if shells remain (e.g.

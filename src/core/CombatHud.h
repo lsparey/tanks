@@ -74,6 +74,11 @@ struct State {
     bool showMatchStartBanner = false;
     bool showMatchOverBanner = false;
     std::string_view matchOverText;
+    std::string_view scoreText;  // under either banner, e.g. "MEDIUM: 4 WON, 2 LOST"
+
+    // The latest hit on either tank, for a few seconds, e.g. "OPPONENT: REAR HIT  -50%".
+    std::string_view hitText;
+    bool hitOnPlayer = false, tracksHit = false;
 };
 
 // Full-area map seen from above: -Z is north and +X east, which puts the sun in

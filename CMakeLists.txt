@@ -17,7 +17,7 @@ option(TANKS_BUILD_GAME "Build the Vulkan game and its renderer/gameplay tests" 
 find_package(glm CONFIG REQUIRED)
 find_package(Threads REQUIRED)
 
-add_library(combat_hud STATIC src/core/CombatHud.cpp src/core/PowerUpIcon.cpp src/core/PauseMenu.cpp src/core/SavedSettings.cpp src/core/LoadingScreen.cpp
+add_library(combat_hud STATIC src/core/CombatHud.cpp src/core/PowerUpIcon.cpp src/core/PauseMenu.cpp src/core/SavedSettings.cpp src/core/MatchScore.cpp src/core/LoadingScreen.cpp
     src/core/TerrainMenuScreen.cpp src/render/HudGeometry.cpp
     src/scene/CrateTextureGenerator.cpp)
 target_include_directories(combat_hud PUBLIC src)
@@ -175,6 +175,7 @@ add_executable(tanks
     src/audio/AudioEngine.cpp
     src/core/Application.cpp
     src/core/TerrainMenu.cpp
+    src/core/OpponentTurn.cpp
     src/render/VulkanContext.cpp
     src/render/Swapchain.cpp
     src/render/CommandContext.cpp
@@ -378,6 +379,10 @@ if(BUILD_TESTING)
     target_include_directories(audio_engine_test PRIVATE src ${MINIAUDIO_INCLUDE_DIR})
     target_link_libraries(audio_engine_test PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
     add_test(NAME audio_engine COMMAND audio_engine_test)
+    add_executable(armour_hit_test tests/ArmourHitTest.cpp)
+    target_include_directories(armour_hit_test PRIVATE src)
+    target_link_libraries(armour_hit_test PRIVATE glm::glm)
+    add_test(NAME armour_hit COMMAND armour_hit_test)
     add_executable(sighting_test tests/SightingTest.cpp)
     target_include_directories(sighting_test PRIVATE src)
     target_link_libraries(sighting_test PRIVATE glm::glm)

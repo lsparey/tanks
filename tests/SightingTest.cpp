@@ -30,4 +30,13 @@ int main() {
     clear = true;
     run(90);
     require(sighting.known()->inView && sighting.known()->position.x == 90, "Seen again, it catches up");
+
+    clear = false;
+    run(95);
+    sighting.reveal({100, 0, 0}, {0, 0, 1});
+    run(120);
+    require(!sighting.known()->inView && sighting.known()->position.x == 100, "Firing shows where it was, not where it goes");
+    Sighting unseen;
+    unseen.reveal({5, 0, 0}, {1, 0, 0});
+    require(unseen.known() && !unseen.known()->inView, "Even if it was never seen");
 }

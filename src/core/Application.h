@@ -54,6 +54,8 @@
 #include "../render/Hedgerows.h"
 #include "../scene/WaterRipple.h"
 #include "../scene/WaterWake.h"
+#include "MatchScore.h"
+#include "../scene/ArmourHit.h"
 #include "../scene/Sighting.h"
 #include "../scene/TankWreck.h"
 #include "../scene/ChaseCamera.h"
@@ -121,6 +123,8 @@ public:
     // Starts with `start`: the saved choices, changed by any command-line options. Later
     // choices are added to `saved` and written to savedTo; an empty path saves nothing.
     void useGraphics(const PauseMenu::Graphics& start, const PauseMenu::Graphics& saved, std::filesystem::path savedTo);
+    // Carries on counting from the score in this file. Without one, only this run counts.
+    void keepScore(std::filesystem::path file);
     // The GI pipeline variants only do anything in the ray-traced tree
     // shadow mode (basic.frag gates on both), so don't pay for them elsewhere.
     bool giPipelineActive() const { return bouncedLight_ > 0 && treeShadowMode_ == 0 && shadowsEnabled_; }
@@ -133,6 +137,10 @@ public:
     // weaponPreview_: both tanks are AI-driven (see driveTankWithAI) with a
     // fixed timestep, for scripted regression/reproducibility captures.
     void setMatchPreview(bool enabled) { matchPreview_ = enabled; }
+    void setMatchTrial(int matches, OpponentAI::Difficulty player) {
+        trial_.matches = matches;
+        aiDifficulty_[static_cast<size_t>(CombatantId::Player)] = player;
+    }
     void setShadowPreview(bool enabled, bool freezeWind) {
         shadowPreview_ = enabled; freezeWind_ = freezeWind;
     }
@@ -507,7 +515,8 @@ private:
     // constructed (a plain value type, no Vulkan/heap resources) but only
     // consulted/advanced when matchEnabled_ is set.
     MatchState matchState_;
-    Sighting opponentSighting_;  // for the map
+    std::array<Sighting, 2> sightings_;  // by CombatantId: what that side knows of the other's tank
+    float opponentUnseenSeconds_ = 1e3f;
     bool matchEnabled_ = false;
     bool prevRestartKeyDown_ = false;
     // frameCounter_ this match (re)started on -- drives the brief
@@ -520,20 +529,17 @@ private:
     // unlike this codebase's purely-visual randomness (std::random_device
     // elsewhere) which doesn't need to be.
     std::mt19937 powerUpRng_;
-    // AI turn state (see driveTankWithAI/OpponentAI.h) -- one instance per
-    // combatant so either tank can be AI-driven (the opponent always, the
-    // player too under --match-preview). aiDifficulty_ is the chosen tier
-    // (see OpponentAI::Difficulty and --ai-difficulty). MatchState's Phase no longer
-    // distinguishes "still driving" from "ready to aim" (see PLAN.md's
-    // "fire at any time" design change), so `arrived` is what makes the AI
-    // keep behaving as drive-then-aim -- set once chooseMoveTarget's point
-    // is reached or fuel runs out, cleared only when this combatant's turn
-    // ends. `aimSolved` makes the fire solution get computed once per
-    // aiming attempt, not re-rolled every frame, so the point a tank
-    // visibly aims toward doesn't jitter; it resets between shots of a
-    // multi-shell turn so each shot gets its own aim-error roll.
-    OpponentAI::Difficulty aiDifficulty_ = OpponentAI::kMedium;
-    // One planned Hard shot -- see planTacticalShot.
+    std::array<OpponentAI::Difficulty, 2> aiDifficulty_{OpponentAI::kMedium, OpponentAI::kMedium};  // by CombatantId
+    // --match-trial: matches between two computer players, as fast as they can be worked out.
+    struct MatchTrial {
+        struct Side { int shots = 0, hits = 0; float damage = 0.0f, selfDamage = 0.0f; };
+        int matches = 0;  // still to play
+        uint32_t steps = 0;
+        std::array<Side, 2> side{};
+    } trial_;
+    // Counts a step and reports a finished match. False when there is no need to draw.
+    bool advanceMatchTrial();
+    // One planned shot -- see planTacticalShot.
     struct TacticalPlan {
         // Aim point in the target hull's own frame: meters along its
         // forward axis, meters above its base.
@@ -542,52 +548,40 @@ private:
         // since the gun pitches with the hull on a slope.
         float worldElevation = 0.0f;
         float damage = 0.0f;
+        float score = 0.0f;   // to compare plans by
+        float miss = 1e9f;    // metres, when nothing lands
     };
+    // How far a computer player has got with its turn; see OpponentTurn.cpp.
     struct AiTurnState {
-        bool moveTargetSet = false;
-        glm::vec2 moveTarget{0.0f};
-        bool arrived = false;
-        bool aimSolved = false;
-        // The one thing actually worth freezing per shot: everything else
-        // (bearing, power) is recomputed live every frame from current
-        // positions/orientation (see driveTankWithAI's aim block) -- both
-        // the shooter's hull and the target can still be sliding from
-        // residual momentum (leftover turning/driving momentum, or just
-        // having finished a turn) when aiming starts, so caching anything
-        // derived from a single snapshot silently goes stale by fire time.
-        // Only the random error itself should stay fixed for the whole
-        // shot (re-rolling it every frame would mean it never converges).
-        float aimErrorOffset = 0.0f;
-        float targetPower = 0.0f;
-        // Stuck recovery (see driveTankWithAI's movement block):
-        // stationarySeconds accumulates while commanded throttle isn't
-        // producing real forward speed -- chooseMoveTarget has no obstacle
-        // awareness, so a tree or rock can block the straight line to its
-        // target. Once it crosses the threshold, `unstuck` latches on a
-        // randomly chosen turn direction and reverses for
-        // unstuckRecoverySeconds (counted down from there) before trying
-        // forward again.
-        float stationarySeconds = 0.0f;
-        bool unstuck = false;
-        float unstuckTurnDirection = 1.0f;
-        float unstuckRecoverySeconds = 0.0f;
-        // Total time spent trying to reach the current moveTarget (reset
-        // whenever a fresh one is chosen) -- past kMaxMovementSeconds this
-        // combatant gives up repositioning and fires from wherever it is,
-        // so one stubborn obstacle can't stall its whole turn.
-        float movementSeconds = 0.0f;
-        // Hard only (see planTacticalShot): the plan being aimed, re-
-        // projected from the live target hull every frame like the bearing.
-        // replans counts pre-fire re-checks that re-planned this shot and
-        // relocations the moves to a better firing spot this turn, so
-        // neither can loop forever. faced: the hull has already turned to
-        // face the target for this arrival (see the movement block).
+        enum class Stage { Begin, Choose, Drive, Aim, Done } stage = Stage::Begin;
+        struct Candidate { glm::vec2 at; std::optional<PowerUpType> crate; };
+        std::vector<Candidate> candidates;  // where it could go
+        size_t judged = 0;                  // how many have been scored
+        float bestScore = 0.0f;
+        glm::vec2 moveTarget{0.0f};         // the best so far, then where it is going
+        int moves = 0;
+        bool retreating = false;            // it has fired, and is getting out of sight
+        float movementSeconds = 0.0f, stationarySeconds = 0.0f;
+        float backOffSeconds = 0.0f, backOffTurn = 1.0f;
+        std::optional<glm::vec3> guess;     // where it thinks an unseen target went
         TacticalPlan plan;
+        int partsPlanned = 0;
+        bool aimSolved = false;
+        float yawError = 0.0f, rangeError = 0.0f;  // of this shot: radians, and part of the range
         int replans = 0;
-        int relocations = 0;
-        bool faced = false;
+        float aimSeconds = 0.0f;
     };
     std::array<AiTurnState, 2> aiTurnState_;
+    // Kept from turn to turn: a gunner corrects from the last shell's fall.
+    struct AiGunnery { glm::vec3 firedAt{1e6f}; int shots = 0; };
+    std::array<AiGunnery, 2> aiGunnery_;
+    // The latest hit on either tank, for the display.
+    struct LastHit { CombatantId on = CombatantId::Player; ArmourHit::Hit hit; float age = 1e3f; } lastHit_;
+    void reportHit(CombatantId on, const ArmourHit::Hit& hit);
+    MatchScore score_;
+    std::filesystem::path scoreFile_;
+    bool matchCounted_ = false;
+    void countMatch();
     // Seconds of continued driving still allowed for whoever just fired
     // (the active combatant), reset to kPostFireDriveWindowSeconds each
     // time a shot is recorded (see fireProjectile) and counted down once
@@ -748,7 +742,28 @@ private:
     // stays grounded/settled the same way a manually-driven tank always
     // does. Always used for the opponent; also used for the player under
     // --match-preview (see matchPreview_).
-    void driveTankWithAI(Tank& self, Tank& opponent, CombatantId selfId, float deltaTime);
+    void driveTankWithAI(Tank& self, const Tank& other, CombatantId selfId, float deltaTime);
+    static constexpr float kSplashRadius = 4.5f;  // about one hull length
+    ArmourHit::Hull hullOf(const Tank& tank) const;
+    using Hulls = std::array<std::optional<ArmourHit::Hull>, 2>;  // by CombatantId
+    Hulls liveHulls() const;
+    // Whether a tank at `from` can see any part of one at `to`.
+    bool clearLine(const ArmourHit::Hull& from, const ArmourHit::Hull& to) const;
+    void updateSightings(float deltaTime);
+    // Where a computer player thinks the other tank is, from its Sighting and its guess.
+    ArmourHit::Hull believedTarget(CombatantId selfId) const;
+    // Whether a tank can drive straight there without meeting a tree, a rock or deep water.
+    bool clearDrive(glm::vec2 from, glm::vec2 to, float clearance) const;
+    void guessWhereTargetWent(const Tank& self, CombatantId selfId);
+    void beginChoosing(const Tank& self, CombatantId selfId);
+    bool keepChoosing(const Tank& self, CombatantId selfId);  // false once it has chosen
+    float spreadFor(CombatantId selfId) const;
+    Tank::Controls driveTowards(const Tank& self, AiTurnState& turn, float deltaTime);
+    // Plans one part of the shot; true after the last. All in one frame would be a visible hitch.
+    static constexpr int kPlanParts = 4;
+    bool planShot(const Tank& self, CombatantId selfId);
+    // Moves the gun towards the planned shot; true once it is on it.
+    bool aimAt(const Tank& self, const ArmourHit::Hull& target, AiTurnState& turn, float deltaTime, Tank::Controls& controls) const;
     // Resets matchState_, re-places both tanks at their cached spawn poses
     // and gives them a fresh crate layout -- no terrain regeneration needed
     // (see PLAN.md's "Match flow and deterministic replay"). Only reachable
@@ -772,27 +787,20 @@ private:
         size_t boxIndex = 0;
         std::optional<WeaponEffects::HitMark> mark = {}; // left on the trunk or boulder
     };
-    std::optional<ShellImpact> findShellImpact(const Projectile& shell, std::span<const TreeInstance> trees,
+    std::optional<ShellImpact> findShellImpact(const Projectile& shell, const Hulls& hulls, std::span<const TreeInstance> trees,
                                                std::span<const RockInstance> rocks) const;
-    // Match damage `target` takes from a hit at `hitXZ`: splash falloff
-    // from the hull surface (a direct hit is distance 0) times the firer's
-    // damage multiplier, halved inside the front-armor cone.
-    float shellDamageTo(const Tank& target, glm::vec2 hitXZ, float damageMultiplier,
-                        float splashRadiusMultiplier) const;
-    // Flies a shell from `muzzle` at `velocity` through findShellImpact
-    // (no side effects) and reports the match damage its impact deals to
-    // each tank, base multipliers, as fired by `shooter`.
-    struct SimulatedShot { float targetDamage = 0.0f, selfDamage = 0.0f; };
-    SimulatedShot simulateShot(glm::vec3 muzzle, glm::vec3 velocity, CombatantId shooter,
+    // Flies a shell from `muzzle` at `velocity` through findShellImpact (no side effects),
+    // against these tanks, and reports what it does to each and how far it misses by.
+    struct SimulatedShot { float targetDamage = 0.0f, selfDamage = 0.0f, miss = 1e9f; };
+    SimulatedShot simulateShot(glm::vec3 muzzle, glm::vec3 velocity, const Hulls& hulls, CombatantId shooter,
                                std::span<const TreeInstance> trees, std::span<const RockInstance> rocks) const;
-    // Hard (OpponentAI::Difficulty::tactical) fire planning: searches world
-    // elevations x aim points on the target's hull with simulateShot from a
-    // firing position (the pivot, the muzzle's height and its horizontal
-    // reach from the pivot -- the real ones, or a hypothetical spot's) and
-    // returns the best. `quick` drops the robustness samples and rear/deck
-    // aim points, for scouting. damage is 0 when nothing lands.
-    TacticalPlan planTacticalShot(glm::vec2 pivotXZ, float muzzleY, float muzzleReach, const Tank& opponent,
-                                  CombatantId selfId, bool quick) const;
+    // Searches world elevations x aim points on the target's hull with simulateShot from a
+    // firing position (the pivot, the muzzle's height and its horizontal reach from the
+    // pivot -- the real ones, or a hypothetical spot's) and returns the best. A `part` of
+    // kPlanParts is one aim point; without one, a quick look at the middle of the hull, for scouting. damage is 0 when
+    // nothing lands; the plan is then the nearest miss.
+    TacticalPlan planTacticalShot(glm::vec2 pivotXZ, float muzzleY, float muzzleReach, const ArmourHit::Hull& target,
+                                  CombatantId selfId, std::optional<int> part) const;
     // Gun sight laser rangefinder (see CombatHud::State::rangeMeters): the
     // first thing a straight ray down the player's bore meets within
     // kLaserMaxRange -- terrain, water, a crate, tree canopy, rock or the
@@ -801,11 +809,6 @@ private:
     LaserReturn laserRange() const;
     // How far along `from` to `to` (0..1) the first crate, tree or rock is; 1 if none.
     float firstSolidAlong(glm::vec3 from, glm::vec3 to) const;
-    // Whether the player's tank has a clear line to any part of the opponent's.
-    bool playerSeesOpponent() const;
-    // Hard, when planTacticalShot finds no shot from where it stands: the
-    // best nearby spot that has one, if any.
-    std::optional<glm::vec2> findTacticalFiringSpot(const Tank& self, const Tank& opponent, CombatantId selfId) const;
     void buildAccelerationStructures();
     void buildSolidReach();
     void gatherMovingSolids(Pipeline::FrameUBO& ubo) const;

@@ -21,6 +21,10 @@ PauseMenu::Graphics load(const std::filesystem::path& path, PauseMenu::Graphics 
 // False if it could not be written. The old file survives that.
 bool save(const std::filesystem::path& path, const PauseMenu::Graphics& settings);
 
+// The same for any small file of the player's: empty if there is none.
+std::string loadText(const std::filesystem::path& path);
+bool saveText(const std::filesystem::path& path, const std::string& text);
+
 // Copies to `saved` only what differs between before and after, so options given on
 // the command line for one run are not saved along with the player's choice.
 void keepChanges(PauseMenu::Graphics& saved, const PauseMenu::Graphics& before, const PauseMenu::Graphics& after);

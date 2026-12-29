@@ -1,5 +1,6 @@
 #include "scene/MatchState.h"
 
+#include <optional>
 #include <stdexcept>
 #include <tuple>
 
@@ -285,26 +286,34 @@ int main() {
         require(frame == 200, "scripted pivot did not exhaust fuel on the expected frame");
     }
 
-    // 12. splashDamage's curve, pinned at the hull, half radius and the
-    // edge -- the literal acceptance wording -- plus beyond the edge.
+    // 12. Damaged tracks: half the fuel for that tank's next turn, and only that one.
     {
-        constexpr float kRadius = 4.5f;
-        require(MatchState::splashDamage(0.0f, kRadius) == 1.0f, "Hull distance is a full hit");
-        require(MatchState::splashDamage(kRadius * 0.5f, kRadius) == 0.5f, "Half radius is half damage");
-        require(MatchState::splashDamage(kRadius, kRadius) == 0.0f, "Edge distance does no damage");
-        require(MatchState::splashDamage(kRadius * 1.5f, kRadius) == 0.0f, "Beyond the edge stays clamped at zero");
+        MatchState m;
+        m.damageTracks(CombatantId::Opponent);
+        require(!m.combatant(CombatantId::Opponent).tracksDamaged, "Nothing lands before a shell is fired");
+        auto turn = [&](std::optional<CombatantId> tracks) {
+            toResolving(m);
+            if (tracks) m.damageTracks(*tracks), m.damageTracks(*tracks);
+            m.notifyProjectilesSettled();
+        };
+        const float full = m.combatant(CombatantId::Opponent).fuelCapacity;
+        turn(CombatantId::Opponent);
+        require(m.combatant(CombatantId::Opponent).fuelRemaining == full / 2, "Hit twice, it still has half its fuel");
+        turn(CombatantId::Opponent);  // its own shell, on its own tracks
+        require(m.combatant(CombatantId::Player).fuelRemaining == full, "The other side is not affected");
+        turn(std::nullopt);
+        require(m.combatant(CombatantId::Opponent).fuelRemaining == full && !m.combatant(CombatantId::Opponent).tracksDamaged,
+                "Repaired by the turn after");
     }
 
-    // 13. A scripted match where every hit is a direct hit (splashDamage at
-    // distance 0) ends in destruction after exactly three -- the literal
+    // 13. A scripted match where every hit is a full hit ends in destruction after exactly three -- the literal
     // acceptance wording ("a scripted three-direct-hit match ends in
     // destruction").
     {
         MatchState m;
-        constexpr float kRadius = 4.5f;
         auto directHit = [&](CombatantId target) {
             toResolving(m);
-            m.applyDamage(target, MatchState::splashDamage(0.0f, kRadius));
+            m.applyDamage(target, 1.0f);
             m.notifyProjectilesSettled();
         };
         directHit(CombatantId::Opponent);  // Player's turn 1: 3.0 -> 2.0
@@ -318,15 +327,13 @@ int main() {
                 "Three direct hits destroy the target and end the match");
     }
 
-    // 14. Three edge-distance splash hits (splashDamage at distance ==
-    // radius, i.e. zero damage) leave the target undamaged and the match in
+    // 14. Hits at the edge of the blast (zero damage) leave the target undamaged and the match in
     // progress -- the acceptance wording's negative case.
     {
         MatchState m;
-        constexpr float kRadius = 4.5f;
         auto edgeHit = [&](CombatantId target) {
             toResolving(m);
-            m.applyDamage(target, MatchState::splashDamage(kRadius, kRadius));
+            m.applyDamage(target, 0.0f);
             m.notifyProjectilesSettled();
         };
         edgeHit(CombatantId::Opponent);

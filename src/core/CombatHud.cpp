@@ -206,12 +206,14 @@ float map(HudCanvas& c, const State& s) {
     return y+kSize+26;
 }
 
-void banner(HudCanvas& c, std::string_view caption, std::string_view hint) {
-    const float width=std::max(textWidth(caption,large),textWidth(hint,body))+64, height=hint.empty() ? 68.f : 96.f;
+void banner(HudCanvas& c, std::string_view caption, std::string_view score, std::string_view hint) {
+    const float width=std::max({textWidth(caption,large),textWidth(hint,body),textWidth(score,body)})+64;
+    const float height=68.f+(score.empty() ? 0.f : 28.f)+(hint.empty() ? 0.f : 28.f);
     const float x=c.size.x/2, y=c.size.y*.24f;
     c.chip(x-width/2,y,width,height);
     c.centered(caption,x,y+20,large,accent);
-    if (!hint.empty()) c.centered(hint,x,y+66,body,grey);
+    if (!score.empty()) c.centered(score,x,y+66,body,white);
+    if (!hint.empty()) c.centered(hint,x,y+(score.empty() ? 66 : 94),body,grey);
 }
 }  // namespace
 
@@ -246,8 +248,15 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
             c.text(names.fire,w/2-line/2,top+29,body,accent);
             c.text(what,w/2-line/2+key,top+29,body,white);
         }
-        if (s.showMatchStartBanner) banner(c,"MATCH START","");
-        else if (s.showMatchOverBanner) banner(c,s.matchOverText,std::string(names.restart)+"  PLAY AGAIN");
+        if (!s.hitText.empty() && !s.showMatchStartBanner && !s.showMatchOverBanner) {
+            const std::string_view tracks=s.tracksHit ? "TRACKS DAMAGED: HALF FUEL NEXT TURN" : "";
+            const float half=std::max(textWidth(s.hitText,body),textWidth(tracks,small))/2+kPad, top=kMargin+(s.mustFire ? 104 : 46);
+            c.chip(w/2-half,top,2*half,tracks.empty() ? 30.f : 48.f);
+            c.centered(s.hitText,w/2,top+9,body,s.hitOnPlayer ? warn : white);
+            if (!tracks.empty()) c.centered(tracks,w/2,top+30,small,accent);
+        }
+        if (s.showMatchStartBanner) banner(c,"MATCH START",s.scoreText,"");
+        else if (s.showMatchOverBanner) banner(c,s.matchOverText,s.scoreText,std::string(names.restart)+"  PLAY AGAIN");
     } else if (!s.targets.empty()) {
         const size_t remaining=std::count_if(s.targets.begin(),s.targets.end(),[](const Box& b){return b.alive;});
         const std::string count=remaining==0 ? "ALL CRATES DESTROYED"

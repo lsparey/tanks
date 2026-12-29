@@ -41,6 +41,11 @@ void MatchState::applyDamage(CombatantId target, float damageInFullHits) {
     }
 }
 
+void MatchState::damageTracks(CombatantId target) {
+    if (phase_ != Phase::Resolving || target == active_) return;
+    combatants_[static_cast<size_t>(target)].tracksDamaged = true;
+}
+
 void MatchState::notifyProjectilesSettled() {
     if (phase_ != Phase::Resolving) return;
     if (combatants_[static_cast<size_t>(active_)].shellsRemaining > 0) phase_ = Phase::Turn;
@@ -48,9 +53,10 @@ void MatchState::notifyProjectilesSettled() {
 }
 
 void MatchState::endTurn() {
+    combatants_[static_cast<size_t>(active_)].tracksDamaged = false;  // repaired
     active_ = active_ == CombatantId::Player ? CombatantId::Opponent : CombatantId::Player;
     auto& next = combatants_[static_cast<size_t>(active_)];
-    next.fuelRemaining = next.fuelCapacity;
+    next.fuelRemaining = next.fuelCapacity * (next.tracksDamaged ? 0.5f : 1.0f);
     next.shellsRemaining = next.shellsPerTurn;
     phase_ = Phase::Turn;
 }

@@ -49,6 +49,8 @@ int main(int argc,char** argv) {
     std::string banner=argc>5 ? argv[5] : "";
     if (banner=="start") state.showMatchStartBanner=true;
     if (banner=="over") { state.showMatchOverBanner=true; state.matchOverText="YOU WIN"; }
+    if (banner=="start" || banner=="over") state.scoreText="MEDIUM: 4 WON, 2 LOST";
+    if (banner=="hit") { state.hitText="OPPONENT: SIDE HIT  -33%"; state.tracksHit=true; }
     state.opponent=Sighting::Known{{42,0,-38},{-.6f,0,.8f},banner!="last-seen"};
     if (banner=="sight" || banner=="on-target") { state.gunSight=true; state.rangeOnTarget=banner=="on-target"; }
     if (banner=="free") { state.matchActive=false; state.opponent.reset(); state.inventoryText={}; state.camera="FREE CAMERA"; }

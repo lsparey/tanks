@@ -16,9 +16,9 @@ constexpr Choice kChoices[ItemCount] = {
     {}, {}, {},
     {"FREEROAM", "DRIVE AND EXPLORE. NO OPPONENT AND NO TURNS."},
     {"1V1 MATCH", "TURN-BASED DUEL WITH FUEL, DAMAGE AND POWER-UPS."},
-    {"EASY", "LESS ACCURATE"},
-    {"MEDIUM", "ALWAYS ON TARGET"},
-    {"HARD", "PLANS AND USES ARMOUR"},
+    {"EASY", "POOR SHOT, NO COVER"},
+    {"MEDIUM", "FAIR SHOT, USES COVER"},
+    {"HARD", "GOOD SHOT, USES COVER"},
     {}, {},
 };
 }  // namespace

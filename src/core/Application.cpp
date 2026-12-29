@@ -65,20 +65,6 @@ constexpr uint32_t kWindowHeight = 720;
 // chronologically as 3 -> 8 (bark) -> 9 (depth) -> 10 (leaves) -> 4 (props).
 constexpr uint32_t kGpuTimestampsPerFrame = 12;
 constexpr float kAimProjectionDistance = 25.0f;
-// Roughly one hull length -- see MatchState::splashDamage and Tank::distanceToHull.
-constexpr float kSplashRadius = 4.5f;
-// Front armor: a hit landing within this cone of the hull's forward axis
-// (see Tank::HullCapsule::axis) takes half damage, modeling a thicker/
-// sloped frontal plate -- 60 degrees half-angle each side of dead-ahead
-// (cos(60 deg) = 0.5), a generously wide "front" given this game's already
-// approximate aiming/hit model. Applies identically to a direct hit or a
-// nearby splash, using the same impact-point-vs-hull geometry either way.
-constexpr float kFrontArmorCosine = 0.5f;
-constexpr float kFrontArmorDamageMultiplier = 0.5f;
-// Hard's shot scoring (planTacticalShot and its pre-fire re-check): damage
-// dealt minus this times self-damage -- in a race to zero health, a hit
-// that also costs the shooter is worth less than a clean one.
-constexpr float kSelfDamageWeight = 1.5f;
 constexpr std::array<Application::TreeLodMode,8> kTreeLodBenchmarkModes = {
     Application::TreeLodMode::Previous, Application::TreeLodMode::Reduced,
     Application::TreeLodMode::Far, Application::TreeLodMode::Hidden,
@@ -421,7 +407,7 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     // silently overwrite the other (see matchEnabled_'s own comment for why
     // this used to be a footgun).
     matchEnabled_ = matchEnabled;
-    aiDifficulty_ = aiDifficulty;
+    aiDifficulty_ = {aiDifficulty, aiDifficulty};
     std::cout << "World seed: " << worldSeed_ << '\n';
     using Stage = LoadingScreen::Stage;
     std::string summary = valleyTerrain ? "ADVANCED TERRAIN - " : "ORIGINAL TERRAIN - ";
@@ -1777,9 +1763,8 @@ void Application::mainLoop() {
 
         updateWrecks(deltaTime);
 
-        if (matchEnabled_ && hasOpponent_)
-            opponentSighting_.update(opponentTank_->position(), opponentTank_->forward(), deltaTime,
-                                     [this] { return playerSeesOpponent(); });
+        updateSightings(deltaTime);
+        lastHit_.age += deltaTime;
 
         // Turn camera: during the opponent's turn, override cameraMode_'s
         // own view to follow the opponent tank, then its fired shell, and
@@ -1791,9 +1776,15 @@ void Application::mainLoop() {
         AwayCameraTarget desiredCameraTarget = AwayCameraTarget::None;
         if (matchEnabled_ && hasOpponent_ && !matchState_.isGameOver() &&
             matchState_.activeCombatant() == CombatantId::Opponent) {
-            desiredCameraTarget = (matchState_.phase() == Phase::Resolving && !projectiles_.empty())
-                                       ? AwayCameraTarget::Shell
-                                       : AwayCameraTarget::OpponentTank;
+            // The opponent is watched only while the player's tank can see it, or watching
+            // would give away where it hides. A moment behind a tree does not count.
+            constexpr float kLostSeconds = 0.8f;
+            const auto& known = sightings_[0].known();
+            opponentUnseenSeconds_ = known && known->inView ? 0.0f : opponentUnseenSeconds_ + deltaTime;
+            if (matchState_.phase() == Phase::Resolving && !projectiles_.empty()) desiredCameraTarget = AwayCameraTarget::Shell;
+            else if (opponentUnseenSeconds_ < kLostSeconds) desiredCameraTarget = AwayCameraTarget::OpponentTank;
+        } else {
+            opponentUnseenSeconds_ = 1e3f;
         }
         if (desiredCameraTarget != awayCameraTarget_) {
             // Free camera has no fixed "home" pose to blend back to (it's
@@ -1863,6 +1854,7 @@ void Application::mainLoop() {
 
         if (!referenceView_.empty()) applyReferenceCamera();
         performanceSample_.ms[FrameProfiler::Simulation] = FrameProfiler::elapsedMs(simulationStart);
+        if (trial_.matches > 0 && !advanceMatchTrial()) continue;
         drawFrame();
         performanceSample_.ms[FrameProfiler::Frame] = FrameProfiler::elapsedMs(frameStart);
         if (performanceFrameValid_) {
@@ -1890,6 +1882,35 @@ void Application::mainLoop() {
         }
     }
     if (performanceReporting_) reportPerformance();
+}
+
+bool Application::advanceMatchTrial() {
+    ++trial_.steps;
+    // Nobody can win by never hitting; twenty minutes is long enough to say so.
+    constexpr uint32_t kMostSteps = 20 * 60 * 60;
+    if (matchState_.isGameOver() || trial_.steps >= kMostSteps) {
+        const auto winner = matchState_.winner();
+        std::cout << "TRIAL seed " << worldSeed_ << " winner "
+                  << (!winner ? "none" : *winner == CombatantId::Player ? "player" : "opponent") << " seconds " << trial_.steps / 60;
+        for (CombatantId id : {CombatantId::Player, CombatantId::Opponent}) {
+            const auto& side = trial_.side[static_cast<size_t>(id)];
+            std::cout << (id == CombatantId::Player ? " player" : " opponent") << " shots " << side.shots << " hits " << side.hits
+                      << " damage " << side.damage << " self " << side.selfDamage;
+        }
+        if (!winner) {  // where it had got to, in case a computer player was stuck
+            const auto active = static_cast<size_t>(matchState_.activeCombatant());
+            const AiTurnState& turn = aiTurnState_[active];
+            std::cout << " stuck " << active << " phase " << int(matchState_.phase()) << " stage " << int(turn.stage) << " solved "
+                      << turn.aimSolved << " retreating " << turn.retreating << " fuel " << matchState_.combatant(matchState_.activeCombatant()).fuelRemaining
+                      << " elevation " << turn.plan.worldElevation << " damage " << turn.plan.damage;
+        }
+        std::cout << '\n' << std::flush;
+        trial_.steps = 0;
+        trial_.side = {};
+        if (--trial_.matches == 0) glfwSetWindowShouldClose(window_, GLFW_TRUE);
+        else restartMatch();
+    }
+    return trial_.steps % 240 == 0;  // a picture now and then, to show it is alive
 }
 
 void Application::updateGamepad(float deltaTime) {
@@ -3333,378 +3354,24 @@ void Application::updateTrackMarks(float deltaTime) {
     }
 }
 
-void Application::driveTankWithAI(Tank& self, Tank& opponent, CombatantId selfId, float deltaTime) {
-    if (!matchEnabled_ || !hasOpponent_) return;
-    AiTurnState& turnState = aiTurnState_[static_cast<size_t>(selfId)];
+void Application::keepScore(std::filesystem::path file) {
+    scoreFile_ = std::move(file);
+    score_ = MatchScore::read(SavedSettings::loadText(scoreFile_));
+}
 
-    if (matchState_.activeCombatant() != selfId || matchState_.isGameOver()) {
-        // Not this combatant's turn right now -- still give it a neutral
-        // update() each frame so it stays grounded/settled the same way
-        // a manually-driven tank always does, and clear this turn's
-        // progress flags so its next real turn starts fresh.
-        self.update(Tank::Controls{}, deltaTime, *terrain_, obstacles_, boundaryHalfExtent_, 0.0f);
-        turnState.moveTargetSet = false;
-        turnState.arrived = false;
-        turnState.aimSolved = false;
-        turnState.unstuck = false;
-        turnState.stationarySeconds = 0.0f;
-        turnState.unstuckRecoverySeconds = 0.0f;
-        turnState.relocations = 0;
-        return;
-    }
+void Application::countMatch() {
+    // Once a match, and only ones somebody played.
+    if (matchCounted_ || matchPreview_) return;
+    matchCounted_ = true;
+    MatchScore::Tally* tally = score_.against(aiDifficulty_[1].name);
+    if (!tally) return;
+    ++(matchState_.winner() == CombatantId::Player ? tally->won : tally->lost);
+    if (!scoreFile_.empty() && !SavedSettings::saveText(scoreFile_, score_.write()))
+        std::cerr << "Could not save the score to " << scoreFile_ << "\n";
+}
 
-    glm::vec2 selfXZ(self.position().x, self.position().z);
-    glm::vec2 opponentXZ(opponent.position().x, opponent.position().z);
-    Tank::Controls controls;
-    bool turretAligned = false, elevationAligned = false, powerAligned = false;
-    constexpr float kTwoPi = 6.2831853f;
-
-    // MatchState's Phase no longer distinguishes "still driving" from
-    // "ready to aim" (see PLAN.md's "fire at any time" design change) --
-    // the AI keeps its own drive-then-aim sequencing via turnState.arrived
-    // rather than relying on phase() for it. Driving is also allowed
-    // briefly into Resolving (see postFireDriveWindow_'s own comment): a
-    // shot no longer freezes the tank in place the instant it's fired, so
-    // this combatant can reposition once more before its turn actually
-    // ends (see the fire branch below, which re-clears `arrived` for
-    // exactly this).
-    bool canDriveThisFrame = matchState_.phase() == Phase::Turn ||
-        (matchState_.phase() == Phase::Resolving && postFireDriveWindow_ > 0.0f);
-    if (canDriveThisFrame && !turnState.arrived) {
-        if (!turnState.moveTargetSet) {
-            std::vector<glm::vec2> aliveCrates;
-            std::vector<PowerUpType> aliveCrateTypes;
-            aliveCrates.reserve(boxes_.size());
-            aliveCrateTypes.reserve(boxes_.size());
-            for (const auto& box : boxes_) {
-                if (box.alive) {
-                    aliveCrates.push_back({box.position.x, box.position.z});
-                    aliveCrateTypes.push_back(box.powerUp);
-                }
-            }
-            const auto& selfForTargeting = matchState_.combatant(selfId);
-            float selfFuelFraction = selfForTargeting.fuelCapacity > 0.0f
-                                          ? selfForTargeting.fuelRemaining / selfForTargeting.fuelCapacity
-                                          : 0.0f;
-            turnState.moveTarget = OpponentAI::chooseMoveTarget(
-                selfXZ, opponentXZ, aliveCrates, 45.0f, 40.0f, aliveCrateTypes, selfFuelFraction, 8.0f,
-                aiDifficulty_.tactical);
-            turnState.moveTargetSet = true;
-            turnState.movementSeconds = 0.0f;
-            turnState.faced = false;
-        }
-        glm::vec2 toTarget = turnState.moveTarget - selfXZ;
-        float distanceToTarget = glm::length(toTarget);
-        constexpr float kArriveThreshold = 3.0f;
-        // However long stuck recovery (below) needs, this combatant isn't
-        // allowed to spend the whole match maneuvering around one obstacle
-        // -- past this much total time trying to reach the current target,
-        // give up on repositioning and just fire from wherever it is.
-        constexpr float kMaxMovementSeconds = 30.0f;
-        turnState.movementSeconds += deltaTime;
-        // Out of fuel replaces the old auto-phase-transition-on-exhaustion:
-        // stop trying to drive and switch to aiming from wherever it is.
-        bool outOfFuel = matchState_.combatant(selfId).fuelRemaining <= 0.0f;
-        bool gaveUp = turnState.movementSeconds >= kMaxMovementSeconds;
-        // Hard: once at its spot, pivot the hull to face the target before
-        // settling -- the next thing that happens is the target's own turn,
-        // and a hull pointed at it presents the half-damage front armor
-        // (kFrontArmorCosine) to whatever it fires back. Turret yaw is
-        // independent of the hull, so this costs nothing in aim. Bounded
-        // separately from kMaxMovementSeconds so a pivot blocked by a tree
-        // can't stall the turn either.
-        constexpr float kMaxFacingSeconds = 8.0f;
-        glm::vec2 toOpponent = opponentXZ - selfXZ;
-        float facingError = 0.0f;
-        if (glm::length(toOpponent) > 1e-3f) {
-            glm::vec2 hullForward(self.forward().x, self.forward().z);
-            facingError = std::remainder(std::atan2(toOpponent.x, toOpponent.y) -
-                                             std::atan2(hullForward.x, hullForward.y), kTwoPi);
-        }
-        constexpr float kFacingTolerance = 0.08f;
-        bool wantsFacing = aiDifficulty_.tactical && !turnState.faced && !outOfFuel &&
-                           turnState.movementSeconds < kMaxMovementSeconds + kMaxFacingSeconds;
-        if (wantsFacing && std::abs(facingError) <= kFacingTolerance) {
-            turnState.faced = true;
-            wantsFacing = false;
-        }
-        if (distanceToTarget > kArriveThreshold && !outOfFuel && !gaveUp) {
-            // Stuck recovery: chooseMoveTarget has no obstacle/tree
-            // awareness, so a straight line to the target can walk the
-            // tank's nose right into one (a rock, a tree). If a full second
-            // of commanded throttle hasn't produced any actual forward
-            // speed, stop fighting the same blocked heading -- reverse
-            // while turning a randomly chosen way for a couple of seconds
-            // instead (turning alone while still pushing forward often
-            // isn't enough; backing off first actually creates room to
-            // turn into), then drop back to normal yaw-toward-target
-            // driving and re-check from there.
-            constexpr float kStuckSpeedThreshold = 0.3f;
-            constexpr float kStuckSeconds = 1.0f;
-            constexpr float kUnstuckRecoverySeconds = 2.0f;
-            if (turnState.unstuck) {
-                turnState.unstuckRecoverySeconds -= deltaTime;
-                if (turnState.unstuckRecoverySeconds <= 0.0f) {
-                    turnState.unstuck = false;
-                    turnState.stationarySeconds = 0.0f;
-                }
-            } else if (std::abs(self.signedSpeed()) > kStuckSpeedThreshold) {
-                turnState.stationarySeconds = 0.0f;
-            } else {
-                turnState.stationarySeconds += deltaTime;
-                if (turnState.stationarySeconds >= kStuckSeconds) {
-                    turnState.unstuck = true;
-                    turnState.unstuckRecoverySeconds = kUnstuckRecoverySeconds;
-                    std::uniform_real_distribution<float> sideDist(0.0f, 1.0f);
-                    turnState.unstuckTurnDirection = sideDist(powerUpRng_) < 0.5f ? -1.0f : 1.0f;
-                }
-            }
-
-            if (turnState.unstuck) {
-                controls.turn = turnState.unstuckTurnDirection;
-                controls.throttle = -1.0f;
-            } else {
-                glm::vec2 desiredHeading = toTarget / distanceToTarget;
-                glm::vec2 hullForward(self.forward().x, self.forward().z);
-                float currentYaw = std::atan2(hullForward.x, hullForward.y);
-                float desiredYaw = std::atan2(desiredHeading.x, desiredHeading.y);
-                float yawError = std::remainder(desiredYaw - currentYaw, kTwoPi);
-                constexpr float kYawTolerance = 0.05f;
-                if (yawError > kYawTolerance) controls.turn = 1.0f;
-                else if (yawError < -kYawTolerance) controls.turn = -1.0f;
-                // Driving at full throttle regardless of how far off the
-                // desired heading is turns a large yaw error into a wide
-                // arc instead of a point turn -- with the target's bearing
-                // constantly shifting as it drives that arc, it can end up
-                // circling indefinitely instead of ever converging on a
-                // straight approach. Turn in place first when badly
-                // misaligned; only drive forward once roughly facing the
-                // target.
-                constexpr float kMaxYawErrorToThrottle = 0.6f;  // ~34 degrees
-                controls.throttle = std::abs(yawError) <= kMaxYawErrorToThrottle ? 1.0f : 0.0f;
-            }
-        } else if (wantsFacing) {
-            controls.turn = facingError > 0.0f ? 1.0f : -1.0f;
-        } else {
-            turnState.arrived = true;
-            turnState.unstuck = false;
-            turnState.stationarySeconds = 0.0f;
-            turnState.unstuckRecoverySeconds = 0.0f;
-        }
-    }
-
-    if (matchState_.phase() == Phase::Turn && turnState.arrived) {
-        // A small fixed elevation (not aimed/solved) clears minor terrain
-        // right in front of the muzzle -- this game's design already
-        // commits range to shot power, not elevation (see PLAN.md's design
-        // decisions and item 4's landing-distance table), so this is a
-        // terrain-clearance margin, not a second aimed axis. Declared here
-        // (rather than after the aim-solve block below) so the power solve
-        // can account for it -- see solvePowerForDistance's own comment for
-        // why solving as if this were a level (zero-elevation) shot was a
-        // large, systematic overshoot under this game's weak gravity.
-        constexpr float kAiElevationTarget = 0.0523599f;  // ~3 degrees
-
-        // The hull can still be actively turning from leftover angular
-        // momentum on the very frame it "arrives" (arrival is a pure
-        // distance check, not a heading/angular-velocity one -- see the
-        // movement block above), and that momentum only decays
-        // exponentially (Tank::update's angular drag), it isn't zeroed on
-        // arrival. Solving and locking a hull-relative target turret yaw
-        // while the hull is still drifting bakes in a direction that's
-        // correct at that instant but stale by the time the turret finishes
-        // catching up and fires -- this was the AI's "aims one way, fires
-        // another" bug. Wait for the hull to actually settle before
-        // solving at all, rather than solving once on arrival.
-        constexpr float kMaxAngularSpeedToAim = 0.05f;  // rad/s
-        bool hullSettled = self.angularSpeed() <= kMaxAngularSpeedToAim;
-
-        if (!turnState.aimSolved && hullSettled) {
-            // Arm whatever inventory power-up it's holding before solving
-            // this shot, the same as the player's manual `V` cycling
-            // (Application.cpp's playerControls handling) -- otherwise
-            // crates the AI drives over and collects just sit unused.
-            if (!matchState_.combatant(selfId).armedPowerUp) {
-                static constexpr std::array<PowerUpType, 3> kArmableTypes = {
-                    PowerUpType::IncreasedDamage, PowerUpType::LargerSplash, PowerUpType::AimAssist,
-                };
-                const auto& selfPowerUps = matchState_.combatant(selfId);
-                for (PowerUpType candidate : kArmableTypes) {
-                    if (selfPowerUps.powerUps[static_cast<size_t>(candidate)] > 0) {
-                        matchState_.armPowerUp(candidate);
-                        break;
-                    }
-                }
-            }
-            // Only the random error itself is worth freezing for the whole
-            // shot (see aimErrorOffset's own comment) -- re-rolled every
-            // frame it would never let the turret converge.
-            float error = OpponentAI::aimErrorRadians(
-                aiDifficulty_.aimSkill, matchState_.combatant(selfId).accuracyBonus);
-            std::uniform_real_distribution<float> errorDist(-error, error);
-            turnState.aimErrorOffset = errorDist(powerUpRng_);
-            bool relocating = false;
-            if (aiDifficulty_.tactical) {
-                glm::vec3 muzzle = self.muzzleWorldPosition();
-                turnState.plan = planTacticalShot(selfXZ, muzzle.y, glm::length(glm::vec2(muzzle.x, muzzle.z) - selfXZ),
-                                                  opponent, selfId, /*quick=*/false);
-                turnState.replans = 0;
-                // No shot from here (a crest or the canopy is in the way of
-                // every arc): drive to a nearby spot that has one instead of
-                // wasting the shell, if fuel allows -- then arrive, face and
-                // plan again from there.
-                constexpr int kMaxRelocations = 2;
-                constexpr float kMinRelocationFuel = 15.0f;
-                if (turnState.plan.damage <= 0.0f && turnState.relocations < kMaxRelocations &&
-                    matchState_.combatant(selfId).fuelRemaining >= kMinRelocationFuel) {
-                    ++turnState.relocations;
-                    if (auto spot = findTacticalFiringSpot(self, opponent, selfId)) {
-                        turnState.moveTarget = *spot;
-                        turnState.moveTargetSet = true;
-                        turnState.movementSeconds = 0.0f;
-                        turnState.faced = false;
-                        turnState.arrived = false;
-                        relocating = true;
-                    }
-                }
-            }
-            turnState.aimSolved = !relocating;
-        }
-
-        // Nothing to aim/fire toward yet -- controls stay neutral (the hull
-        // is already stopped; it's just waiting out its own residual spin)
-        // until aimSolved actually has a real error roll to aim with.
-        if (turnState.aimSolved && aiDifficulty_.tactical) {
-            // Hard: the same live re-derivation as below, but toward the
-            // planned aim point at the planned *world* elevation, closed-loop
-            // on the barrel's actual world direction (the gun pitches with a
-            // tilted hull, so gun-relative elevation isn't the launch angle),
-            // and with every axis converging to its nearest control step.
-            Tank::HullCapsule targetHull = opponent.hullCapsule();
-            glm::vec2 aimXZ = targetHull.position + targetHull.axis * turnState.plan.aimAlong;
-            float aimY = opponent.position().y + turnState.plan.aimHeight;
-            glm::vec3 muzzle = self.muzzleWorldPosition();
-            glm::vec2 toAim = aimXZ - glm::vec2(muzzle.x, muzzle.z);
-            turnState.targetPower = OpponentAI::solvePowerForDistance(
-                glm::length(toAim), muzzle.y - aimY, turnState.plan.worldElevation, Projectile::kGravity,
-                Tank::kMinShotSpeed, Tank::kMaxShotSpeed);
-            glm::vec3 barrel = self.aimDirection();
-
-            float yawError = std::remainder(std::atan2(toAim.x, toAim.y) + turnState.aimErrorOffset -
-                                                std::atan2(barrel.x, barrel.z), kTwoPi);
-            turretAligned = std::abs(yawError) <= OpponentAI::nearestStepTolerance(self.turretTurnSpeed(), deltaTime, 0.003f);
-            if (!turretAligned) controls.traverse = yawError > 0.0f ? 1.0f : -1.0f;
-
-            float elevationError = turnState.plan.worldElevation - std::asin(glm::clamp(barrel.y, -1.0f, 1.0f));
-            elevationAligned = std::abs(elevationError) <=
-                OpponentAI::nearestStepTolerance(Tank::kGunElevationSpeedRadians, deltaTime, 0.0015f);
-            // Pinned against the gun's stop: that's as close as it gets --
-            // the pre-fire re-check decides whether the shot still works.
-            if ((elevationError > 0.0f && self.gunElevation() >= Tank::kMaximumGunElevation - 1e-4f) ||
-                (elevationError < 0.0f && self.gunElevation() <= Tank::kMinimumGunElevation + 1e-4f))
-                elevationAligned = true;
-            if (!elevationAligned) controls.elevate = elevationError > 0.0f ? 1.0f : -1.0f;
-
-            float powerError = turnState.targetPower - self.shotPower();
-            powerAligned = std::abs(powerError) <=
-                OpponentAI::nearestStepTolerance(Tank::kShotPowerAdjustSpeed, deltaTime, 0.002f);
-            if ((powerError > 0.0f && self.shotPower() >= 1.0f) || (powerError < 0.0f && self.shotPower() <= 0.0f))
-                powerAligned = true;
-            if (!powerAligned) controls.power = powerError > 0.0f ? 1.0f : -1.0f;
-        } else if (turnState.aimSolved) {
-            // Bearing and power are recomputed every frame from LIVE
-            // positions/orientation, not cached from solve time -- either
-            // tank can still be sliding from residual momentum right when
-            // aiming starts (the shooter just stopped, or the target just
-            // finished its own turn), so caching a snapshot silently goes
-            // stale by fire time even with the hull-settle wait above.
-            // Continuously re-deriving both here means the shot always
-            // tracks where you actually are, right up until it fires.
-            glm::vec2 liveToOpponent = opponentXZ - selfXZ;
-            float horizontalDistance = glm::length(liveToOpponent);
-            // Vertical drop from the muzzle to the target's own ground
-            // height, not just the muzzle's height above the shooter's own
-            // hull -- a shooter and target sitting at different terrain
-            // elevations (routine on hilly ground) otherwise get a
-            // systematically wrong power solve: too little power when the
-            // target is downhill, too much when it's uphill. May be
-            // negative (target above the muzzle); solvePowerForDistance
-            // handles that as long as kAiElevationTarget's fixed upward
-            // angle alone can still cover it.
-            float dropHeight = self.muzzleWorldPosition().y - opponent.position().y;
-            turnState.targetPower = OpponentAI::solvePowerForDistance(
-                horizontalDistance, dropHeight, kAiElevationTarget, Projectile::kGravity,
-                Tank::kMinShotSpeed, Tank::kMaxShotSpeed);
-
-            float targetWorldYaw = std::atan2(liveToOpponent.x, liveToOpponent.y) + turnState.aimErrorOffset;
-            glm::vec2 hullForward(self.forward().x, self.forward().z);
-            float hullYaw = std::atan2(hullForward.x, hullForward.y);
-            float targetTurretYaw = std::remainder(targetWorldYaw - hullYaw, kTwoPi);
-            float yawError = std::remainder(targetTurretYaw - self.turretYaw(), kTwoPi);
-            constexpr float kYawTolerance = 0.02f;
-            turretAligned = std::abs(yawError) <= kYawTolerance;
-            if (!turretAligned) controls.traverse = yawError > 0.0f ? 1.0f : -1.0f;
-
-            float elevationError = kAiElevationTarget - self.gunElevation();
-            constexpr float kElevationTolerance = 0.01f;
-            elevationAligned = std::abs(elevationError) <= kElevationTolerance;
-            if (!elevationAligned) controls.elevate = elevationError > 0.0f ? 1.0f : -1.0f;
-
-            float powerError = turnState.targetPower - self.shotPower();
-            constexpr float kPowerTolerance = 0.02f;
-            powerAligned = std::abs(powerError) <= kPowerTolerance;
-            if (!powerAligned) controls.power = powerError > 0.0f ? 1.0f : -1.0f;
-        }
-    } else {
-        turnState.aimSolved = false;
-    }
-
-    glm::vec3 selfHullPosition = self.position();
-    float selfWadeDepth = 0.0f;
-    if (auto level = waterLevelAt(selfHullPosition.x, selfHullPosition.z)) {
-        selfWadeDepth = std::max(0.0f, *level - terrain_->heightAt(selfHullPosition.x, selfHullPosition.z));
-    }
-    // The other tank is a moving obstacle too (see the symmetric addition
-    // to the player's own obstacle list in mainLoop for the manual path).
-    std::vector<CollisionSystem::CircleObstacle> selfObstacles = obstacles_;
-    selfObstacles.push_back({opponentXZ, opponentFootprintRadius_});
-    self.update(controls, deltaTime, *terrain_, selfObstacles, boundaryHalfExtent_, selfWadeDepth);
-
-    if (canDriveThisFrame && !turnState.arrived) {
-        matchState_.spendFuel(MatchState::movementFuelCost(
-            self.signedSpeed(), self.angularSpeed(), deltaTime));
-    } else if (matchState_.phase() == Phase::Turn && turnState.arrived &&
-               turretAligned && elevationAligned && powerAligned) {
-        // Hard: fly the exact shot about to leave the barrel first. The plan
-        // predicted the muzzle from before the turret swung and each axis
-        // stops on a discrete step, so if the real shot now falls well short
-        // of what was planned, re-plan from this (now accurate) pose rather
-        // than waste the shell -- a bounded number of times.
-        constexpr int kMaxReplans = 2;
-        bool fire = true;
-        if (aiDifficulty_.tactical && turnState.replans < kMaxReplans) {
-            SimulatedShot check = simulateShot(self.muzzleWorldPosition(), self.aimDirection() * self.shotSpeed(),
-                                               selfId, trees_, rocks_);
-            if (check.targetDamage - kSelfDamageWeight * check.selfDamage < 0.8f * turnState.plan.damage - 0.05f) {
-                glm::vec3 muzzle = self.muzzleWorldPosition();
-                turnState.plan = planTacticalShot(selfXZ, muzzle.y, glm::length(glm::vec2(muzzle.x, muzzle.z) - selfXZ),
-                                                  opponent, selfId, /*quick=*/false);
-                ++turnState.replans;
-                fire = false;
-            }
-        }
-        if (fire) {
-            fireProjectile(self, selfId);
-            turnState.aimSolved = false;
-            // Re-open the movement phase for the post-fire driving window (see
-            // postFireDriveWindow_'s own comment) -- next frame this combatant
-            // is Resolving with a fresh window, so it needs `arrived` cleared
-            // to pick a new move target and drive again instead of sitting
-            // idle until the shell settles.
-            turnState.arrived = false;
-            turnState.moveTargetSet = false;
-        }
-    }
+void Application::reportHit(CombatantId on, const ArmourHit::Hit& hit) {
+    lastHit_ = {on, hit, 0.0f};
 }
 
 void Application::restartMatch() {
@@ -3712,7 +3379,10 @@ void Application::restartMatch() {
     tank_->placeAt(playerSpawnPosition_, playerSpawnForward_, *terrain_);
     if (hasOpponent_) opponentTank_->placeAt(opponentSpawnPosition_, opponentSpawnForward_, *terrain_);
     aiTurnState_ = {};
-    opponentSighting_ = {};
+    matchCounted_ = false;
+    sightings_ = {};
+    aiGunnery_ = {};
+    lastHit_ = {};
     postFireDriveWindow_ = 0.0f;
     projectiles_.clear();
     boxes_.clear();
@@ -4117,7 +3787,7 @@ void Application::fireProjectile(Tank& firingTank, CombatantId firer) {
     // dispersion as before -- this is specifically about the AI's own,
     // separately-modeled error.
     glm::vec3 aimDirection = firingTank.aimDirection();
-    if (matchEnabled_ && firer != CombatantId::Opponent) {
+    if (matchEnabled_ && firer != CombatantId::Opponent && !matchPreview_) {
         float maxDispersion = glm::radians(
             MatchState::dispersionDegrees(matchState_.combatant(firer).accuracyBonus));
         if (maxDispersion > 0.0f) {
@@ -4155,13 +3825,15 @@ void Application::fireProjectile(Tank& firingTank, CombatantId firer) {
     firingTank.applyGunRecoil(firingTank.shotPower());
 
     if (feedsMatchState) {
+        ++trial_.side[static_cast<size_t>(firer)].shots;
         matchState_.recordShotFired();
         postFireDriveWindow_ = kPostFireDriveWindowSeconds;
+        sightings_[firer == CombatantId::Player ? 1 : 0].reveal(firingTank.position(), firingTank.forward());
     }
 }
 
 std::optional<Application::ShellImpact> Application::findShellImpact(
-    const Projectile& shell, std::span<const TreeInstance> trees, std::span<const RockInstance> rocks) const {
+    const Projectile& shell, const Hulls& hulls, std::span<const TreeInstance> trees, std::span<const RockInstance> rocks) const {
     // Direct tank hit: nothing else below knows about tanks, so a shot
     // flying straight at one (not near the ground/a tree/rock/box)
     // would otherwise pass through untouched. A plain per-frame point
@@ -4169,15 +3841,10 @@ std::optional<Application::ShellImpact> Application::findShellImpact(
     // an occasional tunnel-through at typical shell speeds degrades to
     // a close splash hit instead of a clean miss, which is an accepted
     // tradeoff for not adding a new swept-segment-vs-capsule primitive.
-    if (matchEnabled_) {
-        for (const Tank* target : {tank_.get(), hasOpponent_ ? opponentTank_.get() : nullptr}) {
-            if (!target) continue;
-            float low = target->position().y - 0.3f;
-            float high = target->position().y + target->height() + 0.3f;
-            if (shell.position.y < low || shell.position.y > high) continue;
-            if (target->distanceToHull(glm::vec2(shell.position.x, shell.position.z)) <= 1e-3f)
-                return ShellImpact{ShellImpact::Kind::Tank, shell.position};
-        }
+    for (const auto& target : hulls) {
+        if (!target || shell.position.y < target->position.y - 0.3f || shell.position.y > target->position.y + target->height + 0.3f) continue;
+        if (ArmourHit::distance(*target, {shell.position.x, shell.position.z}) <= 1e-3f)
+            return ShellImpact{ShellImpact::Kind::Tank, shell.position};
     }
 
     for (size_t i = 0; i < boxes_.size(); ++i) {
@@ -4273,27 +3940,6 @@ float Application::firstSolidAlong(glm::vec3 from, glm::vec3 to) const {
     return nearest;
 }
 
-bool Application::playerSeesOpponent() const {
-    // From the turret roof to the other's turret roof, middle, bow and stern: a
-    // tank with only its turret over a crest is seen.
-    const Tank& target = *opponentTank_;
-    const glm::vec3 eye = tank_->position() + tank_->up() * tank_->height();
-    const glm::vec3 middle = target.position() + target.up() * (0.5f * target.height());
-    const glm::vec3 end = target.forward() * (0.45f * target.hullLength());
-    for (glm::vec3 part : {target.position() + target.up() * (0.95f * target.height()), middle, middle + end, middle - end}) {
-        if (firstSolidAlong(eye, part) < 1.0f) continue;
-        const int steps = std::max(1, static_cast<int>(glm::distance(eye, part) / 0.5f));
-        bool clear = true;
-        for (int i = 1; i < steps && clear; ++i) {
-            const glm::vec3 p = glm::mix(eye, part, static_cast<float>(i) / static_cast<float>(steps));
-            clear = p.y > terrain_->heightAt(p.x, p.z);
-        }
-        if (clear) return true;
-    }
-    // The gun can find a gap the commander cannot see through.
-    return laserRange().onTarget;
-}
-
 Application::LaserReturn Application::laserRange() const {
     constexpr float kLaserMaxRange = 400.0f;
     constexpr float kMarchStep = 0.5f;
@@ -4323,175 +3969,6 @@ Application::LaserReturn Application::laserRange() const {
     }
     if (nearest < kLaserMaxRange) result.distance = nearest;
     return result;
-}
-
-float Application::shellDamageTo(const Tank& target, glm::vec2 hitXZ, float damageMultiplier,
-                                 float splashRadiusMultiplier) const {
-    float damage = MatchState::splashDamage(target.distanceToHull(hitXZ), kSplashRadius * splashRadiusMultiplier) *
-                   damageMultiplier;
-    if (damage <= 0.0f) return 0.0f;
-    // Front armor (see kFrontArmorCosine): halve damage when the impact
-    // point falls within the hull's forward cone, regardless of whether
-    // this was a direct hit or nearby splash.
-    Tank::HullCapsule capsule = target.hullCapsule();
-    glm::vec2 toHit = hitXZ - capsule.position;
-    if (glm::length(toHit) > 1e-4f && glm::dot(glm::normalize(toHit), capsule.axis) >= kFrontArmorCosine)
-        damage *= kFrontArmorDamageMultiplier;
-    return damage;
-}
-
-Application::SimulatedShot Application::simulateShot(glm::vec3 muzzle, glm::vec3 velocity, CombatantId shooter,
-                                                     std::span<const TreeInstance> trees,
-                                                     std::span<const RockInstance> rocks) const {
-    SimulatedShot result;
-    const Tank* shooterTank = shooter == CombatantId::Player ? tank_.get() : opponentTank_.get();
-    const Tank* targetTank = shooter == CombatantId::Player ? opponentTank_.get() : tank_.get();
-    if (!shooterTank || !targetTank) return result;
-    Projectile shell;
-    shell.position = shell.previousPosition = muzzle;
-    shell.velocity = velocity;
-    while (shell.alive) {
-        shell.update(Projectile::kStep);
-        if (std::abs(shell.position.x) > boundaryHalfExtent_ || std::abs(shell.position.z) > boundaryHalfExtent_) break;
-        auto impact = findShellImpact(shell, trees, rocks);
-        if (!impact) continue;
-        if (impact->kind != ShellImpact::Kind::Water) {
-            glm::vec2 hitXZ(impact->point.x, impact->point.z);
-            result.targetDamage = shellDamageTo(*targetTank, hitXZ, 1.0f, 1.0f);
-            result.selfDamage = shellDamageTo(*shooterTank, hitXZ, 1.0f, 1.0f);
-        }
-        break;
-    }
-    return result;
-}
-
-Application::TacticalPlan Application::planTacticalShot(glm::vec2 pivotXZ, float muzzleY, float muzzleReach,
-                                                       const Tank& opponent, CombatantId selfId, bool quick) const {
-    // Scored as a blend of the exact solve and a step of power/elevation
-    // either side (about what control quantization and the muzzle-position
-    // prediction below cost), so a shot that only works on a knife edge --
-    // a gap in the canopy, a crest the shell barely skims -- loses to a
-    // robust one.
-    constexpr float kPowerJitter = 0.006f;
-    constexpr float kElevationJitter = 0.004f;
-
-    Tank::HullCapsule target = opponent.hullCapsule();
-    glm::vec2 toTarget = target.position - pivotXZ;
-    float targetDistance = glm::length(toTarget);
-    glm::vec2 bearing = targetDistance > 1e-4f ? toTarget / targetDistance : glm::vec2(0.0f, 1.0f);
-
-    // Only trees/rocks near the firing line can matter -- every candidate
-    // flies in (nearly) the same vertical plane toward the target's hull.
-    auto nearFiringLine = [&](glm::vec3 p, float radius) {
-        glm::vec2 q(p.x, p.z);
-        float along = glm::clamp(glm::dot(q - pivotXZ, bearing), 0.0f, targetDistance);
-        return glm::length(q - (pivotXZ + bearing * along)) <= radius + target.halfSegmentLength + target.radius + 2.0f;
-    };
-    std::vector<TreeInstance> corridorTrees;
-    for (const auto& tree : trees_) if (nearFiringLine(tree.position, 1.1f * tree.scale)) corridorTrees.push_back(tree);
-    std::vector<RockInstance> corridorRocks;
-    for (const auto& rock : rocks_) if (nearFiringLine(rock.position, 0.85f * rock.scale)) corridorRocks.push_back(rock);
-
-    // The gun's travel is hull-relative, so which world elevations are
-    // reachable depends on how the hull is pitched along the firing line
-    // (Hard faces the target before firing, so the hull lies along it).
-    constexpr float kSlopeProbe = 2.0f;
-    glm::vec2 ahead = pivotXZ + bearing * kSlopeProbe, behind = pivotXZ - bearing * kSlopeProbe;
-    float hullPitch = std::atan((terrain_->heightAt(ahead.x, ahead.y) - terrain_->heightAt(behind.x, behind.y)) /
-                                (2.0f * kSlopeProbe));
-    constexpr float kElevationMargin = 0.02f;
-    float lowest = Tank::kMinimumGunElevation + hullPitch + kElevationMargin;
-    float highest = Tank::kMaximumGunElevation + hullPitch - kElevationMargin;
-
-    // Aim points in the target's own frame: hull centre and the rear half
-    // (outside the front-armor cone however the target is facing), low on
-    // the hull for flat shots and on the deck for plunging ones. A quick
-    // plan (scouting a firing position) only asks "is there a shot at all".
-    const float alongOptions[] = {0.0f, -0.3f * opponent.hullLength()};
-    const float heightOptions[] = {0.35f * opponent.height(), opponent.height()};
-    const int optionCount = quick ? 1 : 2;
-
-    // Nothing lands: fall back to Medium's flat centre-mass shot.
-    TacticalPlan best;
-    best.aimHeight = heightOptions[0];
-    best.worldElevation = glm::clamp(0.0523599f, lowest, highest);
-    float bestScore = 0.0f;
-    for (int a = 0; a < optionCount; ++a) {
-        for (int h = 0; h < optionCount; ++h) {
-            glm::vec2 aimXZ = target.position + target.axis * alongOptions[a];
-            float aimY = opponent.position().y + heightOptions[h];
-            glm::vec2 aimBearing = aimXZ - pivotXZ;
-            float aimDistance = glm::length(aimBearing);
-            if (aimDistance < 1e-3f) continue;
-            aimBearing /= aimDistance;
-            // Where the muzzle will be once the turret has swung onto this
-            // bearing (height held -- the pre-fire re-check covers the rest).
-            glm::vec2 muzzleXZ = pivotXZ + aimBearing * muzzleReach;
-            glm::vec3 muzzle(muzzleXZ.x, muzzleY, muzzleXZ.y);
-            float horizontal = glm::length(aimXZ - muzzleXZ);
-            for (float elevation = lowest; elevation <= highest + 1e-4f; elevation += glm::radians(1.5f)) {
-                auto scoreAt = [&](float e, float powerOffset) {
-                    float power = OpponentAI::solvePowerForDistance(horizontal, muzzleY - aimY, e, Projectile::kGravity,
-                                                                    Tank::kMinShotSpeed, Tank::kMaxShotSpeed);
-                    float speed = glm::mix(Tank::kMinShotSpeed, Tank::kMaxShotSpeed,
-                                           glm::clamp(power + powerOffset, 0.0f, 1.0f));
-                    glm::vec3 direction(aimBearing.x * std::cos(e), std::sin(e), aimBearing.y * std::cos(e));
-                    SimulatedShot shot = simulateShot(muzzle, direction * speed, selfId, corridorTrees, corridorRocks);
-                    return shot.targetDamage - kSelfDamageWeight * shot.selfDamage;
-                };
-                float centre = scoreAt(elevation, 0.0f);
-                if (centre <= 0.0f) continue;
-                float score = centre;
-                if (!quick) {
-                    score = 0.4f * centre + 0.15f * (scoreAt(elevation, -kPowerJitter) + scoreAt(elevation, kPowerJitter) +
-                                                     scoreAt(elevation - kElevationJitter, 0.0f) +
-                                                     scoreAt(elevation + kElevationJitter, 0.0f));
-                }
-                // Slight preference for flatter (shorter, less wind-up) shots
-                // between otherwise equal candidates.
-                score -= 0.001f * std::abs(glm::degrees(elevation));
-                if (score > bestScore) {
-                    bestScore = score;
-                    best = {alongOptions[a], heightOptions[h], elevation, centre};
-                }
-            }
-        }
-    }
-    return best;
-}
-
-std::optional<glm::vec2> Application::findTacticalFiringSpot(const Tank& self, const Tank& opponent,
-                                                             CombatantId selfId) const {
-    // Scouts a ring of nearby spots (short enough to reach on part of a
-    // tank of fuel) with a quick plan from each, estimating the muzzle at
-    // the same height above ground it sits at now.
-    constexpr float kScoutRadius = 12.0f;
-    constexpr int kScoutDirections = 8;
-    constexpr float kMinOpponentDistance = 15.0f;
-    glm::vec2 selfXZ(self.position().x, self.position().z);
-    glm::vec2 opponentXZ(opponent.position().x, opponent.position().z);
-    glm::vec3 muzzle = self.muzzleWorldPosition();
-    float muzzleAboveGround = muzzle.y - terrain_->heightAt(selfXZ.x, selfXZ.y);
-    float muzzleReach = glm::length(glm::vec2(muzzle.x, muzzle.z) - selfXZ);
-    std::optional<glm::vec2> bestSpot;
-    float bestDamage = 0.0f;
-    for (int i = 0; i < kScoutDirections; ++i) {
-        float angle = 6.2831853f * static_cast<float>(i) / kScoutDirections;
-        glm::vec2 spot = selfXZ + kScoutRadius * glm::vec2(std::sin(angle), std::cos(angle));
-        if (std::abs(spot.x) > boundaryHalfExtent_ - 6.0f || std::abs(spot.y) > boundaryHalfExtent_ - 6.0f) continue;
-        if (glm::length(spot - opponentXZ) < kMinOpponentDistance || isUnderwater(spot.x, spot.y)) continue;
-        bool blocked = false;
-        for (const auto& obstacle : obstacles_)
-            if (glm::length(spot - obstacle.center) < obstacle.radius + 3.0f) { blocked = true; break; }
-        if (blocked) continue;
-        float muzzleY = terrain_->heightAt(spot.x, spot.y) + muzzleAboveGround;
-        TacticalPlan plan = planTacticalShot(spot, muzzleY, muzzleReach, opponent, selfId, /*quick=*/true);
-        if (plan.damage > bestDamage) {
-            bestDamage = plan.damage;
-            bestSpot = spot;
-        }
-    }
-    return bestSpot;
 }
 
 void Application::spawnGroundScorch(glm::vec3 point, float reach) {
@@ -4534,10 +4011,10 @@ void Application::updateProjectilesAndCollisions(float deltaTime) {
         // the surface it hit for a fast-moving shell). Also the single
         // place accuracy-scaled tank damage is applied -- whatever the
         // shell actually hit, both tanks' distance to that point feeds the
-        // same MatchState::splashDamage curve, so a direct hit on a tank
+        // same ArmourHit::assess, so a direct hit on a tank
         // (distance 0, see the dedicated check below) and splash from a
         // nearby terrain/box/tree/rock hit are the same code path, not two
-        // -- and both go through the same front-armor check (kFrontArmorCosine).
+        // -- and both meet the same armour.
         WeaponEffects::Charge charge;
         if (matchEnabled_) {
             const auto& firer = matchState_.combatant(matchState_.activeCombatant());
@@ -4547,7 +4024,6 @@ void Application::updateProjectilesAndCollisions(float deltaTime) {
             shell.alive = false;
             spawnExplosion(hitPoint, burst, charge, onArmour);
             if (matchEnabled_) {
-                glm::vec2 hitXZ(hitPoint.x, hitPoint.z);
                 // Only one shot can ever be pending resolution at a time
                 // (recordShotFired only works in AimFire, which is only
                 // reached again once every prior shell has settled), so
@@ -4558,14 +4034,22 @@ void Application::updateProjectilesAndCollisions(float deltaTime) {
                 const auto& firer = matchState_.combatant(matchState_.activeCombatant());
                 auto splash = [&](Tank* target, CombatantId id) {
                     if (!target) return;
-                    float damage = shellDamageTo(*target, hitXZ, firer.damageMultiplier,
-                                                 firer.splashRadiusMultiplier);
+                    const ArmourHit::Hit hit = ArmourHit::assess(hullOf(*target), hitPoint, kSplashRadius * firer.splashRadiusMultiplier,
+                                                                 firer.damageMultiplier);
+                    const float damage = hit.damage;
                     if (damage <= 0.0f) return;
                     bool wasOver = matchState_.isGameOver();
+                    const auto shooter = matchState_.activeCombatant();
+                    auto& tally = trial_.side[static_cast<size_t>(shooter)];
+                    if (id == shooter) tally.selfDamage += damage;
+                    else ++tally.hits, tally.damage += damage;
                     matchState_.applyDamage(id, damage);
+                    if (hit.tracks) matchState_.damageTracks(id);
+                    reportHit(id, hit);
                     if (!wasOver && matchState_.isGameOver()) {
                         std::cout << (matchState_.winner() == CombatantId::Player ? "Player" : "Opponent")
                                   << " wins! Match over.\n";
+                        countMatch();
                     }
                 };
                 splash(tank_.get(), CombatantId::Player);
@@ -4573,7 +4057,7 @@ void Application::updateProjectilesAndCollisions(float deltaTime) {
             }
         };
 
-        if (auto impact = findShellImpact(shell, trees_, rocks_)) {
+        if (auto impact = findShellImpact(shell, liveHulls(), trees_, rocks_)) {
             switch (impact->kind) {
             case ShellImpact::Kind::Box:
                 boxes_[impact->boxIndex].alive = false;
@@ -6096,7 +5580,7 @@ void Application::drawFrame() {
         hudState.gunLowest = Tank::kMinimumGunElevation;
         hudState.gunHighest = Tank::kMaximumGunElevation;
     }
-    if (matchEnabled_) hudState.opponent = opponentSighting_.known();
+    if (matchEnabled_) hudState.opponent = sightings_[0].known();
     if (powerUpSize > 0.0f)
         hudState.pickup = CombatHud::State::Pickup{collected_->type,
             unjitteredProj * ubo.view * glm::vec4(collected_->position - glm::vec3(0, powerUpSize * 1.25f, 0), 1.0f),
@@ -6116,6 +5600,8 @@ void Application::drawFrame() {
     // for the immediate draw call below.
     std::string inventoryTextStorage;
     std::string turnLabelStorage;
+    std::string hitTextStorage;
+    std::string scoreTextStorage;
     std::vector<glm::vec4> trajectoryPoints;
     if (matchEnabled_) {
         hudState.matchActive = true;
@@ -6125,7 +5611,8 @@ void Application::drawFrame() {
         } else if (matchState_.activeCombatant() == CombatantId::Player) {
             turnLabelStorage = matchState_.phase() == Phase::Resolving ? "SHELL IN FLIGHT" : "YOUR TURN";
         } else {
-            turnLabelStorage = matchState_.phase() == Phase::Resolving ? "SHELL IN FLIGHT" : "OPPONENT'S TURN";
+            turnLabelStorage = !projectiles_.empty() ? "SHELL IN FLIGHT"
+                : awayCameraTarget_ == AwayCameraTarget::None ? "OPPONENT OUT OF SIGHT" : "OPPONENT'S TURN";
         }
         // Big center-screen banner (see PLAN.md's "Match flow and
         // deterministic replay"): briefly at match start/after a restart,
@@ -6135,6 +5622,17 @@ void Application::drawFrame() {
             frameCounter_ - matchStartFrame_ < kMatchBannerFrames;
         hudState.showMatchOverBanner = matchState_.isGameOver();
         hudState.matchOverText = turnLabelStorage;
+        scoreTextStorage = score_.summary(aiDifficulty_[1].name);
+        constexpr float kHitTextSeconds = 4.0f;
+        if (lastHit_.age < kHitTextSeconds && !matchState_.isGameOver()) {
+            const ArmourHit::Hit& hit = lastHit_.hit;
+            hitTextStorage = lastHit_.on == CombatantId::Player ? "YOU: " : "OPPONENT: ";
+            hitTextStorage += !hit.direct ? "NEAR MISS" : hit.zone == ArmourHit::Zone::Front ? "FRONT HIT"
+                : hit.zone == ArmourHit::Zone::Rear ? "REAR HIT" : "SIDE HIT";
+            hitTextStorage += "  -" + std::to_string(std::max(1, int(std::lround(100 * hit.damage / MatchState::kMaxHealth)))) + "%";
+            hudState.tracksHit = hit.tracks;
+            hudState.hitOnPlayer = lastHit_.on == CombatantId::Player;
+        }
         const auto& mover = matchState_.combatant(CombatantId::Player);
         hudState.mustFire = !matchState_.isGameOver() && matchState_.activeCombatant() == CombatantId::Player &&
                             matchState_.phase() == Phase::Turn && mover.fuelRemaining <= 0.0f && mover.shellsRemaining > 0 &&
@@ -6180,6 +5678,8 @@ void Application::drawFrame() {
     }
     hudState.inventoryText = inventoryTextStorage;
     hudState.turnLabel = turnLabelStorage;
+    hudState.hitText = hitTextStorage;
+    hudState.scoreText = scoreTextStorage;
     hudState.trajectoryClip = trajectoryPoints;
 
     CombatHud::draw(*hud_, {extent.width, extent.height}, hudState);

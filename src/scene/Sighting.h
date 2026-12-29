@@ -4,8 +4,8 @@
 
 #include <glm/glm.hpp>
 
-// What the player knows of where the opponent is: exactly, while their own tank has
-// a clear line to it; after that, where it was last seen; before that, nothing.
+// What one side knows of where the other's tank is: exactly, while its own tank has a
+// clear line to it; after that, where it was last seen or fired from; before that, nothing.
 class Sighting {
 public:
     struct Known { glm::vec3 position{0}, forward{0, 0, 1}; bool inView = false; };
@@ -22,6 +22,8 @@ public:
         }
         if (known_ && known_->inView) known_->position = position, known_->forward = forward;
     }
+    // Firing gives a tank away, seen or not. It may have moved on since.
+    void reveal(glm::vec3 position, glm::vec3 forward) { known_ = Known{position, forward, known_ && known_->inView}; }
     const std::optional<Known>& known() const { return known_; }
 
 private:

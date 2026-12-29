@@ -332,6 +332,31 @@ holds the timings.
 The mouse cursor is captured while the application is running. In free-camera
 mode, `Space` both raises the camera and fires because firing remains active.
 
+## Matches
+
+A match is a turn-based duel. Each side drives on its fuel, fires its shell, and has a few
+seconds to move again before the other's turn. The rules are the same for both sides:
+
+- **Armour** (`ArmourHit`): a full hit in the side takes a third of a tank's health, in the
+  front half that, in the rear half as much again. One shell never destroys an undamaged tank.
+- **Tracks:** a direct hit low on the side leaves that tank half its fuel next turn.
+- **Sight** (`Sighting`): a side knows where the other is only while its tank has a clear line
+  to it. Firing gives a tank's place away, so it pays to move afterwards. While the opponent
+  is out of sight in its turn, the camera stays with your tank.
+
+The computer (`OpponentTurn.cpp`, judgement in `OpponentAI`) compares places it can reach by
+the shot from there, cover, crates and distance, plans a shot around the ground and trees, and
+corrects its aim while you stay put. Easy aims poorly and ignores cover; Medium and Hard use
+cover, and work out where you may have gone.
+
+Matches won and lost against each level are kept in `score.txt` beside the settings (see
+[Settings](#settings)) and shown when a match starts and ends. Delete it to start again.
+
+To compare levels, `--match-trial N` plays N matches of the computer against itself as fast
+as it can and prints the results; `--player-ai LEVEL` and `--ai-difficulty LEVEL` choose the
+two sides, and `--seed` the map. A level is `easy`, `medium`, `hard` or a spread in degrees.
+More than three at once overloads a laptop.
+
 ## Combat HUD
 
 The display along the bottom shows the turret's angle to the hull, speed in km/h
@@ -348,7 +373,7 @@ The map shows the whole playable area from above, with the remaining crates, the
 hull's direction and the gun's. North is world -Z and east is +X, which puts the sun
 in the south; headings grow clockwise. It does not show terrain. In a match the opponent
 is a red arrow while your tank has a clear line to it, then an outline where it was last
-seen; hills, trees, rocks and crates hide it.
+seen or fired from; hills, trees, rocks and crates hide it.
 In free play the counter at the top includes crates crushed by driving.
 
 In a match, mirrored panels show each tank's hull, fuel and shells, and held power-ups

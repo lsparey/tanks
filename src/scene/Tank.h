@@ -128,7 +128,7 @@ public:
     // hit), growing outward otherwise. Reuses simulateMovement's exact
     // capsule shape (see hullCapsule()) so a shell's hit/splash distance
     // can never disagree with the hull the tank itself drives and collides
-    // with. See MatchState::splashDamage for how this becomes damage.
+    // with. See ArmourHit for how this becomes damage.
     float distanceToHull(glm::vec2 pointXZ) const;
     float signedSpeed() const { return glm::dot(velocity_, glm::vec2(forward_.x, forward_.z)); }
     float turretYaw() const { return turretYaw_; }
@@ -199,8 +199,8 @@ public:
     // against and distanceToHull() measures against -- one source of truth
     // for both. `position`/`axis` are XZ; `axis` is the hull's forward
     // direction from yaw_. Public so callers needing that same forward
-    // axis for their own hit-geometry (e.g. front-armor's hit-angle check
-    // in Application.cpp) stay consistent with distanceToHull's own model
+    // axis for their own hit-geometry (e.g. ArmourHit's zones
+    // built in Application::hullOf) stay consistent with distanceToHull's own model
     // instead of computing a second, potentially-diverging one from
     // forward()'s tilted 3D vector.
     struct HullCapsule { glm::vec2 position, axis; float halfSegmentLength, radius; };

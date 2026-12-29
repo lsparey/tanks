@@ -83,16 +83,16 @@ Graphics read(std::string_view text, Graphics settings) {
     return settings;
 }
 
-Graphics load(const std::filesystem::path& path, Graphics defaults) {
+std::string loadText(const std::filesystem::path& path) {
     std::ifstream in(path);
-    if (!in) return defaults;
+    if (!in) return {};
     std::string text(4096, '\0');  // far more than we write
     in.read(text.data(), std::streamsize(text.size()));
     text.resize(size_t(in.gcount()));
-    return read(text, defaults);
+    return text;
 }
 
-bool save(const std::filesystem::path& path, const Graphics& settings) {
+bool saveText(const std::filesystem::path& path, const std::string& text) {
     if (path.empty()) return false;
     std::error_code error;
     std::filesystem::create_directories(path.parent_path(), error);
@@ -102,13 +102,16 @@ bool save(const std::filesystem::path& path, const Graphics& settings) {
     unfinished += ".new";
     {
         std::ofstream out(unfinished, std::ios::trunc);
-        out << write(settings);
+        out << text;
         out.close();
         if (!out) return false;
     }
     std::filesystem::rename(unfinished, path, error);
     return !error;
 }
+
+Graphics load(const std::filesystem::path& path, Graphics defaults) { return read(loadText(path), defaults); }
+bool save(const std::filesystem::path& path, const Graphics& settings) { return saveText(path, write(settings)); }
 
 void keepChanges(Graphics& saved, const Graphics& before, const Graphics& after) {
     for (const Switch& s : kSwitches) if (before.*s.value != after.*s.value) saved.*s.value = after.*s.value;

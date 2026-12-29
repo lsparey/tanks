@@ -52,6 +52,8 @@ int main(int argc, char** argv) {
         bool weaponPreview = false;
         bool matchEnabled = false;
         bool matchPreview = false;
+        int matchTrial = 0;
+        std::optional<OpponentAI::Difficulty> playerDifficulty;
         OpponentAI::Difficulty aiDifficulty = OpponentAI::kMedium;
         // The advanced (drained-valley) generator is the game default; the
         // original quick heightmap remains available as --terrain legacy.
@@ -119,12 +121,22 @@ int main(int argc, char** argv) {
             // --weapon-preview/--drive-preview: both tanks are AI-driven
             // with a fixed timestep. Inherently needs the rules engine.
             if (std::strcmp(argv[i], "--match-preview") == 0) { matchPreview = true; matchEnabled = true; }
+            // Plays this many matches between two computer players without drawing most of
+            // it, and prints each result: how the difficulty levels are balanced.
+            if (std::strcmp(argv[i], "--match-trial") == 0) {
+                matchTrial = ++i < argc ? std::atoi(argv[i]) : 0;
+                if (matchTrial <= 0) throw std::runtime_error("--match-trial requires a number of matches");
+                matchPreview = matchEnabled = true;
+            }
+            if (std::strcmp(argv[i], "--player-ai") == 0) {
+                playerDifficulty = ++i < argc ? OpponentAI::parseDifficulty(argv[i]) : std::nullopt;
+                if (!playerDifficulty) throw std::runtime_error("--player-ai takes the same values as --ai-difficulty");
+            }
             if (std::strcmp(argv[i], "--ai-difficulty") == 0) {
-                // easy/medium/hard, or a bare positive aim-skill number
-                // (higher is more accurate; see OpponentAI::aimErrorRadians).
+                // easy/medium/hard, or how many degrees Medium's first shot may be out by.
                 auto parsed = ++i < argc ? OpponentAI::parseDifficulty(argv[i]) : std::nullopt;
                 if (!parsed)
-                    throw std::runtime_error("--ai-difficulty requires easy, medium, hard or a positive aim-skill number");
+                    throw std::runtime_error("--ai-difficulty requires easy, medium, hard or a spread in degrees");
                 aiDifficulty = *parsed;
             }
             if (std::strcmp(argv[i], "--seed") == 0) {
@@ -222,9 +234,11 @@ int main(int argc, char** argv) {
                         landform.value_or(MacroTerrain::Landform::Mixed), terrainResolution.value_or(257), *refinementPasses, showTerrainMenu,
                         matchEnabled, aiDifficulty, *fullScreen);
         app.useGraphics(graphics, saved, settingsFile);
+        if (remember) app.keepScore(MatchScore::file(isPackagedGame()));
         app.setShadowPreview(shadowPreview,freezeWind);
         app.setDrivePreview(drivePreview);
         app.setMatchPreview(matchPreview);
+        app.setMatchTrial(matchTrial, playerDifficulty.value_or(aiDifficulty));
         if (treeLodMode) app.setTreeLodMode(*treeLodMode);
         if (treeLodBenchmark) app.beginTreeLodBenchmark();
         app.run();
