@@ -1676,15 +1676,28 @@ void Application::mainLoop() {
         // Engine drone follows whichever is stronger: hull speed or a pivot
         // turn (where signedSpeed is ~0 but the engine is working hard).
         // Thresholds mirror updateTrackMarks' speedAmount/turnAmount.
-        float driveAmount = glm::smoothstep(0.15f, 5.5f, std::abs(tank_->signedSpeed()));
-        float turnAmount = glm::clamp(tank_->angularSpeed() / 0.9f, 0.0f, 1.0f);
-        audio_->updateEngineSound(std::max(driveAmount, turnAmount), deltaTime);
+        auto engineSound = [&](AudioEngine::Engine engine, const Tank* tank, CombatantId id) {
+            const bool running = tank && (!matchEnabled_ || matchState_.combatant(id).alive);
+            float intensity = 0.0f;
+            // The opponent stands frozen at speed while the pause menu is open.
+            if (running && !(pauseMenuOpen_ && id == CombatantId::Opponent))
+                intensity = std::max(glm::smoothstep(0.15f, 5.5f, std::abs(tank->signedSpeed())),
+                                     glm::clamp(tank->angularSpeed() / 0.9f, 0.0f, 1.0f));
+            audio_->updateEngineSound(engine, running, intensity,
+                                      tank ? glm::distance(tank->position(), camera_.position()) : 0.0f, deltaTime);
+        };
+        engineSound(AudioEngine::kPlayer, tank_.get(), CombatantId::Player);
+        engineSound(AudioEngine::kOpponent, matchEnabled_ && hasOpponent_ ? opponentTank_.get() : nullptr, CombatantId::Opponent);
 
         if (!pauseMenuOpen_) driveTankWithAI(*opponentTank_, *tank_, CombatantId::Opponent, deltaTime);
 
         updateProjectilesAndCollisions(deltaTime);
 
         updateWrecks(deltaTime);
+
+        if (matchEnabled_ && hasOpponent_)
+            opponentSighting_.update(opponentTank_->position(), opponentTank_->forward(), deltaTime,
+                                     [this] { return playerSeesOpponent(); });
 
         // Turn camera: during the opponent's turn, override cameraMode_'s
         // own view to follow the opponent tank, then its fired shell, and
@@ -2917,19 +2930,19 @@ void Application::spawnWaterRipple(glm::vec3 position, float initialRadius, floa
     WeaponEffects::addBounded(waterRipples_, ripple, kMaxWaterRipples);
 }
 
-void Application::spawnExplosion(glm::vec3 position, WeaponEffects::Burst burst) {
+void Application::spawnExplosion(glm::vec3 position, WeaponEffects::Burst burst, WeaponEffects::Charge charge) {
     // Every explosion in the game (shell impacts, crushed crates, previews)
     // funnels through here, so this one call covers them all.
-    audio_->playExplosion(glm::distance(position, camera_.position()));
+    audio_->playExplosion(glm::distance(position, camera_.position()), charge.reach);
 
     // Lights nearby ground and smoke, unshadowed (see DynamicLight.h), for about
     // as long as the fire lasts.
-    spawnDynamicLight(position + glm::vec3(0.0f, 0.6f, 0.0f), glm::vec3(1.0f, 0.45f, 0.12f), /*radius=*/11.0f,
-                      /*intensity=*/7.0f, /*lifetime=*/0.5f);
+    spawnDynamicLight(position + glm::vec3(0.0f, 0.6f, 0.0f), charge.fierce ? glm::vec3(1.0f, 0.62f, 0.3f) : glm::vec3(1.0f, 0.45f, 0.12f),
+                      /*radius=*/11.0f * charge.reach, /*intensity=*/charge.fierce ? 12.0f : 7.0f, /*lifetime=*/0.5f);
 
     glm::vec3 base = position;
     if (burst != WeaponEffects::Burst::Hard) base.y = std::max(base.y, terrain_->heightAt(base.x, base.z));
-    WeaponEffects::explosion(particles_, base, groundAt(base), burst, effectsRng_);
+    WeaponEffects::explosion(particles_, base, groundAt(base), burst, effectsRng_, charge);
 
     // Splinters from a crate, clods from the ground, a few charred scraps from
     // anything solid. They bounce, rest a moment, then shrink away.
@@ -2942,7 +2955,7 @@ void Application::spawnExplosion(glm::vec3 position, WeaponEffects::Burst burst)
         DebrisParticle chunk;
         chunk.position = base + glm::vec3(0.0f, 0.15f, 0.0f);
         chunk.velocity = glm::normalize(glm::vec3(between(-1, 1), between(0.5f, 1.6f), between(-1, 1))) *
-                         between(0.35f, 1.0f) * debris.speed;
+                         between(0.35f, 1.0f) * debris.speed * std::sqrt(charge.reach);
         chunk.rotationAxis = glm::normalize(glm::vec3(between(-1, 1), between(-1, 1), between(0.1f, 1)));
         chunk.rotationSpeed = between(-9.0f, 9.0f);
         chunk.baseScale = between(debris.small, debris.large);
@@ -3538,6 +3551,7 @@ void Application::restartMatch() {
     tank_->placeAt(playerSpawnPosition_, playerSpawnForward_, *terrain_);
     if (hasOpponent_) opponentTank_->placeAt(opponentSpawnPosition_, opponentSpawnForward_, *terrain_);
     aiTurnState_ = {};
+    opponentSighting_ = {};
     postFireDriveWindow_ = 0.0f;
     projectiles_.clear();
     boxes_.clear();
@@ -4071,6 +4085,43 @@ std::optional<Application::ShellImpact> Application::findShellImpact(
     return std::nullopt;
 }
 
+float Application::firstSolidAlong(glm::vec3 from, glm::vec3 to) const {
+    float nearest = 1.0f, t = 0.0f;
+    for (const auto& box : boxes_)
+        if (box.alive && CollisionSystem::segmentIntersectsAABB(from, to, box.aabbMin(), box.aabbMax(), &t))
+            nearest = std::min(nearest, t);
+    for (const auto& tree : trees_)
+        if (CollisionSystem::segmentIntersectsSphere(from, to, tree.position + glm::vec3(0.0f, tree.scale, 0.0f),
+                                                     1.1f * tree.scale, &t))
+            nearest = std::min(nearest, t);
+    for (const auto& rock : rocks_)
+        if (CollisionSystem::segmentIntersectsSphere(from, to, rock.position + glm::vec3(0.0f, 0.4f * rock.scale, 0.0f),
+                                                     0.85f * rock.scale, &t))
+            nearest = std::min(nearest, t);
+    return nearest;
+}
+
+bool Application::playerSeesOpponent() const {
+    // From the turret roof to the other's turret roof, middle, bow and stern: a
+    // tank with only its turret over a crest is seen.
+    const Tank& target = *opponentTank_;
+    const glm::vec3 eye = tank_->position() + tank_->up() * tank_->height();
+    const glm::vec3 middle = target.position() + target.up() * (0.5f * target.height());
+    const glm::vec3 end = target.forward() * (0.45f * target.hullLength());
+    for (glm::vec3 part : {target.position() + target.up() * (0.95f * target.height()), middle, middle + end, middle - end}) {
+        if (firstSolidAlong(eye, part) < 1.0f) continue;
+        const int steps = std::max(1, static_cast<int>(glm::distance(eye, part) / 0.5f));
+        bool clear = true;
+        for (int i = 1; i < steps && clear; ++i) {
+            const glm::vec3 p = glm::mix(eye, part, static_cast<float>(i) / static_cast<float>(steps));
+            clear = p.y > terrain_->heightAt(p.x, p.z);
+        }
+        if (clear) return true;
+    }
+    // The gun can find a gap the commander cannot see through.
+    return laserRange().onTarget;
+}
+
 Application::LaserReturn Application::laserRange() const {
     constexpr float kLaserMaxRange = 400.0f;
     constexpr float kMarchStep = 0.5f;
@@ -4078,28 +4129,7 @@ Application::LaserReturn Application::laserRange() const {
     glm::vec3 direction = tank_->aimDirection();
     glm::vec3 end = origin + direction * kLaserMaxRange;
     LaserReturn result;
-    float nearest = kLaserMaxRange;
-    auto consider = [&](float t) {
-        if (t * kLaserMaxRange < nearest) { nearest = t * kLaserMaxRange; result.onTarget = false; return true; }
-        return false;
-    };
-    // Discrete objects: one swept test each over the whole beam.
-    for (const auto& box : boxes_) {
-        float t = 0.0f;
-        if (box.alive && CollisionSystem::segmentIntersectsAABB(origin, end, box.aabbMin(), box.aabbMax(), &t)) consider(t);
-    }
-    for (const auto& tree : trees_) {
-        float t = 0.0f;
-        if (CollisionSystem::segmentIntersectsSphere(origin, end, tree.position + glm::vec3(0.0f, tree.scale, 0.0f),
-                                                       1.1f * tree.scale, &t))
-            consider(t);
-    }
-    for (const auto& rock : rocks_) {
-        float t = 0.0f;
-        if (CollisionSystem::segmentIntersectsSphere(origin, end, rock.position + glm::vec3(0.0f, 0.4f * rock.scale, 0.0f),
-                                                       0.85f * rock.scale, &t))
-            consider(t);
-    }
+    float nearest = firstSolidAlong(origin, end) * kLaserMaxRange;
     // Ground, water and the opponent's hull: marched up to the nearest
     // object hit so far.
     const Tank* opponent = matchEnabled_ && hasOpponent_ ? opponentTank_.get() : nullptr;
@@ -4295,12 +4325,14 @@ std::optional<glm::vec2> Application::findTacticalFiringSpot(const Tank& self, c
     return bestSpot;
 }
 
-void Application::spawnGroundScorch(glm::vec3 point) {
+void Application::spawnGroundScorch(glm::vec3 point, float reach) {
     float half=terrain_->worldSize()*.5f;
     if (std::abs(point.x)>half || std::abs(point.z)>half ||
         isUnderwater(point.x,point.z)) return;
     point.y=terrain_->heightAt(point.x,point.z);
-    WeaponEffects::addBounded(scorches_,WeaponEffects::Scorch{point},WeaponEffects::kMaxScorches);
+    WeaponEffects::Scorch scorch{point};
+    scorch.radius*=reach;
+    WeaponEffects::addBounded(scorches_,scorch,WeaponEffects::kMaxScorches);
 }
 
 void Application::updateProjectilesAndCollisions(float deltaTime) {
@@ -4337,9 +4369,14 @@ void Application::updateProjectilesAndCollisions(float deltaTime) {
         // (distance 0, see the dedicated check below) and splash from a
         // nearby terrain/box/tree/rock hit are the same code path, not two
         // -- and both go through the same front-armor check (kFrontArmorCosine).
+        WeaponEffects::Charge charge;
+        if (matchEnabled_) {
+            const auto& firer = matchState_.combatant(matchState_.activeCombatant());
+            charge = {firer.splashRadiusMultiplier, firer.damageMultiplier > 1.0f};
+        }
         auto triggerHit = [&](glm::vec3 hitPoint, WeaponEffects::Burst burst) {
             shell.alive = false;
-            spawnExplosion(hitPoint, burst);
+            spawnExplosion(hitPoint, burst, charge);
             if (matchEnabled_) {
                 glm::vec2 hitXZ(hitPoint.x, hitPoint.z);
                 // Only one shot can ever be pending resolution at a time
@@ -4379,7 +4416,7 @@ void Application::updateProjectilesAndCollisions(float deltaTime) {
                 break;
             case ShellImpact::Kind::Terrain:
                 triggerHit(impact->point, WeaponEffects::Burst::Ground);
-                spawnGroundScorch(impact->point);
+                spawnGroundScorch(impact->point, charge.reach);
                 break;
             default:
                 triggerHit(impact->point, WeaponEffects::Burst::Hard);
@@ -5835,6 +5872,7 @@ void Application::drawFrame() {
         hudState.focalLength = unjitteredProj[1][1];
         hudState.stadiaLength = tank_->hullLength();
     }
+    if (matchEnabled_) hudState.opponent = opponentSighting_.known();
     hudState.device = inputDevice_;
     hudState.help = showHudHelp_;
     hudState.diagnostics = performanceReporting_;

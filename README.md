@@ -328,7 +328,9 @@ raise the gun to compensate for drop on longer shots.
 
 The map shows the whole playable area from above, with the remaining crates, the
 hull's direction and the gun's. North is world -Z and east is +X, which puts the sun
-in the south; headings grow clockwise. It does not show terrain or the opponent.
+in the south; headings grow clockwise. It does not show terrain. In a match the opponent
+is a red arrow while your tank has a clear line to it, then an outline where it was last
+seen; hills, trees, rocks and crates hide it.
 In free play the counter at the top includes crates crushed by driving.
 
 In a match, mirrored panels show each tank's hull, fuel and shells, and held power-ups
@@ -457,7 +459,8 @@ The menu's **SOUND** toggle enables sound effects: a two-layer engine sound
 modelled on the Challenger 2's CV12 diesel (combustion drone plus a lagging
 turbo whine under load) that follows the tank's speed including pivot turns,
 the 120 mm gun report with an echoing rumble tail, and shell explosions and
-breaking crates attenuated by distance from the camera. Sound defaults to off and
+breaking crates. In a match the opponent's engine is heard too. Everything but the
+gun fades with distance from the camera. Sound defaults to off and
 there is no in-game key for it, so without the menu the audio device is never
 opened. All clips are synthesized procedurally at startup (no audio
 asset files) and played through miniaudio; enabling the toggle plays a

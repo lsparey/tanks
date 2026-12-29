@@ -62,7 +62,8 @@ Ground groundAt(float rock, float moisture) {
     return ground;
 }
 
-void explosion(Particles& particles, glm::vec3 position, const Ground& ground, Burst burst, std::mt19937& rng) {
+void explosion(Particles& all, glm::vec3 position, const Ground& ground, Burst burst, std::mt19937& rng, Charge charge) {
+    Particles particles;
     // The flash itself, over within a few frames.
     Particle flash;
     flash.position = position + glm::vec3(0, .4f, 0);
@@ -125,7 +126,22 @@ void explosion(Particles& particles, glm::vec3 position, const Ground& ground, B
     }
     // Turf gives less dust than bare earth, but a blast always lifts some.
     if (burst != Burst::Hard) skirt(particles, position, burst == Burst::Ground ? 14 : 9, 7, 1.0f, ground, .3f + .4f * ground.dust, rng);
-    sparks(particles, position + glm::vec3(0, .3f, 0), burst == Burst::Hard ? 34 : 16, burst == Burst::Hard ? 13.f : 9.f, rng);
+    sparks(particles, position + glm::vec3(0, .3f, 0), (burst == Burst::Hard ? 34 : 16) + (charge.fierce ? 14 : 0),
+           (burst == Burst::Hard ? 13.f : 9.f) * (charge.fierce ? 1.5f : 1.f), rng);
+
+    for (Particle& p : particles) {
+        if (charge.fierce && p.look == Look::Cloud && p.heat > .5f) {
+            p.heat *= 1.35f;
+            p.cooling *= .7f;
+        }
+        // What falls back goes as far as the square of its speed.
+        p.position = position + (p.position - position) * charge.reach;
+        p.velocity *= p.gravity > 0 ? std::sqrt(charge.reach) : charge.reach;
+        const float bulk = p.look == Look::Spark ? 1 : 1 + .6f * (charge.reach - 1);
+        p.startSize *= bulk;
+        p.endSize *= bulk;
+        addBounded(all, p, kMaxParticles);
+    }
 }
 
 void muzzleBlast(Particles& particles, glm::vec3 muzzle, glm::vec3 direction, float height, float power,

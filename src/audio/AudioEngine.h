@@ -36,30 +36,38 @@ public:
     void setEnabled(bool enabled);
     bool enabled() const { return enabled_; }
 
-    // Drives the looping engine sound. intensity is 0 (stationary idle) to
-    // 1 (full speed or a hard pivot turn); it is smoothed internally against
+    // Drives one tank's looping engine sound. intensity is 0 (stationary idle)
+    // to 1 (full speed or a hard pivot turn); it is smoothed internally against
     // deltaTime so the engine audibly spools up and down rather than
-    // snapping between states. Call once per frame.
-    void updateEngineSound(float intensity, float deltaTime);
+    // snapping between states. An engine that is not running fades out. It is at
+    // full volume within the chase camera's distance and fades beyond. Call once
+    // per frame for each.
+    enum Engine { kPlayer = 0, kOpponent, kEngineCount };
+    void updateEngineSound(Engine engine, bool running, float intensity, float listenerDistance, float deltaTime);
 
     void playShot();
     // listenerDistance attenuates far-away impacts (distance from the
-    // camera); pass 0 for full volume.
-    void playExplosion(float listenerDistance);
+    // camera); pass 0 for full volume. size: 1 as usual, more is deeper, longer
+    // and louder.
+    void playExplosion(float listenerDistance, float size = 1.0f);
     void playCrunch(float listenerDistance);  // a crate breaking up
+
+    // Fills stereo output with what is playing. The device's callback; also lets
+    // the mix be examined without a device.
+    void mix(float* output, uint32_t frameCount);
 
 private:
     struct Voice {
         const std::vector<float>* clip = nullptr;  // non-owning, points at a clip member below
-        size_t cursor = 0;
+        double cursor = 0.0;
         float gain = 1.0f;
+        float pitch = 1.0f;
         bool active = false;
     };
 
     static void dataCallback(ma_device* device, void* output, const void* input,
                              uint32_t frameCount);
-    void mix(float* output, uint32_t frameCount);
-    void startVoice(const std::vector<float>& clip, float gain);
+    void startVoice(const std::vector<float>& clip, float gain, float pitch = 1.0f);
     bool ensureDevice();
 
     // The engine sound is two independently gained/pitched loop layers
@@ -69,13 +77,12 @@ private:
     // idle, spooling up with a lag under load). See the matching
     // synthesizers and the gain/pitch curves in updateEngineSound.
     struct LoopLayer {
-        std::vector<float> clip;  // mono PCM at kSampleRate, loop-seamless
-        double cursor = 0.0;      // callback thread only
+        double cursor = 0.0;  // callback thread only
         std::atomic<float> gain{0.0f};
         std::atomic<float> pitch{1.0f};
     };
     enum LoopIndex { kCombustion = 0, kTurbo, kLoopLayerCount };
-    std::array<LoopLayer, kLoopLayerCount> loops_;
+    std::array<std::vector<float>, kLoopLayerCount> loopClips_;  // mono PCM at kSampleRate, loop-seamless
 
     // Mono PCM at kSampleRate, generated once in the constructor.
     std::vector<float> shotClip_;
@@ -92,11 +99,15 @@ private:
     // audio buffer period, so a plain mutex is fine here.
     std::mutex voiceMutex_;
 
-    // Smoothed drive intensity, game thread only. The turbo tracks its own
-    // slower value: real turbochargers spool well behind the throttle, and
-    // that lag is a big part of why the whine reads as a turbo at all.
-    float smoothedIntensity_ = 0.0f;
-    float turboIntensity_ = 0.0f;
+    struct EngineState {
+        std::array<LoopLayer, kLoopLayerCount> loops;
+        // Smoothed drive intensity, game thread only. The turbo tracks its own
+        // slower value: real turbochargers spool well behind the throttle, and
+        // that lag is a big part of why the whine reads as a turbo at all.
+        float revs = 0.0f, turbo = 0.0f;
+        float loudness = 0.0f;  // likewise smoothed: 1 running and near
+    };
+    std::array<EngineState, kEngineCount> engines_;
 
     std::unique_ptr<ma_device> device_;  // null until first enable
     bool deviceStarted_ = false;

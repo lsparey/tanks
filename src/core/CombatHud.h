@@ -1,11 +1,13 @@
 #pragma once
 
+#include <optional>
 #include <span>
 #include <string_view>
 #include <glm/glm.hpp>
 #include "InputDevice.h"
 #include "../render/HudGeometry.h"
 #include "../scene/Box.h"
+#include "../scene/Sighting.h"
 
 namespace CombatHud {
 struct State {
@@ -15,6 +17,7 @@ struct State {
     float shotPower = 0;  // normalized 0..1; see Tank::shotPower/shotSpeed
     float boundaryHalfExtent = 1, fps = 0, gpuMs = 0;
     std::span<const Box> targets;
+    std::optional<Sighting::Known> opponent;  // on the map: solid in view, an outline where last seen
     // Pre-formatted by the caller (e.g. "MORE DAMAGE X2 (ARMED)") rather
     // than typed on PowerUpType, so CombatHud stays a dumb renderer of a
     // state struct with no MatchState dependency. Empty when there's

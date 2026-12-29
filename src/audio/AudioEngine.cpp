@@ -267,8 +267,11 @@ std::vector<float> synthesizeCrunch() {
 
 AudioEngine::AudioEngine()
     : shotClip_(synthesizeShot()), explosionClip_(synthesizeExplosion()), crunchClip_(synthesizeCrunch()) {
-    loops_[kCombustion].clip = synthesizeCombustionLoop();
-    loops_[kTurbo].clip = synthesizeTurboLoop();
+    loopClips_[kCombustion] = synthesizeCombustionLoop();
+    loopClips_[kTurbo] = synthesizeTurboLoop();
+    // Two engines in step would sound like one louder engine.
+    for (size_t layer = 0; layer < kLoopLayerCount; ++layer)
+        engines_[kOpponent].loops[layer].cursor = static_cast<double>(loopClips_[layer].size()) * 0.37;
 }
 
 AudioEngine::~AudioEngine() {
@@ -282,11 +285,15 @@ void AudioEngine::dataCallback(ma_device* device, void* output, const void* /*in
 }
 
 void AudioEngine::mix(float* output, uint32_t frameCount) {
-    float loopGains[kLoopLayerCount], loopPitches[kLoopLayerCount];
-    for (size_t layer = 0; layer < kLoopLayerCount; ++layer) {
-        loopGains[layer] = loops_[layer].gain.load(std::memory_order_relaxed);
-        loopPitches[layer] = loops_[layer].pitch.load(std::memory_order_relaxed);
-    }
+    struct Playing { LoopLayer* loop; const std::vector<float>* clip; float gain, pitch; };
+    std::array<Playing, static_cast<size_t>(kEngineCount) * static_cast<size_t>(kLoopLayerCount)> playing;
+    size_t count = 0;
+    for (EngineState& engine : engines_)
+        for (size_t layer = 0; layer < kLoopLayerCount; ++layer) {
+            LoopLayer& loop = engine.loops[layer];
+            playing[count++] = {&loop, &loopClips_[layer], loop.gain.load(std::memory_order_relaxed),
+                                loop.pitch.load(std::memory_order_relaxed)};
+        }
 
     std::lock_guard<std::mutex> lock(voiceMutex_);
     for (uint32_t frame = 0; frame < frameCount; ++frame) {
@@ -295,24 +302,28 @@ void AudioEngine::mix(float* output, uint32_t frameCount) {
         // Loop layers: pitch is a plain playback-rate change (linear
         // interpolation between loop samples), which conveniently deepens
         // the idle and raises full throttle just like a real rev range.
-        for (size_t layer = 0; layer < kLoopLayerCount; ++layer) {
-            LoopLayer& loop = loops_[layer];
-            const size_t length = loop.clip.size();
+        for (const Playing& layer : playing) {
+            LoopLayer& loop = *layer.loop;
+            const std::vector<float>& clip = *layer.clip;
+            const size_t length = clip.size();
             if (length == 0) continue;
             const size_t index = static_cast<size_t>(loop.cursor);
             const size_t next = index + 1 < length ? index + 1 : 0;
             const float frac = static_cast<float>(loop.cursor - static_cast<double>(index));
-            sample += (loop.clip[index] * (1.0f - frac) + loop.clip[next] * frac) *
-                      loopGains[layer];
-            loop.cursor += loopPitches[layer];
+            sample += (clip[index] * (1.0f - frac) + clip[next] * frac) * layer.gain;
+            loop.cursor += layer.pitch;
             if (loop.cursor >= static_cast<double>(length))
                 loop.cursor -= static_cast<double>(length);
         }
 
         for (Voice& voice : voices_) {
             if (!voice.active) continue;
-            sample += (*voice.clip)[voice.cursor] * voice.gain;
-            if (++voice.cursor >= voice.clip->size()) voice.active = false;
+            const std::vector<float>& clip = *voice.clip;
+            const size_t index = static_cast<size_t>(voice.cursor);
+            const float after = index + 1 < clip.size() ? clip[index + 1] : 0.0f;
+            sample += std::lerp(clip[index], after, static_cast<float>(voice.cursor - static_cast<double>(index))) * voice.gain;
+            voice.cursor += voice.pitch;
+            if (voice.cursor >= static_cast<double>(clip.size())) voice.active = false;
         }
 
         // Soft limiter: simultaneous explosions sum past [-1, 1]; tanh
@@ -364,32 +375,37 @@ void AudioEngine::setEnabled(bool enabled) {
         // explosion tail from whenever sound was switched off.
         std::lock_guard<std::mutex> lock(voiceMutex_);
         for (Voice& voice : voices_) voice.active = false;
-        for (LoopLayer& loop : loops_) loop.gain.store(0.0f, std::memory_order_relaxed);
-        smoothedIntensity_ = 0.0f;
-        turboIntensity_ = 0.0f;
+        for (EngineState& engine : engines_) {
+            for (LoopLayer& loop : engine.loops) loop.gain.store(0.0f, std::memory_order_relaxed);
+            engine.revs = engine.turbo = engine.loudness = 0.0f;
+        }
         enabled_ = false;
     }
 }
 
-void AudioEngine::updateEngineSound(float intensity, float deltaTime) {
-    if (!enabled_) return;
-    intensity = std::clamp(intensity, 0.0f, 1.0f);
+void AudioEngine::updateEngineSound(Engine which, bool running, float intensity, float listenerDistance, float deltaTime) {
+    EngineState& engine = engines_[which];
+    intensity = running ? std::clamp(intensity, 0.0f, 1.0f) : 0.0f;
     // ~quarter-second spool for the block itself: fast enough to track a
     // tapped W key, slow enough that the pitch glides between idle and speed
     // instead of stepping. The turbo chases the same target at less than
     // half that rate -- audible spool-up lag after the revs rise.
-    smoothedIntensity_ +=
-        (intensity - smoothedIntensity_) * std::min(1.0f, deltaTime * 4.0f);
-    turboIntensity_ += (intensity - turboIntensity_) * std::min(1.0f, deltaTime * 1.7f);
+    engine.revs += (intensity - engine.revs) * std::min(1.0f, deltaTime * 4.0f);
+    engine.turbo += (intensity - engine.turbo) * std::min(1.0f, deltaTime * 1.7f);
+    constexpr float kFull = 12.0f, kFade = 14.0f;  // the chase cameras stand 6 to 9 away
+    const float nearness = kFade / (kFade + std::max(0.0f, listenerDistance - kFull));
+    engine.loudness += ((running ? nearness : 0.0f) - engine.loudness) * std::min(1.0f, deltaTime * 5.0f);
 
-    const float revs = smoothedIntensity_;
-    loops_[kCombustion].gain.store(0.20f + 0.34f * revs, std::memory_order_relaxed);
-    loops_[kCombustion].pitch.store(1.0f + 0.48f * revs, std::memory_order_relaxed);
+    // No two engines run at quite the same speed.
+    const float tune = which == kOpponent ? 0.94f : 1.0f;
+    LoopLayer& combustion = engine.loops[kCombustion];
+    combustion.gain.store((0.20f + 0.34f * engine.revs) * engine.loudness, std::memory_order_relaxed);
+    combustion.pitch.store((1.0f + 0.48f * engine.revs) * tune, std::memory_order_relaxed);
     // Squared gain keeps the whine inaudible at idle and through gentle
     // manoeuvring; it only sings under real load.
-    const float turbo = turboIntensity_;
-    loops_[kTurbo].gain.store(0.30f * turbo * turbo, std::memory_order_relaxed);
-    loops_[kTurbo].pitch.store(1.0f + 0.85f * turbo, std::memory_order_relaxed);
+    LoopLayer& turbo = engine.loops[kTurbo];
+    turbo.gain.store(0.30f * engine.turbo * engine.turbo * engine.loudness, std::memory_order_relaxed);
+    turbo.pitch.store((1.0f + 0.85f * engine.turbo) * tune, std::memory_order_relaxed);
 }
 
 void AudioEngine::playShot() {
@@ -397,13 +413,13 @@ void AudioEngine::playShot() {
     startVoice(shotClip_, 0.9f);
 }
 
-void AudioEngine::playExplosion(float listenerDistance) {
+void AudioEngine::playExplosion(float listenerDistance, float size) {
     if (!enabled_) return;
     // Simple inverse-distance rolloff referenced to the chase camera's
     // typical ~10-unit standoff, so the player's own point-blank impacts
     // play near full volume and boundary-distance ones fade well back.
     const float gain = 0.95f * std::min(1.0f, 14.0f / (14.0f + listenerDistance));
-    startVoice(explosionClip_, gain);
+    startVoice(explosionClip_, gain * std::sqrt(size), 1.0f / std::sqrt(size));
 }
 
 void AudioEngine::playCrunch(float listenerDistance) {
@@ -411,10 +427,10 @@ void AudioEngine::playCrunch(float listenerDistance) {
     startVoice(crunchClip_, 0.7f * std::min(1.0f, 14.0f / (14.0f + listenerDistance)));
 }
 
-void AudioEngine::startVoice(const std::vector<float>& clip, float gain) {
+void AudioEngine::startVoice(const std::vector<float>& clip, float gain, float pitch) {
     std::lock_guard<std::mutex> lock(voiceMutex_);
     Voice* slot = nullptr;
-    size_t oldestCursor = 0;
+    double oldestCursor = 0.0;
     for (Voice& voice : voices_) {
         if (!voice.active) { slot = &voice; break; }
         // All slots busy: steal the voice furthest through its clip, whose
@@ -425,7 +441,8 @@ void AudioEngine::startVoice(const std::vector<float>& clip, float gain) {
         }
     }
     slot->clip = &clip;
-    slot->cursor = 0;
+    slot->cursor = 0.0;
     slot->gain = gain;
+    slot->pitch = pitch;
     slot->active = true;
 }

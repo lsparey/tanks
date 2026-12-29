@@ -20,7 +20,7 @@ front armour, six crate power-ups, three AI tiers, replayable matches, menus, HU
 plus free roam. An eroded terrain generator with lakes, material fields and
 playable spawns. PBR shading, linear HDR, TAA with upsampling, ray-traced or
 mapped shadows, and an experimental one-bounce GI module. The Debug build is clean
-and all 44 tests pass. Land and hazy hills continue past the play area
+and all 49 tests pass. Land and hazy hills continue past the play area
 (`TerrainSurround`; drawn only, with no collision or ray tracing). The ground blends
 turf, meadow, mud, soil, gravel and rock by height (`GroundMaterials`), from pictures
 in `assets/ground` made by an image model and prepared by `prepare_ground_textures`. Within
@@ -128,9 +128,6 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 
 | ID | Item | Size | Source |
 | --- | --- | --- | --- |
-| G1 | Scale the explosion for damage and splash power-ups; both currently look like a normal hit. | S | carried |
-| G2 | Opponent engine sound. Only the player's tank has one. | S | carried |
-| G3 | Decide whether the opponent appears on the tactical map, always or once spotted. | S | carried |
 | G4 | Seed sweep for AI difficulty. Hard was only checked on two seeds. | S | carried |
 | G5 | Track noise from recorded samples. Synthesised clatter was rejected twice. | S | carried |
 | G6 | Ground-dependent grip and braking, once terrain changes settle. | M | carried |
@@ -146,7 +143,7 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 | ID | Item | Size | Source |
 | --- | --- | --- | --- |
 | E1 | Split `Application.cpp` (5,848 lines) into scene setup, match control, effects and frame drawing. | L | new |
-| E2 | Run the build and the headless tests in CI. There is none today. | S | new |
+| E2 | Run the Linux build and the headless tests in CI. Only Windows has this today. | S | new |
 | E3 | Matched before/after captures for a fixed set of seeds and views, to catch visual regressions. | S | new |
 | E4 | Repeatable scripted gameplay for performance runs. | S | carried |
 

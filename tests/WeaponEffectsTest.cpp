@@ -45,6 +45,8 @@ int main() {
     check("explosion", [&](Particles& p) { explosion(p, {1, 2, 3}, turf, Burst::Ground, rng); });
     check("crate", [&](Particles& p) { explosion(p, {}, turf, Burst::Crate, rng); });
     check("hard hit", [&](Particles& p) { explosion(p, {}, turf, Burst::Hard, rng); });
+    for (Burst burst : {Burst::Ground, Burst::Crate, Burst::Hard})
+        for (bool fierce : {false, true}) check("power-up", [&](Particles& p) { explosion(p, {}, turf, burst, rng, {1.5f, fierce}); });
     check("muzzle", [&](Particles& p) { muzzleBlast(p, {}, {0, 0, 1}, 1, 1, dry, rng); });
     check("muzzle straight up", [&](Particles& p) { muzzleBlast(p, {}, {0, 1, 0}, 1, 1, dry, rng); });
     check("splash", [&](Particles& p) { splash(p, {}, rng); });
@@ -62,6 +64,23 @@ int main() {
     require(hottest() > 1, "An explosion starts with a fireball");
     for (int i = 0; i < 90; ++i) update(blast, 1.f / 60);
     require(hottest() < .1f && total(blast) > 5, "The fire is out after a second and a half, but smoke remains");
+
+    // Power-ups show: one spreads further, the other burns fiercer where it is.
+    auto measure = [&](Charge charge) {
+        Particles p;
+        for (int i = 0; i < 5; ++i) explosion(p, {}, turf, Burst::Ground, rng, charge);
+        for (int i = 0; i < 24; ++i) update(p, 1.f / 60);
+        float reach = 0, glow = 0;
+        int clouds = 0;
+        for (const auto& one : p) if (one.look == Look::Cloud) {
+            reach += glm::length(one.position) + one.size(), glow += one.glow();
+            ++clouds;
+        }
+        return glm::vec2(reach / float(clouds), glow);
+    };
+    const glm::vec2 usual = measure({}), wide = measure({1.5f}), fierce = measure({1, true});
+    require(wide.x > 1.3f * usual.x && wide.x < 1.6f * usual.x, "A bigger blast looks bigger, by what it is");
+    require(fierce.y > 1.5f * usual.y && fierce.x < 1.1f * usual.x, "More damage burns hotter but reaches no further");
 
     // Dust follows the ground.
     require(dry.dust > turf.dust && turf.dust > wet.dust, "Bare dry ground gives the most dust, wet ground the least");

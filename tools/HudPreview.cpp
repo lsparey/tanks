@@ -9,7 +9,7 @@
 #include <vector>
 
 int main(int argc,char** argv) {
-    if (argc<2) { std::cerr<<"Usage: hud_preview output.svg [width height] [help] [start|over|menu|controls|graphics|help-page|loading|new-game|sight|free|-] [xbox|playstation]\n"; return 1; }
+    if (argc<2) { std::cerr<<"Usage: hud_preview output.svg [width height] [help] [start|over|menu|controls|graphics|help-page|loading|new-game|sight|free|last-seen|-] [xbox|playstation]\n"; return 1; }
     float width=argc>2 ? std::stof(argv[2]) : 1280;
     float height=argc>3 ? std::stof(argv[3]) : 720;
     if (width<=0 || height<=0) return 1;
@@ -50,8 +50,9 @@ int main(int argc,char** argv) {
     std::string banner=argc>5 ? argv[5] : "";
     if (banner=="start") state.showMatchStartBanner=true;
     if (banner=="over") { state.showMatchOverBanner=true; state.matchOverText="YOU WIN"; }
+    state.opponent=Sighting::Known{{42,0,-38},{-.6f,0,.8f},banner!="last-seen"};
     if (banner=="sight") state.gunSight=true;
-    if (banner=="free") { state.matchActive=false; state.inventoryText={}; state.camera="FREE CAMERA"; }
+    if (banner=="free") { state.matchActive=false; state.opponent.reset(); state.inventoryText={}; state.camera="FREE CAMERA"; }
     const std::string pad=argc>6 ? argv[6] : "";
     const InputDevice device=pad=="xbox" ? InputDevice::Xbox : pad=="playstation" ? InputDevice::PlayStation : InputDevice::Keyboard;
     state.device=device;

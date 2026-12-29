@@ -120,7 +120,7 @@ std::string graphicsValue(GraphicsRow row, const Graphics& g) {
 struct CrateHelp { PowerUpType type; const char* name; const char* effect; bool armed = false; };
 constexpr CrateHelp kCrates[] = {
     {PowerUpType::ExtraShell, "EXTRA SHELL", "ONE MORE SHOT THIS TURN. APPLIES ON PICKUP."},
-    {PowerUpType::IncreasedDamage, "MORE DAMAGE", "NEXT SHOT DEALS 1.5X DAMAGE.", true},
+    {PowerUpType::IncreasedDamage, "MORE DAMAGE", "NEXT SHOT DEALS DOUBLE DAMAGE.", true},
     {PowerUpType::LargerSplash, "BIGGER BLAST", "NEXT SHOT HAS A 1.5X BLAST RADIUS.", true},
     {PowerUpType::AimAssist, "AIM ASSIST", "SHOWS THE PREDICTED SHOT PATH WHILE ARMED.", true},
     {PowerUpType::TighterAccuracy, "TIGHTER ACCURACY", "PERMANENTLY REDUCES SHOT SCATTER."},
@@ -132,6 +132,8 @@ constexpr const char* kHowToPlay[] = {
     "RANGE COMES FROM SHOT POWER. FIRE WHENEVER YOU ARE READY.",
     "YOUR TURN ENDS WHEN YOU HAVE NO SHELLS LEFT. FUEL AND SHELLS REFILL.",
     "THREE FULL HITS DESTROY A TANK. HITS ON THE FRONT ARMOUR DO HALF DAMAGE.",
+    "THE MAP SHOWS THE OPPONENT IN RED WHILE YOUR TANK CAN SEE IT,",
+    "THEN AN OUTLINE WHERE IT WAS LAST SEEN.",
     "DRIVE OVER A CRATE TO COLLECT THE POWER-UP ITS STENCIL SHOWS:",
 };
 

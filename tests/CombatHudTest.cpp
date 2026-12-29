@@ -193,6 +193,24 @@ int main() {
     hud.addQuad({0,0},{.1,.1},{1,1,1});
     require(hud.vertices().front().color.a==1,"Existing menu quads remain opaque");
 
+    // The opponent is on the map only once seen, and drawn differently when out of view.
+    {
+        CombatHud::State seen;
+        seen.boundaryHalfExtent=100;
+        auto count=[&] {
+            hud.begin();
+            CombatHud::draw(hud,{1280,720},seen);
+            for (auto& v : hud.vertices())
+                require(std::abs(v.position.x)<=1.001f && std::abs(v.position.y)<=1.001f,"Opponent marker stays in viewport");
+            return hud.vertices().size();
+        };
+        const auto unknown=count();
+        seen.opponent=Sighting::Known{{100,0,-100},{1,0,0},true};
+        require(count()==unknown+3,"In view, the opponent is a solid arrow");
+        seen.opponent->inView=false;
+        require(count()>unknown+3,"Out of view, an outline");
+    }
+
     // Every hint also has a controller's wording. The panels here are the widest.
     for (auto device : {InputDevice::Xbox,InputDevice::PlayStation}) {
         CombatHud::State pad;

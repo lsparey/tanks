@@ -63,9 +63,12 @@ struct Ground {
 Ground groundAt(float rock, float moisture);
 
 enum class Burst { Ground, Crate, Hard };  // Hard: a tank, rock or tree
+// What a power-up makes of an explosion. reach: how far it spreads, 1 as usual.
+// fierce: burns whiter and longer and throws more sparks, but spreads no further.
+struct Charge { float reach = 1; bool fierce = false; };
 
 using Particles = std::vector<Particle>;
-void explosion(Particles&, glm::vec3 position, const Ground&, Burst, std::mt19937&);
+void explosion(Particles&, glm::vec3 position, const Ground&, Burst, std::mt19937&, Charge = {});
 // height is the muzzle's above the ground, whose dust the blast lifts when it is near.
 // power: 0 to 1, as the shot was fired.
 void muzzleBlast(Particles&, glm::vec3 muzzle, glm::vec3 direction, float height, float power, const Ground&, std::mt19937&);

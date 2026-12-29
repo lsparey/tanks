@@ -143,8 +143,8 @@ void gunSight(HudCanvas& c, const State& s) {
     c.right(signedDegrees(s.gunElevation),lx+kBox-10,top+54,small,white);
 }
 
-// The whole playable area from above. It shows known crates, not where the
-// opponent is.
+// The whole playable area from above: the crates, and the opponent as far as the
+// player knows (see Sighting).
 float map(HudCanvas& c, const State& s) {
     constexpr float kSize=150;
     const float x=c.size.x-kMargin-kSize, y=kMargin;
@@ -158,10 +158,21 @@ float map(HudCanvas& c, const State& s) {
         const glm::vec2 p=point(target.position);
         c.rect(p.x-2,p.y-2,4,4,accent);
     }
-    const glm::vec2 player=point(s.position), ahead=mapDirection(s.forward), side(-ahead.y,ahead.x);
+    // A tank, pointing the way its hull does.
+    auto arrow=[&](glm::vec3 position,glm::vec3 forward) {
+        const glm::vec2 at=point(position), ahead=mapDirection(forward), side(-ahead.y,ahead.x);
+        return std::vector<glm::vec2>{at+ahead*7.f,at-ahead*5.f-side*4.5f,at-ahead*5.f+side*4.5f};
+    };
+    auto solid=[&](const std::vector<glm::vec2>& p,glm::vec3 color) { c.hud.addTriangle(c.ndc(p[0]),c.ndc(p[1]),c.ndc(p[2]),color); };
+    if (s.opponent) {
+        const auto shape=arrow(s.opponent->position,s.opponent->forward);
+        if (s.opponent->inView) solid(shape,warn);
+        else c.path(shape,true,1.4f,warn,.7f);
+    }
+    const glm::vec2 player=point(s.position);
     const glm::vec2 end=glm::clamp(player+mapDirection(s.aimDirection)*18.f,{x+1,y+1},{x+kSize-1,y+kSize-1});
     c.line(player,end,1.4f,white);
-    c.hud.addTriangle(c.ndc(player+ahead*7.f),c.ndc(player-ahead*5.f-side*4.5f),c.ndc(player-ahead*5.f+side*4.5f),white);
+    solid(arrow(s.position,s.forward),white);
     c.rect(x,y+kSize,kSize,1,white,.12f);
     char heading[8];
     std::snprintf(heading,sizeof(heading),"%03d^",int(std::round(headingDegrees(s.forward)))%360);

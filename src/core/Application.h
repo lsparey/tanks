@@ -52,6 +52,7 @@
 #include "../render/Hedgerows.h"
 #include "../scene/WaterRipple.h"
 #include "../scene/WaterWake.h"
+#include "../scene/Sighting.h"
 #include "../scene/TankWreck.h"
 #include "../scene/ChaseCamera.h"
 #include "../scene/LeafVolume.h"
@@ -478,6 +479,7 @@ private:
     // constructed (a plain value type, no Vulkan/heap resources) but only
     // consulted/advanced when matchEnabled_ is set.
     MatchState matchState_;
+    Sighting opponentSighting_;  // for the map
     bool matchEnabled_ = false;
     bool prevRestartKeyDown_ = false;
     // frameCounter_ this match (re)started on -- drives the brief
@@ -689,7 +691,7 @@ private:
     void spawnReeds();
     void spawnWeeds();
     WeaponEffects::Ground groundAt(glm::vec3 point) const;
-    void spawnExplosion(glm::vec3 position, WeaponEffects::Burst burst);
+    void spawnExplosion(glm::vec3 position, WeaponEffects::Burst burst, WeaponEffects::Charge charge = {});
     void spawnDynamicLight(glm::vec3 position, glm::vec3 color, float radius, float intensity,
                             float lifetime);
     void spawnWaterSplash(glm::vec3 point);
@@ -724,7 +726,7 @@ private:
     // Player call site is fireProjectile(*tank_, CombatantId::Player);
     // opponent AI calls fireProjectile(*opponentTank_, CombatantId::Opponent).
     void fireProjectile(Tank& firingTank, CombatantId firer);
-    void spawnGroundScorch(glm::vec3 point);
+    void spawnGroundScorch(glm::vec3 point, float reach = 1.0f);
     void updateProjectilesAndCollisions(float deltaTime);
     // What a shell's last update() step (previousPosition -> position) ran
     // into first, in updateProjectilesAndCollisions' priority order: a tank
@@ -765,6 +767,10 @@ private:
     // opponent's hull (onTarget). Negative distance: no return.
     struct LaserReturn { float distance = -1.0f; bool onTarget = false; };
     LaserReturn laserRange() const;
+    // How far along `from` to `to` (0..1) the first crate, tree or rock is; 1 if none.
+    float firstSolidAlong(glm::vec3 from, glm::vec3 to) const;
+    // Whether the player's tank has a clear line to any part of the opponent's.
+    bool playerSeesOpponent() const;
     // Hard, when planTacticalShot finds no shot from where it stands: the
     // best nearby spot that has one, if any.
     std::optional<glm::vec2> findTacticalFiringSpot(const Tank& self, const Tank& opponent, CombatantId selfId) const;
