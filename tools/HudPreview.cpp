@@ -9,7 +9,7 @@
 #include <vector>
 
 int main(int argc,char** argv) {
-    if (argc<2) { std::cerr<<"Usage: hud_preview output.svg [width height] [help] [start|over|menu|controls|graphics|help-page|loading|new-game|sight|free|last-seen|-] [xbox|playstation]\n"; return 1; }
+    if (argc<2) { std::cerr<<"Usage: hud_preview output.svg [width height] [help] [start|over|menu|controls|graphics|help-page|loading|new-game|sight|on-target|free|last-seen|-] [xbox|playstation]\n"; return 1; }
     float width=argc>2 ? std::stof(argv[2]) : 1280;
     float height=argc>3 ? std::stof(argv[3]) : 720;
     if (width<=0 || height<=0) return 1;
@@ -34,7 +34,6 @@ int main(int argc,char** argv) {
     state.gunSight=false;
     state.rangeMeters=47;
     state.focalLength=1.73f;  // ~60 degree vertical FOV
-    state.stadiaLength=6.5f;
     state.fps=60;
     state.gpuMs=7.3f;
     state.help=argc>4 && std::string(argv[4])=="help";
@@ -51,7 +50,7 @@ int main(int argc,char** argv) {
     if (banner=="start") state.showMatchStartBanner=true;
     if (banner=="over") { state.showMatchOverBanner=true; state.matchOverText="YOU WIN"; }
     state.opponent=Sighting::Known{{42,0,-38},{-.6f,0,.8f},banner!="last-seen"};
-    if (banner=="sight") state.gunSight=true;
+    if (banner=="sight" || banner=="on-target") { state.gunSight=true; state.rangeOnTarget=banner=="on-target"; }
     if (banner=="free") { state.matchActive=false; state.opponent.reset(); state.inventoryText={}; state.camera="FREE CAMERA"; }
     const std::string pad=argc>6 ? argv[6] : "";
     const InputDevice device=pad=="xbox" ? InputDevice::Xbox : pad=="playstation" ? InputDevice::PlayStation : InputDevice::Keyboard;

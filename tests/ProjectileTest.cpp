@@ -15,7 +15,7 @@ Projectile levelShot() {
     Projectile shell;
     shell.position = {0, 10, 0};
     shell.previousPosition = shell.position;
-    shell.velocity = {0, 0, 25};
+    shell.velocity = {0, 0, 75};
     return shell;
 }
 
@@ -24,8 +24,8 @@ Projectile levelShot() {
 // Projectile is deliberately Tank-agnostic, the same way tree_shadow.vert
 // and basic.vert duplicate RasterInstance's layout across a boundary that
 // can't easily share a header.
-constexpr float kMinShotSpeed = 4.5f;
-constexpr float kMaxShotSpeed = 45.0f;
+constexpr float kMinShotSpeed = 4.5f * Projectile::kPace;
+constexpr float kMaxShotSpeed = 45.0f * Projectile::kPace;
 constexpr float kMuzzleHeight = 1.5f;  // representative height above flat ground
 
 // Integrates a shell fired from (0, kMuzzleHeight, 0) until it returns to
@@ -55,21 +55,21 @@ float landingDistance(float speed, float elevationRadians) {
 
 int main() {
     auto shell = levelShot();
-    shell.update(1.0f);
+    shell.update(1.0f / 3);
     require(close(shell.position, {0, 9.85f, 25}), "Level shot drops 0.15 units at 25 units range");
     require(close(shell.previousPosition, {0, 10, 0}), "Sweep starts at pre-step position");
-    shell.update(1.0f);
+    shell.update(1.0f / 3);
     require(close(shell.position, {0, 9.4f, 50}), "Drop grows with flight time squared");
     require(close(shell.previousPosition, {0, 9.85f, 25}), "Sweep advances with each step");
 
     // Different frame rates must produce the same trajectory, including
     // a shot with both sideways travel and initial upward velocity.
-    for (glm::vec3 velocity : {glm::vec3(0, 0, 25), glm::vec3(15, 5, 20)}) {
+    for (glm::vec3 velocity : {glm::vec3(0, 0, 75), glm::vec3(45, 15, 60)}) {
         auto whole = levelShot();
         whole.velocity = velocity;
         auto split = whole;
-        whole.update(1.0f);
-        for (int i = 0; i < 120; ++i) split.update(1.0f / 120.0f);
+        whole.update(1.0f / 3);
+        for (int i = 0; i < 120; ++i) split.update(1.0f / 360.0f);
         require(close(whole.position, split.position), "Ballistic position is frame-rate independent");
         require(close(whole.velocity, split.velocity), "Ballistic velocity is frame-rate independent");
         require(close(glm::vec3(split.worldMatrix()[2]), glm::normalize(split.velocity)),
@@ -81,8 +81,8 @@ int main() {
     // A thin target between frame endpoints must still be hit while the
     // shell descends; neither endpoint is inside the target.
     shell = levelShot();
-    shell.update(1.0f);
-    shell.update(0.1f);
+    shell.update(1.0f / 3);
+    shell.update(0.1f / 3);
     float hitT = -1.0f;
     require(CollisionSystem::segmentIntersectsAABB(
                 shell.previousPosition, shell.position, {-0.1f, 9.82f, 26.2f},
@@ -92,11 +92,11 @@ int main() {
 
     shell = levelShot();
     shell.update(0.0f);
-    require(close(shell.position, {0, 10, 0}) && close(shell.velocity, {0, 0, 25}),
+    require(close(shell.position, {0, 10, 0}) && close(shell.velocity, {0, 0, 75}),
             "Zero elapsed time leaves flight unchanged");
-    shell.update(11.5f);
+    shell.update(Projectile::kLifetime - 0.2f);
     require(shell.alive, "Shell survives before its lifetime expires");
-    shell.update(0.5f);
+    shell.update(0.3f);
     require(!shell.alive, "Ballistic shell retains lifetime cleanup");
 
     // Manual aiming's (elevation, power) -> landing distance table: for

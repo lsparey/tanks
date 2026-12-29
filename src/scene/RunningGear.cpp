@@ -138,20 +138,20 @@ void Rig::advance(double longitudinalTravel,double yawTravel) {
     for (unsigned side=0;side<2;++side) {
         double travel=signedTravel(longitudinalTravel,yawTravel,trackX[side]);
         // Forward hull travel sends the contacting bottom run backward.
-        beltPhase[side]=wrap(beltPhase[side]-travel,paths[side].perimeter);
-        roadAngle[side]=wrap(roadAngle[side]+travel/batches[1].placements.front().radius,tau);
-        endAngle[side]=wrap(endAngle[side]+travel/batches[3].placements.front().radius,tau);
+        phases.belt[side]=wrap(phases.belt[side]-travel,paths[side].perimeter);
+        phases.road[side]=wrap(phases.road[side]+travel/batches[1].placements.front().radius,tau);
+        phases.end[side]=wrap(phases.end[side]+travel/batches[3].placements.front().radius,tau);
     }
 }
-std::vector<std::vector<glm::mat4>> Rig::transforms(const glm::mat4& hull) const {
+std::vector<std::vector<glm::mat4>> Rig::transforms(const glm::mat4& hull, const Phases& at) const {
     std::vector<std::vector<glm::mat4>> result(batches.size());
     for (size_t i=0;i<batches.size();++i) {
         result[i].reserve(batches[i].placements.size());
         for (const auto& p : batches[i].placements) {
             glm::mat4 local;
-            if (batches[i].shoes) local=paths[p.side].frame(p.phase+beltPhase[p.side],p.centre.x);
+            if (batches[i].shoes) local=paths[p.side].frame(p.phase+at.belt[p.side],p.centre.x);
             else {
-                float angle=static_cast<float>(i<3 ? roadAngle[p.side] : endAngle[p.side]);
+                float angle=static_cast<float>(i<3 ? at.road[p.side] : at.end[p.side]);
                 local=glm::translate(glm::mat4(1),p.centre)*
                       glm::rotate(glm::mat4(1),angle,glm::vec3(1,0,0))*
                       glm::rotate(glm::mat4(1),p.side ? 0.0f : static_cast<float>(tau*.5),glm::vec3(0,1,0));

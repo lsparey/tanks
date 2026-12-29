@@ -114,10 +114,7 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 | ID | Item | Size | Tier | Source |
 | --- | --- | --- | --- | --- |
 | R6 | Tank dirt and mud that build up from the ground driven over. | M | Base | carried |
-| R7 | Wheel and track motion vectors, so moving running gear does not smear. | S | Base | carried |
 | R8 | Wheels that follow the ground, visually only, with track sag and wheelspin as extras. No handling change. | M | Base | carried |
-| R10 | Impact marks on trees, rocks and crates. | S | Base | carried |
-| R11 | Smoke, dust and cloud drift aligned with the wind; smoke now leans a fixed way (leaves near the camera already flutter). | S | Base | carried |
 | R12 | Ray-traced tree shadows that sway with the trees, and a check for grain in motion. | M | High | carried |
 | R13 | **Full GI mode.** Extend the `--gi` module with denoising and textured hits. Do not strip it. Luke has a Windows 11 machine with an RTX 5080 to aim it at. | L | High | carried |
 | R14 | Cached light probes, if indirect light still looks wrong on base hardware. | L | Base | carried |
@@ -222,6 +219,10 @@ cost no longer lands on the others. Never give a trace its own ray query object.
   metal) in the second texture of their material set. Anything else drawn as a prop
   must be given `noSurfaceTexture_`, or its colours are read as slopes. The tank's
   roughness is relative and its last channel is worn paint (`TankWearMaps`).
+- **Wind** has one source, `src/scene/Wind.h`: trees, smoke and dust read it, and `kCloudDrift` and `sway` in
+  `grass.vert` must keep blowing the same way.
+- **Hit marks** stay on trunks and boulders until 16 newer ones replace them. Shells burst at the edge of a crown, so only
+  a shot in line with the trunk marks it. A crate that is hit is destroyed, so crates have none.
 - **Glow** (`BloomPass`) starts above the brightness of sky, cloud and sunlit grass, so the landscape looks the same
   with it on or off. It is added at the tone mapping and never enters the anti-aliasing history.
 - **The HUD stays at native resolution** and readable through renderer changes.

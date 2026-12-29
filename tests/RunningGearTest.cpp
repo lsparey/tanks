@@ -105,7 +105,7 @@ int main() {
     auto wheelContact=glm::rotate(glm::mat4(1),.01f,glm::vec3(1,0,0))*glm::vec4(0,-.222f,0,1);
     require(wheelContact.z<0,"Forward wheels roll, not skate");
     rig.advance(.5,0);
-    require(std::abs(rig.roadAngle[0]-rig.roadAngle[1])<1e-6,"Straight travel spins both sides equally");
+    require(std::abs(rig.phases.road[0]-rig.phases.road[1])<1e-6,"Straight travel spins both sides equally");
     rig.advance(-.5,0);
     auto restored=rig.transforms(glm::mat4(1));
     for (size_t i=0;i<initial.size();++i) for (size_t j=0;j<initial[i].size();++j)
@@ -128,10 +128,20 @@ int main() {
               glm::rotate(glm::mat4(1),.3f,glm::vec3(0,0,1));
     auto world=rig.transforms(hull);
     require(close(world[0][0],hull*one[0][0]),"Gear follows suspended hull transform");
+    // Rolling forward, a shoe on the ground stays put and one on top goes twice as far.
+    const auto last=rig.phases;
+    rig.advance(.02,0);
+    auto from=rig.transforms(glm::mat4(1),last),to=rig.transforms(glm::translate(glm::mat4(1),glm::vec3(0,0,.02f)));
+    float least=1,most=0;
+    for (size_t j=0;j<from[0].size();++j) {
+        const float moved=glm::length(glm::vec3(to[0][j][3]-from[0][j][3]));
+        least=std::min(least,moved); most=std::max(most,moved);
+    }
+    require(least<1e-4f && std::abs(most-.04f)<1e-3f,"Last frame's gear gives each shoe its real motion");
     for (int i=0;i<1000;++i) rig.advance(10000,-123);
     for (unsigned s=0;s<2;++s) {
-        require(rig.beltPhase[s]>=0 && rig.beltPhase[s]<rig.paths[s].perimeter,"Long-run bounded belt phase");
-        require(std::isfinite(rig.roadAngle[s]),"Long-run finite wheel angle");
+        require(rig.phases.belt[s]>=0 && rig.phases.belt[s]<rig.paths[s].perimeter,"Long-run bounded belt phase");
+        require(std::isfinite(rig.phases.road[s]),"Long-run finite wheel angle");
     }
     require(!RunningGear::extract(ModelLoader::load(std::string(ASSET_ROOT)+"/assets/models/tank.x")).enabled(),
             "Legacy model remains a rigid fallback");

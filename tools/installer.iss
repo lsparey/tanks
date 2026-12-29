@@ -1,0 +1,41 @@
+; Windows installer, built by the Windows workflow with Inno Setup 6:
+;   ISCC.exe /DVersion=1.2.3 /DGameFolder=C:\path\to\package\tanks /Ooutput tools\installer.iss
+; It installs for one person, which needs no administrator and lets the game save
+; its screenshots beside itself.
+[Setup]
+; Identifies the game to later versions, which replace it. Never change it.
+AppId={{6E0B7C52-3C1D-4B0E-9D55-6B1F4A7C2E90}
+AppName=Tanks
+AppVersion={#Version}
+AppPublisher=Luke Sparey
+AppPublisherURL=https://github.com/lsparey/tanks
+DefaultDirName={localappdata}\Programs\Tanks
+PrivilegesRequired=lowest
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+MinVersion=10.0
+DisableProgramGroupPage=yes
+LicenseFile={#GameFolder}\LICENSE.md
+OutputBaseFilename=tanks-setup
+Compression=lzma2
+SolidCompression=yes
+WizardStyle=modern
+UninstallDisplayIcon={app}\tanks.exe
+
+[Tasks]
+Name: desktopicon; Description: "Create a &desktop shortcut"; Flags: unchecked
+
+[InstallDelete]
+; Nothing from an older version is left to be picked up.
+Type: filesandordirs; Name: "{app}\shaders"
+Type: filesandordirs; Name: "{app}\assets"
+
+[Files]
+Source: "{#GameFolder}\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
+
+[Icons]
+Name: "{userprograms}\Tanks"; Filename: "{app}\tanks.exe"
+Name: "{userdesktop}\Tanks"; Filename: "{app}\tanks.exe"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\tanks.exe"; Description: "Play Tanks"; Flags: nowait postinstall skipifsilent

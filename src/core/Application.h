@@ -93,7 +93,8 @@ public:
                          bool valleyTerrain = false, uint32_t terrainAttempts = 1,
                          MacroTerrain::Landform landform = MacroTerrain::Landform::Mixed,
                          int terrainResolution = 257, int refinementPasses = 0, bool showTerrainMenu = false,
-                         bool matchEnabled = false, OpponentAI::Difficulty aiDifficulty = OpponentAI::kMedium);
+                         bool matchEnabled = false, OpponentAI::Difficulty aiDifficulty = OpponentAI::kMedium,
+                         bool fullScreen = false);
     ~Application();
 
     Application(const Application&) = delete;
@@ -176,6 +177,12 @@ private:
     std::string referenceView_;
     glm::vec3 waterReferenceTarget_{0.0f};
     bool framebufferResized_ = false;
+    // Alt+Enter only asks; applyFullScreenRequest() acts, between frames.
+    static void keyCallback(GLFWwindow* window, int key, int scancode, int action, int mods);
+    void applyFullScreenRequest();
+    bool altHeld() const;
+    bool startFullScreen_ = false, fullScreenRequested_ = false;
+    glm::ivec4 windowedPlace_{0};  // position and size to go back to; none if it began full screen
     size_t currentFrame_ = 0;
     double lastFrameTime_ = 0.0;
     double windTime_ = 0.0;
@@ -205,6 +212,11 @@ private:
     AwayCameraTarget awayCameraTarget_ = AwayCameraTarget::None;
     bool cameraTransitioning_ = false;
     float cameraBlend_ = 1.0f;
+    // A quick move between the hull and gun views. Unlike the one above it leaves
+    // the controls alone.
+    float viewBlend_ = 1.0f;
+    void changeView(CameraMode mode);
+    bool aimHeld_ = false;  // the gun view lasts only while the trigger is held
     glm::vec3 blendFromEye_{0.0f};
     glm::vec3 blendFromFront_{0.0f, 0.0f, -1.0f};
     bool showHudHelp_ = false;
@@ -446,6 +458,7 @@ private:
     WeaponEffects::Particles particles_;
     std::mt19937 effectsRng_{1};  // looks only, so it can be the same every run
     std::vector<WeaponEffects::Scorch> scorches_;
+    std::vector<WeaponEffects::HitMark> hitMarks_;
     WaterGenerator::FloodField legacyWaterField_;
     glm::vec2 spawnXZ_{0.0f};
     glm::vec2 opponentSpawnXZ_{0.0f};
@@ -694,7 +707,9 @@ private:
     void spawnReeds();
     void spawnWeeds();
     WeaponEffects::Ground groundAt(glm::vec3 point) const;
-    void spawnExplosion(glm::vec3 position, WeaponEffects::Burst burst, WeaponEffects::Charge charge = {});
+    void spawnExplosion(glm::vec3 position, WeaponEffects::Burst burst, WeaponEffects::Charge charge = {},
+                        bool onArmour = false);
+    AudioEngine::Place heardFrom(glm::vec3 position) const;
     void spawnDynamicLight(glm::vec3 position, glm::vec3 color, float radius, float intensity,
                             float lifetime);
     void spawnWaterSplash(glm::vec3 point);
@@ -742,6 +757,7 @@ private:
         enum class Kind { Tank, Box, Tree, Rock, Water, Terrain } kind;
         glm::vec3 point;
         size_t boxIndex = 0;
+        std::optional<WeaponEffects::HitMark> mark = {}; // left on the trunk or boulder
     };
     std::optional<ShellImpact> findShellImpact(const Projectile& shell, std::span<const TreeInstance> trees,
                                                std::span<const RockInstance> rocks) const;

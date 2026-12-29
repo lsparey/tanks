@@ -1,11 +1,14 @@
 # Builds the game on Windows, runs the tests that need no graphics card, and
 # keeps a folder that can be downloaded and played. Nothing here can check what
-# the game looks like: these machines have no GPU.
+# the game looks like: these machines have no GPU. Pushing a tag such as v0.1.0 also
+# drafts a release with the installer and the zip; nobody sees it until it is
+# published on GitHub.
 name: Windows
 
 on:
   push:
     branches: [main, windows]
+    tags: ['v*']
     paths-ignore: ['**.md']
   pull_request:
     paths-ignore: ['**.md']
@@ -16,7 +19,7 @@ permissions:
 
 concurrency:
   group: windows-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 env:
   VCPKG_COMMIT: bf8c3105149b710563c4aaadd33716386ca6213d
@@ -94,3 +97,43 @@ jobs:
           name: tanks-windows
           path: package
           retention-days: 30
+
+      # Installs, starts and removes it as a player would, but silently.
+      - name: Installer
+        run: |
+          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.TrimStart('v') } else { '0.0.0' }
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Tags look like v1.2.3, not $env:GITHUB_REF_NAME" }
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DVersion=$version" "/DGameFolder=$PWD\package\tanks" "/O$PWD\installer" tools\installer.iss
+          if ($LASTEXITCODE) { throw "The installer did not build" }
+          Start-Process -Wait installer\tanks-setup.exe -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES'
+          $installed = "$env:LOCALAPPDATA\Programs\Tanks"
+          $game = Start-Process -PassThru -RedirectStandardError error.txt -RedirectStandardOutput output.txt "$installed\tanks.exe"
+          if (!$game.WaitForExit(60000)) { $game.Kill(); throw "The installed game did not stop" }
+          if (!(Select-String -Quiet "No graphics driver" error.txt)) { throw "The installed game did not start" }
+          if (!(Test-Path "$([Environment]::GetFolderPath('Programs'))\Tanks.lnk")) { throw "There is no Start menu entry" }
+          Start-Process -Wait "$installed\unins000.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES'
+          for ($i = 0; (Test-Path "$installed\tanks.exe") -and $i -lt 20; ++$i) { Start-Sleep 1 }
+          if (Test-Path "$installed\tanks.exe") { throw "Removing the game left it behind" }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tanks-installer
+          path: installer
+          retention-days: 30
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd tanks-windows && zip -qr "../tanks-$GITHUB_REF_NAME-windows.zip" tanks)
+          mv tanks-installer/tanks-setup.exe "tanks-$GITHUB_REF_NAME-setup.exe"
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --generate-notes \
+            --title "Tanks $GITHUB_REF_NAME" "tanks-$GITHUB_REF_NAME-setup.exe" "tanks-$GITHUB_REF_NAME-windows.zip"

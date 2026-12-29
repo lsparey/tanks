@@ -28,6 +28,7 @@ void Gamepad::update(const Raw& raw, float deltaTime) {
     wasDown_ = down_;
     std::copy(now.buttons.begin(), now.buttons.end(), down_.begin());
     down_[Fire] = pastThreshold(now.axes[5] * 0.5f + 0.5f, wasDown_[Fire]);
+    down_[Aim] = pastThreshold(now.axes[4] * 0.5f + 0.5f, wasDown_[Aim]);
     left_ = {stickAxis(now.axes[0]), stickAxis(-now.axes[1])};
     right_ = {stickAxis(now.axes[2]), stickAxis(-now.axes[3])};
 

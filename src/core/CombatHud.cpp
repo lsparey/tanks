@@ -79,11 +79,10 @@ std::string signedDegrees(float radians) {
     return (degrees<0 ? "-" : "+")+fixed(std::abs(degrees),1)+"^";
 }
 
-// Gunner's sight (gun view only, no reticle while driving): an aiming chevron on
-// the bore, a horizontal mil-scaled line with heavy outer posts, and below it a
-// stadiametric range ladder: each bracket is as wide as a tank hull looks at the
-// range it is labelled with. Centred on the unjittered gun-ray projection; not a
-// fall-of-shot predictor.
+// Gunner's sight (gun view only, no reticle while driving). The tip of the chevron
+// is where the gun points, with a mil scale either side; it does not predict the
+// fall of shot. Round it, an arc fills with shot power and another shows how high
+// the gun is within its travel. The middle is kept clear for the target.
 void gunSight(HudCanvas& c, const State& s) {
     if (!s.gunSight || s.aimClip.w<=.01f) return;
     const glm::vec2 aim=glm::vec2(s.aimClip)/s.aimClip.w;
@@ -91,56 +90,69 @@ void gunSight(HudCanvas& c, const State& s) {
     const glm::vec2 p((aim.x+1)*c.size.x/2,(1-aim.y)*c.size.y/2);
     // Canvas pixels per radian at the centre of the view.
     const float pixelsPerRadian=(s.focalLength>0 ? s.focalLength : 1.7f)*c.size.y/2;
-    struct Stroke { std::vector<glm::vec2> points; float width; };
+    const glm::vec3 mark=s.rangeOnTarget ? warn : white;
+    struct Stroke { std::vector<glm::vec2> points; float width; glm::vec3 color; float alpha; };
     std::vector<Stroke> strokes;
-    auto stroke=[&](std::vector<glm::vec2> points,float width=1.4f) {
+    auto stroke=[&](std::vector<glm::vec2> points,float width,glm::vec3 color=white,float alpha=1) {
         for (glm::vec2& point : points) point+=p;
-        strokes.push_back({std::move(points),width});
+        strokes.push_back({std::move(points),width,color,alpha});
     };
-    constexpr float kGap=14,kThinEnd=130,kPostEnd=210;
-    stroke({{-7,9},{0,0},{7,9}});
+
+    stroke({{-8,10},{0,0},{8,10}},2,mark);
+    constexpr float kGap=26,kEnd=108;
+    // Mil ticks: the finest step that stays legible, every fifth one long.
+    float mils=5;
+    for (float candidate : {5.f,10.f,20.f,50.f}) {
+        mils=candidate;
+        if (candidate*pixelsPerRadian/1000>=9) break;
+    }
+    const float spacing=mils*pixelsPerRadian/1000;
     for (float side : {-1.f,1.f}) {
-        stroke({{side*kGap,0},{side*kThinEnd,0}});
-        stroke({{side*kThinEnd,0},{side*kPostEnd,0}},3.4f);
-        // Mil ticks: the finest step that stays legible, every fifth one long.
-        float mils=5;
-        for (float candidate : {5.f,10.f,20.f,50.f}) {
-            mils=candidate;
-            if (candidate*pixelsPerRadian/1000>=9) break;
-        }
-        const float spacing=mils*pixelsPerRadian/1000;
-        for (int i=int(std::ceil(kGap/spacing));i*spacing<=kThinEnd;++i)
+        stroke({{side*kGap,0},{side*kEnd,0}},1.3f);
+        for (int i=int(std::ceil(kGap/spacing));i*spacing<=kEnd;++i)
             stroke({{side*i*spacing,0},{side*i*spacing,i%5==0 ? 8.f : 4.f}},1.2f);
     }
-    stroke({{0,-kGap},{0,-64}});
-    stroke({{0,kGap+2},{0,kGap+14}});
-    float y=kGap+21;
-    for (int range : {25,50,75,100,150}) {
-        const float half=std::min(.5f*s.stadiaLength/range*pixelsPerRadian,kThinEnd-10);
-        stroke({{-half,y-5},{-half,y},{half,y},{half,y-5}},1.3f);
-        // Alternate sides, since the brackets are closer than the numbers are tall.
-        const std::string label=std::to_string(range);
-        const float ly=p.y+y-7;
-        (range==50 || range==100) ? c.right(label,p.x-half-6,ly,small,white) : c.text(label,p.x+half+6,ly,small,white);
-        y+=12;
-    }
-    for (const auto& st : strokes) c.path(st.points,false,st.width+2,panel,.6f);
-    for (const auto& st : strokes) c.path(st.points,false,st.width,white);
+    stroke({{0,kGap},{0,kGap+34}},1.3f);
+    // The laser is on the opponent: corners close round the middle.
+    if (s.rangeOnTarget)
+        for (float x : {-1.f,1.f}) for (float y : {-1.f,1.f}) stroke({{x*30,y*22},{x*42,y*22},{x*42,y*12}},2,warn);
 
-    // Range to the right, gun to the left, under the heavy posts.
+    // Angles are clockwise from the right, as y points down.
+    constexpr float kRing=150,kSpan=.56f,kPi=3.14159265f;
+    auto at=[](float angle,float radius) { return glm::vec2(std::cos(angle),std::sin(angle))*radius; };
+    auto arc=[&](float from,float to) {
+        std::vector<glm::vec2> points;
+        for (int i=0;i<=24;++i) points.push_back(at(glm::mix(from,to,i/24.f),kRing));
+        return points;
+    };
+    const float power=glm::clamp(s.shotPower,0.f,1.f), low=kPi-kSpan, high=kPi+kSpan;
+    stroke(arc(low,high),4,white,.28f);
+    if (power>.005f) stroke(arc(low,glm::mix(low,high,power)),4);
+    auto elevation=[&](float radians) {
+        const float travel=std::max(s.gunHighest-s.gunLowest,.001f);
+        return glm::mix(kSpan,-kSpan,glm::clamp((radians-s.gunLowest)/travel,0.f,1.f));
+    };
+    stroke(arc(kSpan,-kSpan),1.4f,white,.6f);
+    const float level=elevation(0), gun=elevation(s.gunElevation);
+    stroke({at(level,kRing-6),at(level,kRing+3)},1.4f);
+    stroke({at(gun,kRing-9),at(gun,kRing+3)},4);
+
+    for (const auto& st : strokes) c.path(st.points,false,st.width+2,panel,.55f*st.alpha);
+    for (const auto& st : strokes) c.path(st.points,false,st.width,st.color,st.alpha);
+
+    constexpr float kBox=88,kBoxH=46;
+    const float lx=p.x-kRing-14-kBox, rx=p.x+kRing+14, top=p.y-kBoxH/2;
+    c.chip(lx,top,kBox,kBoxH);
+    c.right("POWER",lx+kBox-10,top+8,small,grey);
+    c.right(fixed(s.shotPower*100)+"%",lx+kBox-10,top+25,heading);
+    c.chip(rx,top,kBox,kBoxH);
+    c.reading("GUN",signedDegrees(s.gunElevation),rx+10,top+8);
     char range[8]="----";
     if (s.rangeMeters>=0) std::snprintf(range,sizeof(range),"%d M",std::min(int(std::round(s.rangeMeters)),9999));
-    constexpr float kBox=94;
-    const float top=p.y+12, rx=p.x+kPostEnd-kBox;
-    c.chip(rx,top,kBox,46);
-    c.reading("RANGE",range,rx+10,top+8,s.rangeOnTarget ? warn : white);
-    if (s.rangeOnTarget) c.right("TANK",rx+kBox-10,top+8,small,warn);
-    const float lx=p.x-kPostEnd;
-    c.chip(lx,top,kBox,46);
-    c.reading("POWER",fixed(s.shotPower*100)+"%",lx+10,top+8);
-    c.chip(lx,top+48,kBox,22);
-    c.text("GUN",lx+10,top+54,small,grey);
-    c.right(signedDegrees(s.gunElevation),lx+kBox-10,top+54,small,white);
+    const float below=p.y+72;
+    c.chip(p.x-kBox/2,below,kBox,kBoxH);
+    c.centered(s.rangeOnTarget ? "TANK" : "RANGE",p.x,below+8,small,s.rangeOnTarget ? warn : grey);
+    c.centered(range,p.x,below+25,heading,mark);
 }
 
 // The whole playable area from above: the crates, and the opponent as far as the

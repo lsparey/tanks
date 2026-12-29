@@ -20,18 +20,24 @@ std::filesystem::path programFolder() {
 #endif
 }
 
-std::string findRoot() {
+// Empty unless the game's files are beside the program.
+std::string packageRoot() {
     const std::filesystem::path beside = programFolder();
     std::error_code error;
     if (!beside.empty() && std::filesystem::exists(beside / "shaders" / "basic.vert.spv", error) &&
         std::filesystem::exists(beside / "assets" / "models", error))
         return beside.string();
-    return ASSET_ROOT;
+    return {};
 }
 
 }  // namespace
 
+bool isPackagedGame() {
+    static const bool packaged = !packageRoot().empty();
+    return packaged;
+}
+
 std::string gameFile(const std::string& path) {
-    static const std::string root = findRoot();
+    static const std::string root = isPackagedGame() ? packageRoot() : ASSET_ROOT;
     return root + path;
 }

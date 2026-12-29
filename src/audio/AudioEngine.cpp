@@ -21,8 +21,8 @@ constexpr uint32_t kSampleRate = 48000;
 constexpr float kPi = 3.14159265358979f;
 
 // One-pole lowpass smoothing coefficient for a given cutoff. Most of the
-// "filtering" below is this single pole -- crude by DSP standards, but the
-// clips only need to read as engine/gun/blast, not fool an audio engineer.
+// "filtering" below is this single pole -- crude by DSP standards, and good
+// enough for the engine and for colouring noise.
 float lowpassAlpha(float cutoffHz) {
     return 1.0f - std::exp(-2.0f * kPi * cutoffHz / static_cast<float>(kSampleRate));
 }
@@ -158,120 +158,274 @@ std::vector<float> synthesizeTurboLoop() {
 // -------------------------------------------------------------------------
 // One-shots.
 
-// L30A1 120 mm report. The dominant features of a real tank-gun recording:
-// a near-instantaneous overpressure spike (the muzzle blast's N-wave), a
-// wideband crack collapsing into a deep boom within a couple hundred
-// milliseconds, then a long low rumble with discrete ground/terrain echoes
-// -- outdoors, the tail is what says "big gun" rather than "rifle".
-std::vector<float> synthesizeShot() {
-    constexpr float kSeconds = 2.3f;
-    const size_t count = static_cast<size_t>(kSampleRate * kSeconds);
-    std::vector<float> dry(count);
+// The gun, the explosions and the splash are all built the same way: a hard front,
+// a body of noise that darkens as it dies away, a low thump, and an outdoor tail.
+// Noise does most of the work. Clear tones are what give a synthesized blast away.
 
-    std::mt19937 rng(0x5A07u);
-    std::uniform_real_distribution<float> white(-1.0f, 1.0f);
-    float crackLp = 0.0f, brown = 0.0f;
-    double boomPhase = 0.0;
-    for (size_t i = 0; i < count; ++i) {
-        const float t = static_cast<float>(i) / kSampleRate;
-        // N-wave: ~0.6 ms positive overpressure then a longer, shallower
-        // negative phase. This asymmetric spike is what makes the attack
-        // feel like pressure rather than a synth click.
-        float nwave = 0.0f;
-        if (t < 0.0006f) nwave = 1.6f * (1.0f - t / 0.0006f);
-        else if (t < 0.0032f) nwave = -0.9f * (1.0f - (t - 0.0006f) / 0.0026f);
-        // Crack brightness collapses fast: cutoff sweeps ~10 kHz -> 900 Hz
-        // so within ~100 ms only the boom is left.
-        crackLp += lowpassAlpha(900.0f + 9500.0f * std::exp(-t * 30.0f)) * (white(rng) - crackLp);
-        const float crack = crackLp * std::exp(-t * 28.0f) * 2.6f;
-        const float boomHz = 45.0f + 195.0f * std::exp(-t * 5.5f);
-        boomPhase += 2.0 * kPi * boomHz / kSampleRate;
-        const float boom = std::sin(static_cast<float>(boomPhase)) * std::exp(-t * 4.5f);
-        // Slow rumble tail, faded in over the first ~40 ms so it sits under
-        // the boom instead of thickening the attack.
-        brown = brown * 0.992f + white(rng) * 0.06f;
-        const float rumble = brown * (1.0f - std::exp(-t * 25.0f)) * std::exp(-t * 1.6f) * 2.2f;
-        dry[i] = std::tanh(nwave * 1.4f + crack + boom + rumble);
-    }
+std::vector<float> silence(float seconds) { return std::vector<float>(static_cast<size_t>(kSampleRate * seconds)); }
 
-    // Discrete early reflections stand in for ground/treeline echo -- flat
-    // delayed copies are enough at these gains, and they're most of the
-    // difference between "gun in a booth" and "gun on a range".
-    std::vector<float> samples = dry;
-    constexpr struct { float delaySeconds, gain; } kReflections[] = {
-        {0.09f, 0.30f}, {0.21f, 0.16f}, {0.38f, 0.09f}};
-    for (const auto& reflection : kReflections) {
-        const size_t delay = static_cast<size_t>(reflection.delaySeconds * kSampleRate);
-        for (size_t i = delay; i < count; ++i) samples[i] += dry[i - delay] * reflection.gain;
+struct Noise {
+    std::mt19937 rng;
+    explicit Noise(uint32_t seed) : rng(seed) {}
+    float white() { return std::uniform_real_distribution<float>(-1.0f, 1.0f)(rng); }
+    float unit() { return std::uniform_real_distribution<float>(0.0f, 1.0f)(rng); }
+};
+
+// Two poles, so what is above the cutoff really goes.
+struct Lowpass {
+    float a = 0.0f, b = 0.0f;
+    float process(float input, float cutoffHz) {
+        const float alpha = lowpassAlpha(cutoffHz);
+        a += alpha * (input - a);
+        b += alpha * (a - b);
+        return b;
     }
-    fadeOutTail(samples, 0.3f);
-    normalize(samples, 0.95f);
-    return samples;
+};
+
+// Noise whose cutoff falls from bright to dark, and which churns as it fades.
+void addBlast(std::vector<float>& out, Noise& noise, float start, float gain, float bright, float dark,
+              float darkening, float decay, float churn) {
+    Lowpass body, slow;
+    for (size_t i = static_cast<size_t>(start * kSampleRate); i < out.size(); ++i) {
+        const float t = static_cast<float>(i) / kSampleRate - start;
+        const float turbulence = 1.0f + churn * std::clamp(slow.process(noise.white(), 14.0f) * 45.0f, -0.9f, 1.2f) * std::min(1.0f, t * 12.0f);
+        out[i] += gain * turbulence * std::exp(-t * decay) * (1.0f - std::exp(-t * 1500.0f)) *
+                  body.process(noise.white(), dark + (bright - dark) * std::exp(-t * darkening));
+    }
 }
 
-// Shell impact: a sub-bass thump sweeping down to ~30 Hz plus heavily
-// lowpassed noise whose brightness and level both decay -- a fast initial
-// blast envelope over a slower rumble tail.
-std::vector<float> synthesizeExplosion() {
-    constexpr float kSeconds = 2.4f;
-    const size_t count = static_cast<size_t>(kSampleRate * kSeconds);
-    std::vector<float> samples(count);
-
-    std::mt19937 rng(0xB0031u);
-    std::uniform_real_distribution<float> white(-1.0f, 1.0f);
-    float noiseLp = 0.0f;
-    double subPhase = 0.0;
-    for (size_t i = 0; i < count; ++i) {
-        const float t = static_cast<float>(i) / kSampleRate;
-        const float subHz = 30.0f + 130.0f * std::exp(-t * 3.0f);
-        subPhase += 2.0 * kPi * subHz / kSampleRate;
-        const float sub = std::sin(static_cast<float>(subPhase)) * std::exp(-t * 2.2f);
-        noiseLp += lowpassAlpha(120.0f + 2600.0f * std::exp(-t * 2.0f)) * (white(rng) - noiseLp);
-        const float noiseEnv = std::exp(-t * 2.8f) * 1.3f + std::exp(-t * 1.1f) * 0.35f;
-        samples[i] = std::tanh(sub * 1.1f + noiseLp * noiseEnv * 2.4f);
+// The push in the chest: one falling sweep, over in a couple of hundred milliseconds.
+void addThump(std::vector<float>& out, float start, float gain, float fromHz, float toHz, float fall, float decay) {
+    double phase = 0.0;
+    for (size_t i = static_cast<size_t>(start * kSampleRate); i < out.size(); ++i) {
+        const float t = static_cast<float>(i) / kSampleRate - start;
+        phase += 2.0 * kPi * (toHz + (fromHz - toHz) * std::exp(-t * fall)) / kSampleRate;
+        out[i] += gain * static_cast<float>(std::sin(phase)) * std::exp(-t * decay) * (1.0f - std::exp(-t * 600.0f));
     }
-    fadeOutTail(samples, 0.25f);
-    normalize(samples, 0.95f);
-    return samples;
 }
 
-// Planks giving way: a dozen dry snaps, crowded at the start, then the knocks of
-// boards landing.
-std::vector<float> synthesizeCrunch() {
-    std::vector<float> samples(static_cast<size_t>(kSampleRate * 0.9f));
-    std::mt19937 rng(0xC4A7Eu);
-    std::uniform_real_distribution<float> white(-1.0f, 1.0f), unit(0.0f, 1.0f);
-    auto strike = [&](float at, float hz, float ring, float gain, float cutoff) {
-        Resonator body, upper;
-        body.tune(hz, ring);
-        upper.tune(hz * 2.76f, ring * 0.5f);
-        float lp = 0.0f;
-        const size_t start = static_cast<size_t>(at * kSampleRate);
-        for (size_t i = 0; start + i < samples.size() && i < size_t(kSampleRate / 5); ++i) {
-            const float t = static_cast<float>(i) / kSampleRate;
-            const float burst = white(rng) * std::exp(-t * 260.0f);
-            lp += lowpassAlpha(cutoff) * (white(rng) * std::exp(-t * 55.0f) - lp);
-            samples[start + i] += gain * (0.05f * body.process(burst) + 0.03f * upper.process(burst) + 0.5f * lp + 0.25f * burst);
+// The pressure wave itself: up at once, then a longer, shallower dip.
+void addPressureWave(std::vector<float>& out, float gain, float seconds) {
+    for (size_t i = 0; i < out.size(); ++i) {
+        const float t = static_cast<float>(i) / kSampleRate / seconds;
+        if (t > 5.0f) break;
+        out[i] += gain * (t < 1.0f ? 1.0f - t : -0.5f * std::sin(kPi * (t - 1.0f) / 4.0f));
+    }
+}
+
+// Woods and hillsides giving the sound back: eight delays feeding one another, each
+// pass duller than the last, so it rolls rather than repeats.
+void addOutdoorTail(std::vector<float>& samples, float gain, float seconds, float cutoffHz) {
+    constexpr size_t kLines = 8;
+    constexpr float kDelays[kLines] = {0.0413f, 0.0537f, 0.0671f, 0.0797f, 0.0931f, 0.1093f, 0.1277f, 0.1511f};
+    std::array<std::vector<float>, kLines> lines;
+    std::array<size_t, kLines> at{};
+    std::array<float, kLines> dull{}, keep{};
+    for (size_t n = 0; n < kLines; ++n) {
+        lines[n].assign(static_cast<size_t>(kDelays[n] * kSampleRate), 0.0f);
+        keep[n] = std::pow(0.001f, kDelays[n] / seconds);
+    }
+    const float alpha = lowpassAlpha(cutoffHz);
+    for (float& sample : samples) {
+        std::array<float, kLines> heard;
+        float sum = 0.0f, wet = 0.0f;
+        for (size_t n = 0; n < kLines; ++n) {
+            dull[n] += alpha * (lines[n][at[n]] - dull[n]);
+            heard[n] = dull[n] * keep[n];
+            sum += heard[n];
+            wet += n % 2 ? -heard[n] : heard[n];
         }
-    };
-    for (int i = 0; i < 14; ++i)
-        strike(0.35f * unit(rng) * unit(rng), 380.0f + 900.0f * unit(rng), 0.012f, 0.4f + 0.6f * unit(rng), 3500.0f);
-    for (int i = 0; i < 5; ++i)
-        strike(0.28f + 0.3f * unit(rng), 140.0f + 160.0f * unit(rng), 0.03f, 0.5f + 0.4f * unit(rng), 900.0f);
-    fadeOutTail(samples, 0.2f);
-    normalize(samples, 0.8f);
+        for (size_t n = 0; n < kLines; ++n) {
+            lines[n][at[n]] = sample + heard[n] - sum * (2.0f / kLines);
+            if (++at[n] == lines[n].size()) at[n] = 0;
+        }
+        sample += wet * gain;
+    }
+}
+
+// Pushed into its limits, as a microphone or an ear is: denser, not just louder.
+void saturate(std::vector<float>& samples, float drive) {
+    for (float& s : samples) s = std::tanh(s * drive);
+}
+
+// L30A1 120 mm gun, heard from just behind the tank.
+std::vector<float> synthesizeShot() {
+    std::vector<float> samples = silence(3.4f);
+    Noise noise(0x5A07u);
+    addPressureWave(samples, 2.4f, 0.0012f);
+    addBlast(samples, noise, 0.0f, 5.0f, 12000.0f, 900.0f, 45.0f, 24.0f, 0.0f);    // crack
+    addBlast(samples, noise, 0.002f, 9.0f, 2600.0f, 130.0f, 11.0f, 6.5f, 0.35f);   // blast
+    addThump(samples, 0.0f, 1.5f, 150.0f, 36.0f, 16.0f, 7.0f);
+    saturate(samples, 1.5f);
+    addOutdoorTail(samples, 0.42f, 3.2f, 1300.0f);
+    fadeOutTail(samples, 0.8f);
+    normalize(samples, 0.95f);
+    return samples;
+}
+
+// A shell bursting: slower and dirtier than the gun, with the fireball's roar
+// after the bang.
+std::vector<float> synthesizeExplosion() {
+    std::vector<float> samples = silence(3.6f);
+    Noise noise(0xB0031u);
+    addPressureWave(samples, 1.6f, 0.002f);
+    addBlast(samples, noise, 0.0f, 4.0f, 8000.0f, 500.0f, 26.0f, 15.0f, 0.0f);
+    addBlast(samples, noise, 0.004f, 10.0f, 1700.0f, 110.0f, 5.0f, 3.6f, 0.7f);
+    addBlast(samples, noise, 0.05f, 5.0f, 420.0f, 90.0f, 1.5f, 1.9f, 0.9f);        // roar
+    addThump(samples, 0.0f, 1.4f, 95.0f, 29.0f, 9.0f, 4.5f);
+    saturate(samples, 1.6f);
+    addOutdoorTail(samples, 0.36f, 3.0f, 900.0f);
+    fadeOutTail(samples, 0.9f);
+    normalize(samples, 0.95f);
+    return samples;
+}
+
+// One small thing landing or breaking: a tick of noise through a short ring.
+void addKnock(std::vector<float>& out, Noise& noise, float at, float hz, float ring, float gain, float cutoff) {
+    Resonator body, upper;
+    body.tune(hz, ring);
+    upper.tune(hz * 2.76f, ring * 0.5f);
+    float lp = 0.0f;
+    const size_t start = static_cast<size_t>(at * kSampleRate);
+    for (size_t i = 0; start + i < out.size() && i < size_t(kSampleRate / 5); ++i) {
+        const float t = static_cast<float>(i) / kSampleRate;
+        const float burst = noise.white() * std::exp(-t * 260.0f);
+        lp += lowpassAlpha(cutoff) * (noise.white() * std::exp(-t * 55.0f) - lp);
+        out[start + i] += gain * (0.05f * body.process(burst) + 0.03f * upper.process(burst) + 0.5f * lp + 0.25f * burst);
+    }
+}
+
+// Earth and stones thrown up by a shell, coming down again.
+std::vector<float> synthesizeEarthfall() {
+    std::vector<float> samples = silence(2.6f);
+    Noise noise(0xEA47u);
+    for (int i = 0; i < 260; ++i) {
+        const float when = noise.unit() + noise.unit() + 0.4f * noise.unit();  // thickest around one second
+        const float heavy = noise.unit() * noise.unit() * noise.unit();
+        addKnock(samples, noise, when, 90.0f + 260.0f * (1.0f - heavy) * noise.unit(), 0.006f,
+                 0.15f + 0.85f * heavy, 4200.0f - 3400.0f * heavy);
+    }
+    fadeOutTail(samples, 0.5f);
+    normalize(samples, 0.6f);
+    return samples;
+}
+
+// A shell on armour: a hard crack and a heavy plate that is struck but, being
+// tonnes of steel, hardly rings. The partials are not in tune with each other.
+std::vector<float> synthesizeArmourHit() {
+    std::vector<float> samples = silence(1.5f);
+    Noise noise(0xA4304u);
+    struct Partial { float hz, ring, gain; };
+    constexpr Partial kPlate[] = {{143.0f, 0.10f, 1.0f}, {231.0f, 0.13f, 0.8f}, {387.0f, 0.10f, 0.6f},
+                                  {618.0f, 0.075f, 0.5f}, {1009.0f, 0.05f, 0.35f}, {1571.0f, 0.03f, 0.25f}, {2477.0f, 0.018f, 0.2f}};
+    for (const Partial& partial : kPlate) {
+        Resonator ring;
+        ring.tune(partial.hz, partial.ring);
+        for (size_t i = 0; i < samples.size(); ++i) {
+            const float t = static_cast<float>(i) / kSampleRate;
+            samples[i] += partial.gain * 0.05f * ring.process(noise.white() * std::exp(-t * 420.0f)) * std::min(1.0f, partial.hz / 300.0f);
+        }
+    }
+    normalize(samples, 1.0f);
+    addPressureWave(samples, 1.2f, 0.0008f);
+    addBlast(samples, noise, 0.0f, 3.0f, 9000.0f, 1500.0f, 60.0f, 38.0f, 0.0f);
+    saturate(samples, 1.4f);
+    addOutdoorTail(samples, 0.22f, 1.4f, 1500.0f);
+    fadeOutTail(samples, 0.4f);
+    normalize(samples, 0.9f);
+    return samples;
+}
+
+// A shell into water: the slap, the deep gulp as the hole closes, a column of
+// spray going up, and the drops coming back down.
+std::vector<float> synthesizeSplash() {
+    std::vector<float> samples = silence(2.6f);
+    Noise noise(0x5B1A5u);
+    addBlast(samples, noise, 0.0f, 3.2f, 5000.0f, 500.0f, 22.0f, 16.0f, 0.0f);
+    addThump(samples, 0.015f, 1.1f, 120.0f, 42.0f, 10.0f, 8.0f);
+    Lowpass top, bottom;
+    for (size_t i = 0; i < samples.size(); ++i) {
+        const float t = static_cast<float>(i) / kSampleRate;
+        const float spray = 1.3f * (1.0f - std::exp(-t * 16.0f)) * std::exp(-t * 3.6f) +
+                            0.55f * std::exp(-(t - 1.0f) * (t - 1.0f) * 7.0f);
+        const float hiss = top.process(noise.white(), 5200.0f);
+        samples[i] += 0.75f * spray * (hiss - bottom.process(hiss, 700.0f));
+    }
+    // Bubbles: each a short note that rises as it closes.
+    for (int n = 0; n < 90; ++n) {
+        const float when = 0.12f + 1.9f * noise.unit() * std::sqrt(noise.unit()), hz = 350.0f + 1500.0f * noise.unit() * noise.unit();
+        const float gain = 0.10f * (0.3f + noise.unit()), decay = 45.0f + 60.0f * noise.unit();
+        double phase = 0.0;
+        const size_t start = static_cast<size_t>(when * kSampleRate);
+        for (size_t i = 0; start + i < samples.size() && i < size_t(kSampleRate / 10); ++i) {
+            const float t = static_cast<float>(i) / kSampleRate;
+            phase += 2.0 * kPi * hz * (1.0f + 5.0f * t) / kSampleRate;
+            samples[start + i] += gain * static_cast<float>(std::sin(phase)) * std::exp(-t * decay) * std::min(1.0f, t * 900.0f);
+        }
+    }
+    addOutdoorTail(samples, 0.12f, 1.2f, 1800.0f);
+    fadeOutTail(samples, 0.5f);
+    normalize(samples, 0.85f);
+    return samples;
+}
+
+// A crate under the tracks: one heavy crack as it gives, dry snaps crowding after
+// it, wood grinding, then boards landing.
+std::vector<float> synthesizeCrunch() {
+    std::vector<float> samples = silence(1.3f);
+    Noise noise(0xC4A7Eu);
+    addKnock(samples, noise, 0.0f, 170.0f, 0.03f, 1.3f, 3000.0f);
+    addKnock(samples, noise, 0.012f, 420.0f, 0.014f, 1.3f, 7000.0f);
+    for (int i = 0; i < 34; ++i)
+        addKnock(samples, noise, 0.02f + 0.6f * noise.unit() * noise.unit(), 320.0f + 1600.0f * noise.unit() * noise.unit(), 0.008f,
+                 0.25f + 1.1f * noise.unit() * noise.unit(), 9000.0f);
+    // Grinding is hundreds of tiny breaks, not a hiss.
+    Lowpass grit;
+    for (size_t i = 0; i < samples.size(); ++i) {
+        const float t = static_cast<float>(i) / kSampleRate;
+        const float press = std::min(1.0f, t * 20.0f) * std::exp(-t * 6.0f);
+        samples[i] += 14.0f * press * grit.process(noise.unit() < 0.012f ? noise.white() : 0.0f, 4500.0f);
+    }
+    for (int i = 0; i < 7; ++i)
+        addKnock(samples, noise, 0.4f + 0.55f * noise.unit(), 120.0f + 170.0f * noise.unit(), 0.025f, 0.35f + 0.5f * noise.unit(), 1000.0f);
+    fadeOutTail(samples, 0.3f);
+    normalize(samples, 0.85f);
+    return samples;
+}
+
+// Something stowed: a latch going over, then home.
+std::vector<float> synthesizePickup() {
+    std::vector<float> samples = silence(0.45f);
+    Noise noise(0x71C4u);
+    addKnock(samples, noise, 0.0f, 900.0f, 0.007f, 0.7f, 5000.0f);
+    addKnock(samples, noise, 0.11f, 330.0f, 0.016f, 1.0f, 2600.0f);
+    addKnock(samples, noise, 0.118f, 1250.0f, 0.008f, 0.5f, 6000.0f);
+    fadeOutTail(samples, 0.1f);
+    normalize(samples, 0.6f);
     return samples;
 }
 
 }  // namespace
 
-AudioEngine::AudioEngine()
-    : shotClip_(synthesizeShot()), explosionClip_(synthesizeExplosion()), crunchClip_(synthesizeCrunch()) {
+AudioEngine::AudioEngine(bool offline)
+    : enabled_(offline) {
+    if (offline) makeOneShots();
     loopClips_[kCombustion] = synthesizeCombustionLoop();
     loopClips_[kTurbo] = synthesizeTurboLoop();
     // Two engines in step would sound like one louder engine.
     for (size_t layer = 0; layer < kLoopLayerCount; ++layer)
         engines_[kOpponent].loops[layer].cursor = static_cast<double>(loopClips_[layer].size()) * 0.37;
+}
+
+void AudioEngine::makeOneShots() {
+    if (!shotClip_.empty()) return;
+    shotClip_ = synthesizeShot();
+    explosionClip_ = synthesizeExplosion();
+    earthClip_ = synthesizeEarthfall();
+    armourClip_ = synthesizeArmourHit();
+    splashClip_ = synthesizeSplash();
+    crunchClip_ = synthesizeCrunch();
+    pickupClip_ = synthesizePickup();
 }
 
 AudioEngine::~AudioEngine() {
@@ -316,21 +470,24 @@ void AudioEngine::mix(float* output, uint32_t frameCount) {
                 loop.cursor -= static_cast<double>(length);
         }
 
+        float left = sample, right = sample;
         for (Voice& voice : voices_) {
             if (!voice.active) continue;
+            if (voice.wait > 0) { --voice.wait; continue; }
             const std::vector<float>& clip = *voice.clip;
             const size_t index = static_cast<size_t>(voice.cursor);
             const float after = index + 1 < clip.size() ? clip[index + 1] : 0.0f;
-            sample += std::lerp(clip[index], after, static_cast<float>(voice.cursor - static_cast<double>(index))) * voice.gain;
+            voice.dull += voice.clarity * (std::lerp(clip[index], after, static_cast<float>(voice.cursor - static_cast<double>(index))) - voice.dull);
+            left += voice.dull * voice.left;
+            right += voice.dull * voice.right;
             voice.cursor += voice.pitch;
             if (voice.cursor >= static_cast<double>(clip.size())) voice.active = false;
         }
 
         // Soft limiter: simultaneous explosions sum past [-1, 1]; tanh
         // rounds that off instead of hard-clipping.
-        sample = std::tanh(sample * 0.9f);
-        output[frame * 2] = sample;
-        output[frame * 2 + 1] = sample;
+        output[frame * 2] = std::tanh(left * 0.9f);
+        output[frame * 2 + 1] = std::tanh(right * 0.9f);
     }
 }
 
@@ -358,6 +515,7 @@ void AudioEngine::setEnabled(bool enabled) {
     if (enabled == enabled_) return;
     if (enabled) {
         if (!ensureDevice()) return;
+        makeOneShots();
         if (!deviceStarted_) {
             if (ma_device_start(device_.get()) != MA_SUCCESS) {
                 std::cerr << "Audio device failed to start; sound stays off\n";
@@ -408,26 +566,35 @@ void AudioEngine::updateEngineSound(Engine which, bool running, float intensity,
     turbo.pitch.store((1.0f + 0.85f * engine.turbo) * tune, std::memory_order_relaxed);
 }
 
-void AudioEngine::playShot() {
-    if (!enabled_) return;
-    startVoice(shotClip_, 0.9f);
+void AudioEngine::playShot(Place place) { startVoice(shotClip_, 0.95f, place); }
+
+void AudioEngine::playExplosion(Place place, Surface surface, float size) {
+    startVoice(explosionClip_, 0.95f * std::sqrt(size), place, 1.0f / std::sqrt(size));
+    switch (surface) {
+        case Surface::Earth: startVoice(earthClip_, 1.0f * std::sqrt(size), place); break;
+        case Surface::Armour: startVoice(armourClip_, 0.9f, place); break;
+        case Surface::Crate: startVoice(crunchClip_, 0.7f, place); break;
+        case Surface::Solid: break;
+    }
 }
 
-void AudioEngine::playExplosion(float listenerDistance, float size) {
-    if (!enabled_) return;
-    // Simple inverse-distance rolloff referenced to the chase camera's
-    // typical ~10-unit standoff, so the player's own point-blank impacts
-    // play near full volume and boundary-distance ones fade well back.
-    const float gain = 0.95f * std::min(1.0f, 14.0f / (14.0f + listenerDistance));
-    startVoice(explosionClip_, gain * std::sqrt(size), 1.0f / std::sqrt(size));
-}
+void AudioEngine::playSplash(Place place) { startVoice(splashClip_, 0.8f, place); }
+void AudioEngine::playCrunch(Place place) { startVoice(crunchClip_, 0.75f, place); }
+void AudioEngine::playPickup() { startVoice(pickupClip_, 0.5f, {}); }
 
-void AudioEngine::playCrunch(float listenerDistance) {
+void AudioEngine::startVoice(const std::vector<float>& clip, float gain, Place place, float pitch) {
     if (!enabled_) return;
-    startVoice(crunchClip_, 0.7f * std::min(1.0f, 14.0f / (14.0f + listenerDistance)));
-}
+    const float distance = std::max(0.0f, place.distance);
+    // Inverse-distance rolloff from where the chase camera stands: your own gun is at
+    // full volume, the far side of the map well back.
+    gain *= 14.0f / (14.0f + std::max(0.0f, distance - 8.0f));
+    // Air takes the top off first. Sound also takes its time: a third of a second
+    // from a hundred metres.
+    const float cutoffHz = 20000.0f / (1.0f + std::pow(distance / 30.0f, 1.4f));
+    constexpr float kSpeedOfSound = 343.0f;
+    // Off to one side, one ear hears more than the other, but never all of it.
+    const float side = 0.7f * std::clamp(place.side, -1.0f, 1.0f);
 
-void AudioEngine::startVoice(const std::vector<float>& clip, float gain, float pitch) {
     std::lock_guard<std::mutex> lock(voiceMutex_);
     Voice* slot = nullptr;
     double oldestCursor = 0.0;
@@ -440,9 +607,8 @@ void AudioEngine::startVoice(const std::vector<float>& clip, float gain, float p
             slot = &voice;
         }
     }
-    slot->clip = &clip;
-    slot->cursor = 0.0;
-    slot->gain = gain;
-    slot->pitch = pitch;
-    slot->active = true;
+    // No two alike.
+    pitch *= std::uniform_real_distribution<float>(0.94f, 1.06f)(variation_);
+    *slot = {&clip, 0.0, gain * std::sqrt(1.0f - side), gain * std::sqrt(1.0f + side), pitch, lowpassAlpha(cutoffHz), 0.0f,
+             static_cast<uint32_t>(distance / kSpeedOfSound * kSampleRate), true};
 }

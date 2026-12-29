@@ -48,6 +48,7 @@ bool Application::selectTerrain(bool& valleyTerrain, MacroTerrain::Landform& lan
     double lastPoll = glfwGetTime();
     while (!glfwWindowShouldClose(window_)) {
         glfwPollEvents();
+        applyFullScreenRequest();
         const double pollTime = glfwGetTime();
         updateGamepad(static_cast<float>(pollTime - lastPoll));
         lastPoll = pollTime;
@@ -90,7 +91,7 @@ bool Application::selectTerrain(bool& valleyTerrain, MacroTerrain::Landform& lan
             focus = activated = hovered;
             if (focus == 3) selectSeed = true;
         }
-        if (key(GLFW_KEY_ENTER) || key(GLFW_KEY_KP_ENTER) || gamepad_.pressed(Gamepad::A)) activated = focus;
+        if ((!altHeld() && (key(GLFW_KEY_ENTER) || key(GLFW_KEY_KP_ENTER))) || gamepad_.pressed(Gamepad::A)) activated = focus;
         if (activated >= 0 && activated < 2) selected = activated;
         if (activated == 2 && selected != 0) form = (form + 1) % 6;
         if (activated == 4) { seed = std::to_string(std::random_device{}()); selectSeed = false; }

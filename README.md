@@ -223,11 +223,19 @@ cmake --build --preset default
 
 ### Windows
 
-Windows builds have not yet been played on a real machine; the `Windows` workflow on
-GitHub compiles the game, runs the tests that need no GPU, and keeps the result for
-30 days as `tanks-windows` on its run page. Unzip that and run `tanks.exe`. The
+Played on Windows 11 with an RTX 5080. The `Windows` workflow on GitHub compiles the
+game, runs the tests that need no GPU, and keeps the results for 30 days on its run
+page: `tanks-installer`, and `tanks-windows` to unzip and run without installing. The
 graphics card and driver must support ray queries, as on Linux; if they do not, the
 game says what is missing.
+
+The installer (`tools/installer.iss`) needs no administrator, adds a Start menu entry
+and can be removed from Windows' settings. It is not signed, so Windows asks before
+running it: choose "More info", then "Run anyway".
+
+To release a version, push a tag such as `v0.1.0`. The workflow then drafts a release
+with the installer and the zip attached, which stays hidden until published from the
+repository's Releases page.
 
 To build it yourself, install Visual Studio 2022 or newer with "Desktop development with C++",
 Git, and the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home#windows). Then, in an
@@ -257,7 +265,8 @@ Start the interactive prototype with:
 
 Runtime assets are found in the source tree, so the executable may also
 be launched from another working directory. Startup prints the selected GPU,
-and ray-query support. Resize the window normally;
+and ray-query support. An installed or unzipped copy starts full screen and a build
+folder's in a window; `--fullscreen` and `--windowed` choose. Resize the window normally;
 the swapchain and dependent render targets are recreated automatically.
 
 ### Controls
@@ -281,6 +290,7 @@ the swapchain and dependent render targets are recreated automatically.
 | `F7` | Toggle ambient occlusion independently while shadows are enabled |
 | `F8` | Toggle tree LOD; off forces full-detail bark and foliage |
 | `F9` | Toggle reflected-geometry rays; retain sky reflections |
+| `Alt`+`Enter` | Switch between full screen and a window |
 | `F12` | Save a PNG under `screenshots/` |
 | `T` / `G` | Raise / lower shot power |
 | `V` | Arm a held power-up (match) |
@@ -295,6 +305,7 @@ on-screen hints name the buttons of whichever was used last.
 | Left stick | Drive and steer, faster the further it is pushed |
 | Right stick | Traverse the turret and raise or lower the gun |
 | `LB` / `RB` (`L1` / `R1`) | Lower / raise shot power |
+| `LT` (`L2`) | Hold to look down the gun; let go to return to driving |
 | `RT` (`R2`) | Fire |
 | `X` (Square) | Arm a held power-up (match) |
 | `Y` (Triangle) | Cycle the camera |
@@ -455,18 +466,16 @@ Click the landform to cycle it; click the seed to replace it, or use
 quits. Invalid seeds disable Start Game.
 See the [menu preview](docs/archive/terrain-menu.png).
 
-The menu's **SOUND** toggle enables sound effects: a two-layer engine sound
-modelled on the Challenger 2's CV12 diesel (combustion drone plus a lagging
-turbo whine under load) that follows the tank's speed including pivot turns,
-the 120 mm gun report with an echoing rumble tail, and shell explosions and
-breaking crates. In a match the opponent's engine is heard too. Everything but the
-gun fades with distance from the camera. Sound defaults to off and
-there is no in-game key for it, so without the menu the audio device is never
-opened. All clips are synthesized procedurally at startup (no audio
-asset files) and played through miniaudio; enabling the toggle plays a
-confirmation shot, and if no playback device exists the toggle stays off.
-The build also produces an `audio_probe` tool that plays each effect once,
-for auditioning the sounds without launching the game.
+The menu's **SOUND** toggle enables sound effects, and so does the pause menu's Graphics
+page: a two-layer engine sound modelled on the Challenger 2's CV12 diesel, the 120 mm
+gun, shells bursting in earth, on trees and boulders or on armour, splashes, crates
+breaking, and power-ups being stowed. In a match the opponent's engine is heard too.
+Sounds come from their own side, and with distance grow quieter, duller and, for all
+but the engines, later. Sound defaults to off, and until it is turned on the audio
+device is never opened. Everything is synthesized at startup (no audio asset files) and
+played through miniaudio; turning it on fires a confirmation shot, and if no playback
+device exists it stays off. `audio_probe` plays each effect without launching the game;
+`audio_probe shot armour` plays only those named.
 
 `--no-menu`, reference views, previews and screenshot runs skip the menu and load
 the advanced generator directly. `--terrain legacy` selects the original quick
@@ -597,7 +606,7 @@ thrown out, `ParticlePass` draws it in one draw after the scene). They fade wher
 they meet the ground or a hull, are lit by the sun, sky and nearby flashes, and take
 the colour and dustiness of the ground: bare rock gives most, wet earth least.
 Shells burst differently on ground, crates and armour, and leave 45-second scorch
-marks. A shell is drawn slightly ahead of its real path for its first second or so,
+marks. A shell is drawn slightly ahead of its real path for its first moments,
 so it leaves the barrel with the flash; hits always use the real path.
 
 A tank in water leaves a wake (`WaterWake`): `basic.frag` draws the bow wave, the
@@ -617,8 +626,9 @@ To inspect the effects without keyboard/mouse automation, use the app-local prev
 ```
 
 This diagnostic mode uses a fixed 1/60 simulation step, fires once at frame 90
-and spawns a ground-effect sample at frame 180. Omit `--weapon-preview` for
-normal play. Scorches currently affect terrain only, not trees or rocks.
+and spawns a ground-effect sample at frame 180. With `--view trees` or
+`--view rocks` it also shoots the tree or boulder in view; frame 420 shows the mark. Omit `--weapon-preview` for
+normal play.
 
 To render a frame to a PNG and exit:
 

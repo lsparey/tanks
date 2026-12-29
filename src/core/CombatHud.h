@@ -34,14 +34,12 @@ struct State {
     // otherwise no reticle at all. rangeMeters is the laser rangefinder's
     // return along the bore (negative: nothing within range), with
     // rangeOnTarget set when it's the opponent's hull. focalLength is the
-    // projection's [1][1] (1/tan(fovY/2)), so the sight can size its
-    // angular mil scale and stadia brackets; stadiaLength is the real
-    // length (meters) those brackets frame -- a tank hull.
+    // projection's [1][1] (1/tan(fovY/2)), which sizes the mil scale.
     bool gunSight = false;
     float rangeMeters = -1.0f;
     bool rangeOnTarget = false;
     float focalLength = 0.0f;
-    float stadiaLength = 6.0f;
+    float gunLowest = -.17f, gunHighest = .35f;  // the ends of the elevation scale
     InputDevice device = InputDevice::Keyboard;  // whose buttons the hints name
     bool help = false, diagnostics = false, treeLod = true, reflectionRays = true;
 

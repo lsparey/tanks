@@ -59,8 +59,10 @@ int main() {
     state.gunSight=true;
     state.rangeMeters=63.4f;
     state.focalLength=1.73f;
+    require(std::abs(HudStyle::canvasScale({3840,2160})-3*HudStyle::canvasScale({1280,720}))<1e-4f,
+            "The display takes up the same share of a 4K screen");
     HudGeometry hud;
-    for (auto extent : {glm::vec2(640,480),glm::vec2(1280,720),glm::vec2(3440,1440),glm::vec2(720,1280)}) {
+    for (auto extent : {glm::vec2(640,480),glm::vec2(1280,720),glm::vec2(3440,1440),glm::vec2(3840,2160),glm::vec2(720,1280)}) {
         for (glm::vec4 clip : {glm::vec4(0,0,.5,1),glm::vec4(8,-9,1,1),glm::vec4(0,0,1,-1)}) {
             state.aimClip=clip;
             hud.begin();
@@ -96,7 +98,7 @@ int main() {
     state.trajectoryClip={};
 
     // The sight is drawn only while gunSight is set (no reticle at all
-    // while driving), and the laser's on-target flag changes only colour.
+    // while driving), and the laser marks a target.
     {
         state.aimClip={0,0,.5f,1};
         hud.begin(); CombatHud::draw(hud,{1280,720},state);
@@ -108,7 +110,7 @@ int main() {
         state.gunSight=false;
         hud.begin(); CombatHud::draw(hud,{1280,720},state);
         require(hud.vertices().size()<withSight,"Driving view draws no reticle");
-        require(onTarget>withSight,"Laser on target is flagged in words");
+        require(onTarget!=withSight,"Laser on target changes the sight");
     }
 
     state.help=false;
@@ -212,7 +214,7 @@ int main() {
     }
 
     // Every hint also has a controller's wording. The panels here are the widest.
-    for (auto device : {InputDevice::Xbox,InputDevice::PlayStation}) {
+    for (auto device : {InputDevice::Keyboard,InputDevice::Xbox,InputDevice::PlayStation}) {
         CombatHud::State pad;
         pad.device=device;
         pad.help=true;
@@ -242,7 +244,7 @@ int main() {
             menu.page=page;
             menu.device=InputDevice(variant/2);
             menu.matchActive=match;
-            for (auto extent : {glm::vec2(640,480),glm::vec2(1280,720),glm::vec2(3440,1440),glm::vec2(720,1280)}) {
+            for (auto extent : {glm::vec2(640,480),glm::vec2(1280,720),glm::vec2(3440,1440),glm::vec2(3840,2160),glm::vec2(720,1280)}) {
                 auto buttons=PauseMenu::layout(extent,menu);
                 require(!buttons.empty(),"Every pause menu page has something to activate");
                 glm::vec2 canvas=extent/HudStyle::canvasScale(extent);
@@ -266,6 +268,28 @@ int main() {
     }
     require(PauseMenu::layout({0,0},PauseMenu::State{}).empty(),"Minimized viewport has no pause menu buttons");
 
+    // The menu is drawn over the display into the same buffer, with every panel open.
+    for (auto extent : {glm::vec2(3840,2160),glm::vec2(5120,2880),glm::vec2(7680,4320)}) {
+        CombatHud::State full;
+        full.targets=std::span<const Box>(targets);
+        full.boundaryHalfExtent=100;
+        full.help=full.diagnostics=full.gunSight=full.rangeOnTarget=true;
+        full.aimClip={0,0,0,1};
+        full.rangeMeters=1234;
+        full.matchActive=full.opponentPresent=full.showMatchOverBanner=true;
+        full.turnLabel="OPPONENT'S TURN";
+        full.matchOverText="OPPONENT WINS";
+        full.inventoryText="MORE DAMAGE X2    BIGGER BLAST X2    AIM ASSIST X2 (ARMED)";
+        for (auto page : {PauseMenu::Page::Root,PauseMenu::Page::Controls,PauseMenu::Page::Graphics,PauseMenu::Page::Help}) {
+            PauseMenu::State menu;
+            menu.page=page;
+            hud.begin();
+            CombatHud::draw(hud,extent,full);
+            PauseMenu::draw(hud,extent,menu);
+            require(hud.vertices().size()<HudGeometry::kMaxVertices*7/8,"The display and a menu fit with room to spare on a large screen");
+        }
+    }
+
     // A controller reaches every start menu item, and comes back the way it went.
     {
         using namespace TerrainMenuScreen;
@@ -284,7 +308,7 @@ int main() {
     for (size_t i=0;i<items.size();++i)
         for (size_t j=0;j<i;++j)
             require(items[i].y>=items[j].y+items[j].h || items[i].x>=items[j].x+items[j].w,"Start menu choices are apart");
-    for (auto extent : {glm::vec2(640,480),glm::vec2(1280,720),glm::vec2(3440,1440),glm::vec2(720,1280)}) {
+    for (auto extent : {glm::vec2(640,480),glm::vec2(1280,720),glm::vec2(3440,1440),glm::vec2(3840,2160),glm::vec2(720,1280)}) {
         for (int focus=0;focus<TerrainMenuScreen::ItemCount;++focus) {
             const bool odd=focus%2;
             hud.begin();

@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "Projectile.h"
 #include "../render/AccelerationStructure.h"
 #include "../render/CommandContext.h"
 #include "../render/Mesh.h"
@@ -55,6 +56,10 @@ public:
     std::vector<std::vector<glm::mat4>> gearTransforms() const {
         return runningGear_.transforms(hullWorldMatrix());
     }
+    // As they were last frame; see prevHullWorldMatrix().
+    std::vector<std::vector<glm::mat4>> prevGearTransforms() const {
+        return runningGear_.transforms(prevHullMatrix_, prevGearPhases_);
+    }
     glm::mat4 worldToHull() const { return glm::inverse(hullWorldMatrix()); }
 
     Tank(VulkanContext& ctx, CommandContext& commands, const std::string& modelPath,
@@ -64,8 +69,8 @@ public:
     // against Projectile::kGravity so a level shot at minimum power lands
     // within a few hull lengths and at maximum power reaches across the
     // boundary -- see tests/ProjectileTest.cpp's (elevation, power) table.
-    static constexpr float kMinShotSpeed = 4.5f;
-    static constexpr float kMaxShotSpeed = 45.0f;
+    static constexpr float kMinShotSpeed = 4.5f * Projectile::kPace;
+    static constexpr float kMaxShotSpeed = 45.0f * Projectile::kPace;
     // Held-key adjustment rates and the gun's hull-relative travel -- public
     // so the AI can size its per-frame convergence tolerances and knows
     // when an elevation it wants is past the stop.
@@ -148,6 +153,9 @@ public:
     // unlike wind bending this can't be recomputed analytically for an
     // arbitrary past instant; it has to be captured explicitly each frame.
     // Used for the rendered motion-vector buffer (see basic.vert/frag).
+    // update() does this itself; call it on a frame without one, or the tank is
+    // drawn as if it were still moving.
+    void rememberPose();
     glm::mat4 prevHullWorldMatrix() const { return prevHullMatrix_; }
     glm::mat4 prevTurretWorldMatrix() const { return prevTurretMatrix_; }
     glm::mat4 prevBarrelWorldMatrix() const { return prevBarrelMatrix_; }
@@ -290,6 +298,7 @@ private:
 
     // See prevHullWorldMatrix()/prevTurretWorldMatrix()/prevBarrelWorldMatrix().
     glm::mat4 prevHullMatrix_{1.0f};
+    RunningGear::Rig::Phases prevGearPhases_;
     glm::mat4 prevTurretMatrix_{1.0f};
     glm::mat4 prevBarrelMatrix_{1.0f};
 };

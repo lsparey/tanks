@@ -37,12 +37,12 @@ struct Rig {
     std::set<std::string> movingNames;
     // Separate bounded phases preserve both wheel angle and shoe distance
     // without accumulating large float translations in long sessions.
-    std::array<double,2> beltPhase{};
-    std::array<double,2> roadAngle{};
-    std::array<double,2> endAngle{};
+    struct Phases { std::array<double,2> belt{}, road{}, end{}; };
+    Phases phases;
     bool enabled() const { return !batches.empty(); }
     void advance(double longitudinalTravel, double yawTravel);
-    std::vector<std::vector<glm::mat4>> transforms(const glm::mat4& hull) const;
+    std::vector<std::vector<glm::mat4>> transforms(const glm::mat4& hull) const { return transforms(hull, phases); }
+    std::vector<std::vector<glm::mat4>> transforms(const glm::mat4& hull, const Phases& at) const;
 };
 // Only the complete, named refined-model rig is animated. Legacy exports
 // without that layout stay rigid, with no guessed part removal.

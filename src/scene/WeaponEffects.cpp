@@ -322,4 +322,16 @@ void wreckSmoke(Particles& particles, glm::vec3 position, float strength, std::m
     p.rise = between(rng, 1.9f, 2.5f);
     add(particles, p, between(rng, 5, 7.5f), rng);
 }
+
+std::optional<HitMark> trunkMark(glm::vec3 burst, glm::vec3 flight, glm::vec3 foot, float treeScale) {
+    const glm::vec2 level(flight.x, flight.z);
+    if (glm::length(level) < .1f * glm::length(flight)) return {};  // straight down through the crown
+    const glm::vec2 to(foot.x - burst.x, foot.z - burst.z);
+    const glm::vec3 nearest = burst + flight * (glm::dot(to, level) / glm::dot(level, level));
+    const float height = nearest.y - foot.y, thickness = .17f * treeScale;
+    if (height < 0 || height > 1.6f * treeScale) return {};
+    if (glm::distance(glm::vec2(nearest.x, nearest.z), glm::vec2(foot.x, foot.z)) > thickness + .15f) return {};
+    const glm::vec2 side = -glm::normalize(level) * thickness * (1 - .35f * height / treeScale);
+    return HitMark{{foot.x + side.x, nearest.y, foot.z + side.y}, .42f};
+}
 }  // namespace WeaponEffects

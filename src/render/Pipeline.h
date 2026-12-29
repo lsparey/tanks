@@ -130,7 +130,7 @@ public:
         // across the middle of an ordinary gameplay framing; the reference
         // photos show no visible haze at all on turf out to ~60m.
         glm::vec4 atmosphere{75.0f, 0.0030f, 0.25f, 0.006f};  // fog start/density, UV scale, sun radius
-        glm::vec4 weaponEffects{0}; // x: active ground scorch count
+        glm::vec4 weaponEffects{0}; // x: active ground scorch count, y: hit marks
         std::array<glm::vec4, 16> scorchPositionRadius{};
         std::array<glm::vec4, 16> scorchParameters{}; // x: opacity
         std::array<glm::mat4, 3> treeShadowMatrices{};
@@ -179,6 +179,7 @@ public:
         std::array<glm::vec4, 2> wakeBounds{};
         // Spheres round the tanks, crates and shells: what SolidReach leaves out.
         std::array<glm::vec4, kMaxMovingSolids> movingSolids{};
+        std::array<glm::vec4, 16> hitMarks{}; // xyz, radius: see WeaponEffects::HitMark
     };
 
     static_assert(offsetof(FrameUBO, windTime) == 240);
@@ -189,7 +190,7 @@ public:
     static_assert(offsetof(FrameUBO, waterWaves) == 1680);
     static_assert(offsetof(FrameUBO, rayBudget) == 1936);
     static_assert(offsetof(FrameUBO, wakePoints) == 1952);
-    static_assert(sizeof(FrameUBO) == 2624);
+    static_assert(sizeof(FrameUBO) == 2880);
 
     struct PushConstants {
         glm::mat4 model;

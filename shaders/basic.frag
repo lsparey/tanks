@@ -335,8 +335,7 @@ vec3 waterRipples(vec2 p, float time, float pixel) {
 // Slow shared cloud drift, in texture UV per second of wind time. Added
 // identically to the visible sky's lookup (skyColor) and the ground shadow
 // projection (cloudShadow), so passing shade always tracks the drawn cloud
-// field exactly. Roughly aligned with the smoke/foliage wind direction
-// (+x dominant); ~1 world unit of shadow travel per second -- ambient
+// field exactly. Blows the way Wind.h does, (0.8, 0.6); ~1 world unit of shadow travel per second -- ambient
 // motion, not weather-front speed.
 //
 // Must be an exact multiple of 1/6400 (Application.cpp's windTime.x wrap
@@ -346,11 +345,11 @@ vec3 waterRipples(vec2 p, float time, float pixel) {
 // number of texture tiles, the UV offset at t=6400 lands somewhere other
 // than its t=0 value, and both the sky and the ground cloud-shadow pattern
 // visibly snap backward at that instant -- reported 2026-09-20 as "the
-// cloud animation resets". 29/6400 and 7/6400 are the closest whole-tile
-// counts to the original 0.0045/0.0011 (within 1%), chosen once the wrap
+// cloud animation resets". 24/6400 and 18/6400 are whole-tile counts that
+// lie exactly along the wind at the original speed, possible once the wrap
 // period was widened to 6400 (50x128) specifically to give that resolution
 // -- see the wrap's own comment in Application.cpp.
-const vec2 kCloudDrift = vec2(29.0 / 6400.0, 7.0 / 6400.0);
+const vec2 kCloudDrift = vec2(24.0 / 6400.0, 18.0 / 6400.0);
 
 // One environment evaluation for both visible sky and reflection misses.
 // Colour is linear here; the final surface/sky output is tonemapped once.
@@ -1328,6 +1327,24 @@ void main() {
         float groundDirt = (1.0 - smoothstep(0.05, 0.55, fragModelPos.y)) * 0.35
                          * (1.0 - smoothstep(30.0, 45.0, currentViewDist));
         albedo = mix(albedo, albedo * vec3(0.62, 0.58, 0.48), groundDirt);
+    }
+    // Shell hits: the skin is blown off the middle and the rest is sooty. The unbent
+    // position keeps a mark on its trunk while the tree sways.
+    if (kSurface == kSurfaceRock || kSurface == kSurfaceBark) {
+        for (int i = 0; i < int(frame.weaponEffects.y); ++i) {
+            vec4 mark = frame.hitMarks[i];
+            vec3 q = (fragRayWorldPos - mark.xyz) / mark.w;
+            if (kSurface == kSurfaceBark) q *= vec3(1.2, 0.7, 1.2); // wood splits along the grain
+            if (dot(q, q) > 1.6) continue;
+            vec2 across = q.xz * vec2(1.0, -1.0) + q.y * vec2(0.6, 0.8);
+            float broad = valueNoise2D(across * 4.0 + mark.xz), fine = valueNoise2D(across * 17.0 + mark.zx);
+            float edge = length(q) + (broad - 0.5) * 0.36 + (fine - 0.5) * 0.24;
+            float soot = 1.0 - smoothstep(0.35, 1.0, edge), broken = 1.0 - smoothstep(0.30, 0.42, edge);
+            vec3 fresh = kSurface == kSurfaceRock ? vec3(0.33, 0.345, 0.36) : vec3(0.42, 0.28, 0.15);
+            albedo *= mix(vec3(1.0), vec3(0.20, 0.18, 0.16), soot);
+            albedo = mix(albedo, fresh * mix(0.5, 1.0, fine), broken * 0.9);
+            roughness = mix(roughness, 0.95, max(soot, broken));
+        }
     }
     // Crates: relief and finish from their own map.
     vec3 mapGradient = vec3(0.0);

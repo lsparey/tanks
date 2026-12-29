@@ -5,12 +5,13 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <random>
 #include <vector>
 
 struct ma_device;
 
-// Sound effects for driving, firing and explosions. All three clips are
-// synthesized procedurally at startup -- layered sine rumble and filtered
+// Sound effects for driving, firing and explosions. Every clip is
+// synthesized procedurally at startup from sines and filtered
 // noise, see the generators in AudioEngine.cpp -- rather than loaded from
 // audio files, for the same reason the textures are generated: the repo
 // ships no downloaded assets. Playback goes through a single miniaudio
@@ -24,7 +25,8 @@ struct ma_device;
 // SOUND toggle) leaves the audio stack completely untouched.
 class AudioEngine {
 public:
-    AudioEngine();
+    // offline: ready to play into mix(), with no device ever opened.
+    explicit AudioEngine(bool offline = false);
     ~AudioEngine();
 
     AudioEngine(const AudioEngine&) = delete;
@@ -45,12 +47,17 @@ public:
     enum Engine { kPlayer = 0, kOpponent, kEngineCount };
     void updateEngineSound(Engine engine, bool running, float intensity, float listenerDistance, float deltaTime);
 
-    void playShot();
-    // listenerDistance attenuates far-away impacts (distance from the
-    // camera); pass 0 for full volume. size: 1 as usual, more is deeper, longer
-    // and louder.
-    void playExplosion(float listenerDistance, float size = 1.0f);
-    void playCrunch(float listenerDistance);  // a crate breaking up
+    // Where a sound comes from: how far from the camera, and how far to one side (-1 all
+    // left, 1 all right). Distance makes it quieter, duller and later.
+    struct Place { float distance = 0.0f, side = 0.0f; };
+    enum class Surface { Earth, Solid, Crate, Armour };
+
+    void playShot(Place place);
+    // size: 1 as usual, more is deeper, longer and louder.
+    void playExplosion(Place place, Surface surface, float size = 1.0f);
+    void playSplash(Place place);
+    void playCrunch(Place place);  // a crate breaking up
+    void playPickup();
 
     // Fills stereo output with what is playing. The device's callback; also lets
     // the mix be examined without a device.
@@ -60,14 +67,16 @@ private:
     struct Voice {
         const std::vector<float>* clip = nullptr;  // non-owning, points at a clip member below
         double cursor = 0.0;
-        float gain = 1.0f;
+        float left = 1.0f, right = 1.0f;
         float pitch = 1.0f;
+        float clarity = 1.0f, dull = 0.0f;  // a lowpass: its coefficient and its memory
+        uint32_t wait = 0;                  // samples until the sound arrives
         bool active = false;
     };
 
     static void dataCallback(ma_device* device, void* output, const void* input,
                              uint32_t frameCount);
-    void startVoice(const std::vector<float>& clip, float gain, float pitch = 1.0f);
+    void startVoice(const std::vector<float>& clip, float gain, Place place, float pitch = 1.0f);
     bool ensureDevice();
 
     // The engine sound is two independently gained/pitched loop layers
@@ -84,15 +93,16 @@ private:
     enum LoopIndex { kCombustion = 0, kTurbo, kLoopLayerCount };
     std::array<std::vector<float>, kLoopLayerCount> loopClips_;  // mono PCM at kSampleRate, loop-seamless
 
-    // Mono PCM at kSampleRate, generated once in the constructor.
-    std::vector<float> shotClip_;
-    std::vector<float> explosionClip_;
-    std::vector<float> crunchClip_;
+    // Mono PCM at kSampleRate, made when sound is first turned on: a game played
+    // without it need not wait.
+    void makeOneShots();
+    std::vector<float> shotClip_, explosionClip_, earthClip_, armourClip_, splashClip_, crunchClip_, pickupClip_;
+    std::mt19937 variation_{0x50B0u};
 
     // One-shot voice pool. Small and fixed-size so the mixer callback never
     // allocates; if every slot is busy the oldest voice is stolen, which for
     // overlapping explosion tails is inaudible.
-    static constexpr size_t kMaxVoices = 12;
+    static constexpr size_t kMaxVoices = 24;
     std::array<Voice, kMaxVoices> voices_{};
     // Guards voices_ between the game thread (startVoice) and the device
     // callback. Both critical sections are a few microseconds, far below an

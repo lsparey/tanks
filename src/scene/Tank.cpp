@@ -306,9 +306,7 @@ void Tank::update(const Controls& controls, float deltaTime, const Terrain& terr
     // Capture last frame's final pose before anything below mutates it --
     // see prevHullWorldMatrix()'s comment for why this can't be recomputed
     // after the fact the way wind bending can.
-    prevHullMatrix_ = hullWorldMatrix();
-    prevTurretMatrix_ = turretWorldMatrix();
-    prevBarrelMatrix_ = barrelWorldMatrix();
+    rememberPose();
 
     turretYaw_ += controls.traverse * turretTurnSpeedRadians_ * deltaTime;
     gunElevation_ += controls.elevate * kGunElevationSpeedRadians * deltaTime;
@@ -544,6 +542,14 @@ void Tank::placeAt(glm::vec3 position, glm::vec2 forward, const Terrain& terrain
     suspensionHeightVelocity_ = suspensionPitchVelocity_ = suspensionRollVelocity_ = 0;
     updateGroundPose(terrain);
     updateSuspensionPose(terrain, 0, 0, 0);
+    rememberPose();
+}
+
+void Tank::rememberPose() {
+    prevHullMatrix_ = hullWorldMatrix();
+    prevTurretMatrix_ = turretWorldMatrix();
+    prevBarrelMatrix_ = barrelWorldMatrix();
+    prevGearPhases_ = runningGear_.phases;
 }
 
 void Tank::updateGroundPose(const Terrain& terrain) {

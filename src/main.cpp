@@ -10,6 +10,7 @@
 #endif
 
 #include "core/Application.h"
+#include "io/GameFiles.h"
 
 namespace {
 
@@ -65,6 +66,7 @@ int main(int argc, char** argv) {
         // (now redundant, but harmless) for anyone already typing it.
         bool showTerrainMenu = true;
         bool noMenu = false;
+        std::optional<bool> fullScreen;
         std::optional<MacroTerrain::Landform> landform;
         uint32_t terrainAttempts = 1;
         std::optional<int> terrainResolution;
@@ -106,6 +108,8 @@ int main(int argc, char** argv) {
             }
             if (std::strcmp(argv[i], "--menu") == 0) showTerrainMenu = true;
             if (std::strcmp(argv[i], "--no-menu") == 0) noMenu = true;
+            if (std::strcmp(argv[i], "--fullscreen") == 0) fullScreen = true;
+            if (std::strcmp(argv[i], "--windowed") == 0) fullScreen = false;
             if (std::strcmp(argv[i], "--profile") == 0) profile = true;
             if (std::strcmp(argv[i], "--gi") == 0) globalIllumination = true;
             if (std::strcmp(argv[i], "--static-tracks") == 0) animateTracks = false;
@@ -176,6 +180,9 @@ int main(int argc, char** argv) {
         bool automated = weaponPreview || drivePreview || shadowPreview || matchPreview ||
                          treeLodBenchmark || !view.empty() || parseScreenshotRequest(argc, argv).has_value();
         if (noMenu || automated) showTerrainMenu = false;
+        // Someone playing a released copy gets the whole screen. Working on the game,
+        // or measuring it, wants the same small window every time.
+        if (!fullScreen) fullScreen = isPackagedGame() && !automated && !profile;
         if (!valleyTerrain && !matchEnabled && terrainAttempts != 1)
             throw std::runtime_error("--terrain-attempts above 1 with --terrain legacy requires --match");
         if (!valleyTerrain && landform)
@@ -194,7 +201,7 @@ int main(int argc, char** argv) {
         if (!view.empty() && !seed) seed = 7331;
         Application app(parseScreenshotRequest(argc, argv), profile, seed, view, originalTankModel, animateTracks, weaponPreview, valleyTerrain, terrainAttempts,
                         landform.value_or(MacroTerrain::Landform::Mixed), terrainResolution.value_or(257), *refinementPasses, showTerrainMenu,
-                        matchEnabled, aiDifficulty);
+                        matchEnabled, aiDifficulty, *fullScreen);
         app.setTreeShadowMode(treeShadowMode);
         app.setRayQuality(rayQuality);
         app.setRenderScale(renderScale);

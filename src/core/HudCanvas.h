@@ -24,9 +24,10 @@ inline constexpr float small=1.35f, body=1.65f, heading=2.4f, large=3.9f;
 // Logical-pixel scale for a viewport: the canvas is vp/scale, which this
 // formula pins to at least 1000x700 for any real viewport (x-bound cases
 // give exactly 1000 wide, y-bound exactly 700 tall), so fixed layouts that
-// fit that box fit everywhere.
+// fit that box fit everywhere. It keeps growing with the window, so everything
+// takes up the same share of a 4K screen as of a small one.
 inline float canvasScale(glm::vec2 viewportPixels) {
-    return std::min({viewportPixels.x/1000.f,viewportPixels.y/700.f,1.5f});
+    return std::min(viewportPixels.x/1000.f,viewportPixels.y/700.f);
 }
 
 inline std::string fixed(float value, int decimals=0) {

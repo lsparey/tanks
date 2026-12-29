@@ -25,7 +25,25 @@ int main() {
     Particle split = whole;
     whole.update(.3f);
     for (int i = 0; i < 30; ++i) split.update(.01f);
-    require(glm::length(whole.position - split.position) < 1e-4f, "A particle's path does not depend on the frame rate");
+    require(glm::length(whole.position - split.position) < 2e-3f, "A particle's path hardly depends on the frame rate");
+
+    // Smoke goes the way the trees lean, gusting but never turning back.
+    float slowest = 1, fastest = 0;
+    for (int i = 0; i < 1280; ++i) {
+        const glm::vec2 wind = Wind::speed({i * .7f, -i * .3f}, i * .1f);
+        const float along = glm::dot(wind, glm::vec2(.8f, .6f));
+        slowest = std::min(slowest, along); fastest = std::max(fastest, along);
+    }
+    require(slowest > .05f && fastest < .7f && fastest > slowest * 2, "The breeze gusts without reversing");
+
+    // A shot at the trunk marks the near side of it; one through the leaves does not.
+    const glm::vec3 foot(10, 2, 0);
+    const auto onTrunk = trunkMark({8.9f, 3.2f, .05f}, {60, 0, 0}, foot, 1.2f);
+    require(onTrunk && onTrunk->position.x < 10 && onTrunk->position.x > 9.7f && std::abs(onTrunk->position.y - 3.2f) < 1e-4f,
+            "The mark is on the side the shell came from");
+    require(!trunkMark({9.1f, 3.2f, .7f}, {60, 0, 0}, foot, 1.2f), "A shot beside the trunk leaves no mark");
+    require(!trunkMark({10, 4.4f, 0}, {0, -60, 0}, foot, 1.2f), "Nor does one straight down");
+    require(!trunkMark({8.9f, 4.3f, 0}, {60, 20, 0}, foot, 1.2f), "Nor one over the top");
 
     // Every effect stays finite, visible and bounded throughout, then clears itself up.
     const Ground dry = groundAt(1, 0), turf = groundAt(0, .4f), wet = groundAt(0, 1);
@@ -113,11 +131,11 @@ int main() {
     for (float speed : {4.5f, 25.f, 45.f}) {
         Projectile shell;
         shell.position = shell.previousPosition = {0, 1, 0};
-        shell.velocity = {0, 0, speed};
+        shell.velocity = {0, 0, speed * Projectile::kPace};
         float last = shell.drawnPosition().z;
         require(last > .09f * speed, "A shell leaves with its flash");
         for (int i = 0; i < 120; ++i) {
-            shell.update(1.f / 60);
+            shell.update(1.f / 60 / Projectile::kPace);
             require(shell.drawnPosition().z > last, "A drawn shell always moves forwards");
             last = shell.drawnPosition().z;
         }

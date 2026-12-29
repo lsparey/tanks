@@ -71,13 +71,27 @@ int main() {
         require(!pad.step(Gamepad::Up), "Only the direction pushed");
     }
 
+    // Each trigger is its own button, and neither chatters around half way.
+    raw = {};
+    raw.connected = true;
+    pad.update(raw, kFrame);
+    raw.axes[4] = 1;
+    pad.update(raw, kFrame);
+    require(pad.pressed(Gamepad::Aim) && !pad.down(Gamepad::Fire), "The left trigger aims and does not fire");
+    raw.axes[4] = 0;
+    pad.update(raw, kFrame);
+    require(pad.down(Gamepad::Aim), "Easing the trigger keeps aiming");
+    raw.axes[4] = -1;
+    pad.update(raw, kFrame);
+    require(!pad.down(Gamepad::Aim), "Letting go stops aiming");
+
     // Unplugged with everything held: all of it lets go, and it is reported once.
     raw.axes = {1, 1, 1, 1, 1, 1};
     raw.buttons.fill(true);
     pad.update(raw, kFrame);
     raw.connected = false;
     pad.update(raw, kFrame);
-    require(pad.disconnected() && !pad.inUse() && !pad.down(Gamepad::Fire), "Unplugging releases everything");
+    require(pad.disconnected() && !pad.inUse() && !pad.down(Gamepad::Fire) && !pad.down(Gamepad::Aim), "Unplugging releases everything");
     pad.update(raw, kFrame);
     require(!pad.disconnected(), "Unplugging is reported once");
 

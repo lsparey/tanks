@@ -9,9 +9,15 @@
 // timeout. previousPosition is kept each frame so collision can be tested
 // against the swept segment, not just the new point (see CollisionSystem).
 struct Projectile {
-    // Gameplay-scaled gravity: at 25 units/s a level shot drops 0.15 units
+    // How fast shots play out. Muzzle speed goes up with this and gravity with its
+    // square, so every arc and range stays exactly as it was, only sooner.
+    static constexpr float kPace = 3.0f;
+    // Gameplay-scaled gravity: at 75 units/s a level shot drops 0.15 units
     // after 25 units of forward travel, and 0.6 after 50.
-    static constexpr float kGravity = 0.3f;
+    static constexpr float kGravity = 0.3f * kPace * kPace;
+    // Hits are looked for this often, however long the frame: a tank is only a
+    // couple of units across, and a shell can cover that in one slow frame.
+    static constexpr float kStep = 1.0f / (60.0f * kPace);
 
     glm::vec3 position;
     glm::vec3 previousPosition;
@@ -26,7 +32,7 @@ struct Projectile {
     // an extreme shot expiring mid-flight rather than visibly landing is an
     // accepted limitation, not a bug. In practice the map boundary ends
     // most long shots first (see Application::updateProjectilesAndCollisions).
-    static constexpr float kLifetime = 12.0f;
+    static constexpr float kLifetime = 12.0f / kPace;
     float lifetimeRemaining = kLifetime;
     bool alive = true;
     // Distance travelled since the last smoke-trail puff was dropped --
@@ -53,7 +59,7 @@ struct Projectile {
         const float age = kLifetime - lifetimeRemaining;
         const float speed = glm::length(velocity);
         if (speed < 0.001f) return position;
-        return position + velocity * ((0.1f + 0.8f / speed) * std::exp(-age / 0.4f));
+        return position + velocity * ((0.1f / kPace + 0.8f / speed) * std::exp(-age * kPace / 0.4f));
     }
 
     glm::mat4 worldMatrix() const {

@@ -15,6 +15,7 @@ public:
         A, B, X, Y, LeftBumper, RightBumper, View, Menu, Guide, LeftThumb, RightThumb,
         DpadUp, DpadRight, DpadDown, DpadLeft, RawButtonCount,
         Fire = RawButtonCount,  // the right trigger, once pulled past half way
+        Aim,                    // the left, likewise
         ButtonCount
     };
     enum Direction { Up, Down, Left, Right, DirectionCount };

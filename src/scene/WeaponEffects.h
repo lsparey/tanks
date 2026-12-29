@@ -2,9 +2,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <random>
 #include <vector>
 #include <glm/glm.hpp>
+
+#include "Wind.h"
 
 // Fire, smoke, dust and spray. Presentation only: nothing here feeds back into
 // recoil, damage or projectile physics. ParticlePass draws the particles.
@@ -17,8 +20,8 @@ template<class T> void addBounded(std::vector<T>& items, T item, size_t limit) {
     if (items.size() >= limit) items.erase(items.begin());
     items.push_back(item);
 }
-template<class T> void update(std::vector<T>& items, float dt) {
-    for (auto& item : items) item.update(dt);
+template<class T, class... More> void update(std::vector<T>& items, float dt, More... more) {
+    for (auto& item : items) item.update(dt, more...);
     std::erase_if(items, [](const auto& item) { return item.remaining <= 0; });
 }
 
@@ -39,9 +42,10 @@ struct Particle {
     float seed = 0;
     Look look = Look::Cloud;
 
-    void update(float dt) {
-        // Solved exactly, so the path does not depend on the frame rate.
-        const glm::vec3 drift(.32f, rise - gravity / drag, .1f);
+    void update(float dt, float windSeconds = 0) {
+        // Solved exactly for a steady breeze, so the path hardly depends on the frame rate.
+        const glm::vec2 wind = Wind::speed({position.x, position.z}, windSeconds);
+        const glm::vec3 drift(wind.x, rise - gravity / drag, wind.y);
         const float decay = std::exp(-drag * dt);
         position += drift * dt + (velocity - drift) * ((1 - decay) / drag);
         velocity = drift + (velocity - drift) * decay;
@@ -90,4 +94,12 @@ struct Scorch {
     // Stay readable for 33 seconds, then fade without a sudden disappearance.
     float opacity() const { return .78f * glm::smoothstep(0.0f,12.0f,remaining); }
 };
+
+// Where a shell has struck a trunk or a boulder: the surface is broken at the
+// middle and sooty round it. They stay until newer ones take their place.
+constexpr size_t kMaxHitMarks = 16;
+struct HitMark { glm::vec3 position{0}; float radius = .5f; };
+// Shells burst at the edge of a tree's crown. This is where one on this path
+// would have met the trunk, or nothing if it would have gone by.
+std::optional<HitMark> trunkMark(glm::vec3 burst, glm::vec3 flight, glm::vec3 foot, float treeScale);
 } // namespace WeaponEffects

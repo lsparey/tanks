@@ -58,4 +58,6 @@ layout(set = 0, binding = 0) uniform FrameUBO {
     vec4 wakeBounds[2];
     // Spheres round the tanks, crates and shells: what SolidReach leaves out.
     vec4 movingSolids[MAX_MOVING_SOLIDS];
+    // Where shells have struck trunks and boulders: xyz, radius. weaponEffects.y in use.
+    vec4 hitMarks[16];
 } frame;

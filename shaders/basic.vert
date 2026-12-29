@@ -60,8 +60,7 @@ void main() {
     mat4 model = pc.isInstanced > 0.5 ? instanceData.instances[gl_InstanceIndex].model : pc.model;
     // Previous-frame model matrix for the motion-vector buffer (see
     // basic.frag). Instanced draws carry their own previousModel (static
-    // placements pass the same matrix for both -- see RasterInstance.h for
-    // why gear/track batches currently do too). Each tank's non-instanced
+    // placements pass the same matrix for both). Each tank's non-instanced
     // hull/turret/barrel parts select one of FrameUBO's snapshotted
     // matrices via isDynamicObject, which Application encodes as
     // 1/2/3 = hull/turret/barrel for tank index 0 (the player) and 4/5/6

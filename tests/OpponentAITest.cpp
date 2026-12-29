@@ -104,7 +104,7 @@ int main() {
     // mirrors item 4's own landing-distance monotonicity tests. Elevation
     // 0 exactly reproduces the original level-shot algebra.
     {
-        constexpr float kDropHeight = 1.5f, kElevation = 0.0f, kGravity = 0.3f, kMinSpeed = 4.5f, kMaxSpeed = 45.0f;
+        constexpr float kDropHeight = 1.5f, kElevation = 0.0f, kGravity = Projectile::kGravity, kMinSpeed = 4.5f * Projectile::kPace, kMaxSpeed = 45.0f * Projectile::kPace;
         float previous = -1.0f;
         for (float distance : {5.0f, 20.0f, 50.0f, 90.0f, 140.0f}) {
             float power = OpponentAI::solvePowerForDistance(distance, kDropHeight, kElevation, kGravity, kMinSpeed, kMaxSpeed);
@@ -127,7 +127,7 @@ int main() {
     // the separate, expected min/max-power clamping tested above.
     {
         constexpr float kElevation = 0.0523599f;  // ~3 degrees, matches kAiElevationTarget
-        constexpr float kGravity = 0.3f, kMinSpeed = 4.5f, kMaxSpeed = 45.0f;
+        constexpr float kGravity = Projectile::kGravity, kMinSpeed = 4.5f * Projectile::kPace, kMaxSpeed = 45.0f * Projectile::kPace;
         auto checkLands = [&](float dropHeight, float distance) {
             float power = OpponentAI::solvePowerForDistance(distance, dropHeight, kElevation, kGravity, kMinSpeed, kMaxSpeed);
             float speed = kMinSpeed + power * (kMaxSpeed - kMinSpeed);
@@ -144,7 +144,7 @@ int main() {
     // elevation alone to ever reach clamps to maximum power rather than
     // computing a nonsensical (negative/NaN) required speed.
     {
-        float power = OpponentAI::solvePowerForDistance(5.0f, -100.0f, 0.0523599f, 0.3f, 4.5f, 45.0f);
+        float power = OpponentAI::solvePowerForDistance(5.0f, -100.0f, 0.0523599f, Projectile::kGravity, 4.5f, 45.0f);
         require(power == 1.0f, "An unreachably elevated target clamps to maximum power");
     }
 

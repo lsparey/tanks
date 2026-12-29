@@ -28,6 +28,7 @@ constexpr ControlLine kControls[] = {
     {"SPACE/CTRL", "FREE CAMERA UP / DOWN", true},
     {"MOUSE", "LOOK IN FREE CAMERA", true},
     {"H", "SHOW OR HIDE CONTROLS", false},
+    {"ALT+ENTER", "FULL SCREEN OR WINDOW", false},
     {"F3", "FRAME RATE AND DIAGNOSTICS", false},
     {"F12", "SCREENSHOT", false},
     {"N", "RESTART MATCH WHEN OVER", false},
@@ -38,6 +39,7 @@ constexpr ControlLine kXboxControls[] = {
     {"LEFT STICK", "DRIVE AND STEER", false},
     {"RIGHT STICK", "TURRET AND GUN", false},
     {"LB/RB", "SHOT POWER DOWN / UP", false},
+    {"LT", "HOLD TO AIM DOWN THE GUN", false},
     {"RT", "FIRE", false},
     {"X", "ARM HELD POWER-UP", false},
     {"Y", "CYCLE CAMERA", false},
@@ -51,6 +53,7 @@ constexpr ControlLine kPlayStationControls[] = {
     {"LEFT STICK", "DRIVE AND STEER", false},
     {"RIGHT STICK", "TURRET AND GUN", false},
     {"L1/R1", "SHOT POWER DOWN / UP", false},
+    {"L2", "HOLD TO AIM DOWN THE GUN", false},
     {"R2", "FIRE", false},
     {"SQUARE", "ARM HELD POWER-UP", false},
     {"TRIANGLE", "CYCLE CAMERA", false},
@@ -71,6 +74,7 @@ constexpr RootOption kRootOptions[] = {
 
 const char* graphicsLabel(GraphicsRow row) {
     switch (row) {
+        case GraphicsRow::Display: return "DISPLAY";
         case GraphicsRow::Resolution: return "RENDER RESOLUTION";
         case GraphicsRow::Shadows: return "SHADOWS";
         case GraphicsRow::TreeShadows: return "TREE SHADOWS";
@@ -87,6 +91,7 @@ const char* graphicsLabel(GraphicsRow row) {
 }
 const char* graphicsKey(GraphicsRow row) {
     switch (row) {
+        case GraphicsRow::Display: return "ALT+ENTER";
         case GraphicsRow::Resolution: return "";
         case GraphicsRow::Shadows: return "F5";
         case GraphicsRow::TreeShadows: return "F6";
@@ -104,6 +109,7 @@ const char* graphicsKey(GraphicsRow row) {
 std::string graphicsValue(GraphicsRow row, const Graphics& g) {
     auto onOff = [](bool v) { return std::string(v ? "ON" : "OFF"); };
     switch (row) {
+        case GraphicsRow::Display: return g.fullScreen ? "FULL SCREEN" : "WINDOW";
         case GraphicsRow::Resolution: return std::to_string(int(std::lround(g.renderScale * 100))) + "%";
         case GraphicsRow::Shadows: return onOff(g.shadows);
         case GraphicsRow::TreeShadows:

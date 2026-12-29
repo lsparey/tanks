@@ -43,4 +43,38 @@ int main() {
     // Two in step would double the sound; two separate engines add up to less.
     const float both = loudness(audio, {true, 1, 0}, {true, 1, 10});
     require(both > 1.1f * fast && both < 1.7f * fast, "Two engines sound like two");
+
+    // One-shots: each is heard, stays valid, and ends in silence.
+    using Surface = AudioEngine::Surface;
+    struct Heard { float left = 0, right = 0; int starts = -1; };
+    AudioEngine quiet(true);
+    auto listen = [&](auto play) {
+        play(quiet);
+        std::vector<float> samples(2 * 48000 * 5);
+        quiet.mix(samples.data(), 48000 * 5);
+        Heard heard;
+        for (int i = 0; i < 48000 * 5; ++i) {
+            const float left = samples[i * 2], right = samples[i * 2 + 1];
+            require(std::isfinite(left) && std::isfinite(right) && std::abs(left) <= 1 && std::abs(right) <= 1, "The mix is valid sound");
+            if (heard.starts < 0 && (left != 0 || right != 0)) heard.starts = i;
+            heard.left += left * left;
+            heard.right += right * right;
+        }
+        require(heard.starts >= 0 && heard.left > 1, "The sound is heard");
+        require(samples[samples.size() - 1] == 0, "The sound ends");
+        return heard;
+    };
+    listen([](AudioEngine& a) { a.playPickup(); });
+    listen([](AudioEngine& a) { a.playCrunch({}); });
+    listen([](AudioEngine& a) { a.playSplash({}); });
+    for (Surface surface : {Surface::Earth, Surface::Solid, Surface::Crate, Surface::Armour})
+        listen([=](AudioEngine& a) { a.playExplosion({}, surface, 1.5f); });
+    const Heard here = listen([](AudioEngine& a) { a.playShot({}); });
+    const Heard there = listen([](AudioEngine& a) { a.playShot({100, 0}); });
+    require(there.left < 0.1f * here.left, "A distant gun is quieter");
+    require(here.starts < 5 && std::abs(there.starts - 13994) < 50, "and arrives at the speed of sound");
+    const Heard aside = listen([](AudioEngine& a) { a.playShot({40, 1}); });
+    require(aside.right > 3 * aside.left && aside.left > 0, "A sound to the right is mostly in the right ear");
+    // More at once than there are voices for.
+    listen([](AudioEngine& a) { for (int i = 0; i < 40; ++i) a.playExplosion({float(i), 0}, Surface::Earth); });
 }

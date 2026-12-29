@@ -292,10 +292,11 @@ Application::Application(std::optional<ScreenshotRequest> screenshotRequest, boo
                          std::optional<uint32_t> worldSeed, std::string referenceView,
                          bool originalTankModel, bool animateTracks, bool weaponPreview,
                          bool valleyTerrain, uint32_t terrainAttempts, MacroTerrain::Landform landform, int terrainResolution, int refinementPasses, bool showTerrainMenu,
-                         bool matchEnabled, OpponentAI::Difficulty aiDifficulty)
+                         bool matchEnabled, OpponentAI::Difficulty aiDifficulty, bool fullScreen)
     : worldSeed_(worldSeed ? *worldSeed : std::random_device{}()),
       referenceView_(std::move(referenceView)), performanceReporting_(performanceReporting),
       screenshotRequest_(std::move(screenshotRequest)) {
+    startFullScreen_ = fullScreen;
     try {
         initialize(originalTankModel, animateTracks, weaponPreview, valleyTerrain, terrainAttempts, landform, terrainResolution, refinementPasses, showTerrainMenu, matchEnabled, aiDifficulty);
     } catch (...) {
@@ -1319,13 +1320,76 @@ void Application::cleanup() noexcept {
 void Application::initWindow() {
     if (!glfwInit()) throw std::runtime_error("GLFW initialization failed");
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
-    window_ = glfwCreateWindow(kWindowWidth, kWindowHeight, "tanks", nullptr, nullptr);
+    GLFWmonitor* screen = startFullScreen_ ? glfwGetPrimaryMonitor() : nullptr;
+    if (const GLFWvidmode* mode = screen ? glfwGetVideoMode(screen) : nullptr) {
+        // The desktop's own mode, so the screen does not flicker or rearrange.
+        glfwWindowHint(GLFW_RED_BITS, mode->redBits);
+        glfwWindowHint(GLFW_GREEN_BITS, mode->greenBits);
+        glfwWindowHint(GLFW_BLUE_BITS, mode->blueBits);
+        glfwWindowHint(GLFW_REFRESH_RATE, mode->refreshRate);
+        window_ = glfwCreateWindow(mode->width, mode->height, "tanks", screen, nullptr);
+    }
+    if (!window_) window_ = glfwCreateWindow(kWindowWidth, kWindowHeight, "tanks", nullptr, nullptr);
     if (!window_) {
         glfwTerminate();
         throw std::runtime_error("GLFW window creation failed");
     }
     glfwSetWindowUserPointer(window_, this);
     glfwSetFramebufferSizeCallback(window_, framebufferResizeCallback);
+    glfwSetKeyCallback(window_, keyCallback);
+    int width, height;
+    glfwGetFramebufferSize(window_, &width, &height);
+    std::cout << (glfwGetWindowMonitor(window_) ? "Full screen " : "Window ") << width << 'x' << height << " (Alt+Enter switches)\n";
+}
+
+void Application::keyCallback(GLFWwindow* window, int key, int, int action, int mods) {
+    if ((key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER) && action == GLFW_PRESS && (mods & GLFW_MOD_ALT))
+        static_cast<Application*>(glfwGetWindowUserPointer(window))->fullScreenRequested_ = true;
+}
+
+bool Application::altHeld() const {
+    return glfwGetKey(window_, GLFW_KEY_LEFT_ALT) == GLFW_PRESS || glfwGetKey(window_, GLFW_KEY_RIGHT_ALT) == GLFW_PRESS;
+}
+
+void Application::applyFullScreenRequest() {
+    if (!std::exchange(fullScreenRequested_, false)) return;
+    if (GLFWmonitor* screen = glfwGetWindowMonitor(window_)) {
+        glm::ivec4 place = windowedPlace_;
+        if (place.z <= 0) {
+            // Two thirds of the screen, in its middle.
+            const GLFWvidmode* mode = glfwGetVideoMode(screen);
+            int x, y;
+            glfwGetMonitorPos(screen, &x, &y);
+            place = {x + mode->width / 6, y + mode->height / 6, mode->width * 2 / 3, mode->height * 2 / 3};
+        }
+        glfwSetWindowMonitor(window_, nullptr, place.x, place.y, place.z, place.w, GLFW_DONT_CARE);
+        return;
+    }
+    glm::ivec4 at(0);
+    glfwGetWindowPos(window_, &at.x, &at.y);
+    glfwGetWindowSize(window_, &at.z, &at.w);
+    // The screen holding the middle of the window. Wayland does not say where a
+    // window is; the main screen will do.
+    GLFWmonitor* chosen = glfwGetPrimaryMonitor();
+    int count = 0;
+    GLFWmonitor** screens = glfwGetMonitors(&count);
+    for (int i = 0; i < count; ++i) {
+        const GLFWvidmode* mode = glfwGetVideoMode(screens[i]);
+        int x, y;
+        glfwGetMonitorPos(screens[i], &x, &y);
+        const glm::ivec2 middle(at.x + at.z / 2 - x, at.y + at.w / 2 - y);
+        if (mode && middle.x >= 0 && middle.y >= 0 && middle.x < mode->width && middle.y < mode->height) chosen = screens[i];
+    }
+    const GLFWvidmode* mode = chosen ? glfwGetVideoMode(chosen) : nullptr;
+    if (!mode) return;
+    // Some desktops take the title bar's height out of the size asked for, so going
+    // back and forth would shrink the window a little each time.
+    if (windowedPlace_.z > 0 && std::abs(at.z - windowedPlace_.z) < 64 && std::abs(at.w - windowedPlace_.w) < 64) {
+        at.z = windowedPlace_.z;
+        at.w = windowedPlace_.w;
+    }
+    windowedPlace_ = at;
+    glfwSetWindowMonitor(window_, chosen, 0, 0, mode->width, mode->height, mode->refreshRate);
 }
 
 void Application::framebufferResizeCallback(GLFWwindow* window, int /*width*/, int /*height*/) {
@@ -1395,6 +1459,7 @@ void Application::mainLoop() {
         performanceSample_ = {};
         performanceFrameValid_ = false;
         glfwPollEvents();
+        applyFullScreenRequest();
 
         const bool usingGamepad = inputDevice_ != InputDevice::Keyboard;
         updateGamepad(static_cast<float>(glfwGetTime() - lastFrameTime_));
@@ -1421,7 +1486,7 @@ void Application::mainLoop() {
         // already zeroed above while paused, so this naturally pauses too.
         if (postFireDriveWindow_ > 0.0f) postFireDriveWindow_ = std::max(0.0f, postFireDriveWindow_ - deltaTime);
         // Bound float phase precision without a discontinuity: every wind
-        // frequency (RasterInstance.h's treeWind, fundamental 2*pi/128) completes
+        // frequency (Wind.h's sway, fundamental 2*pi/128) completes
         // an integer number of cycles in 128 seconds, and therefore also in any
         // integer multiple of 128 -- so the wrap period itself can be widened
         // without touching wind sway at all. It has to be: shaders/basic.frag's
@@ -1431,7 +1496,7 @@ void Application::mainLoop() {
         // every wrap. 0.0045/0.0011 UV per second don't divide evenly into
         // 128 (0.576 and 0.141 tiles) at any usable precision; 50x128 = 6400
         // gives fine enough resolution to round to within 1% of the original
-        // tuned drift while landing exactly on 29 and 7 whole tiles -- see
+        // tuned drift while landing exactly on 24 and 18 whole tiles -- see
         // kCloudDrift's comment for the matching arithmetic. The extra
         // headroom this adds to windTime.x's magnitude (ULP near 6400s is
         // still under a millisecond) is far below what any wind frequency's
@@ -1507,13 +1572,22 @@ void Application::mainLoop() {
                 // 1v1 Match has no free camera: it would let a player scout
                 // the opponent's position (and break the turn-camera
                 // choreography), so C cycles hull <-> gun only there.
+                aimHeld_ = false;
                 switch (cameraMode_) {
-                    case CameraMode::HullFollow: cameraMode_ = CameraMode::TurretAim; break;
+                    case CameraMode::HullFollow: changeView(CameraMode::TurretAim); break;
                     case CameraMode::TurretAim:
-                        cameraMode_ = matchEnabled_ ? CameraMode::HullFollow : CameraMode::Free;
+                        changeView(matchEnabled_ ? CameraMode::HullFollow : CameraMode::Free);
                         break;
-                    case CameraMode::Free: cameraMode_ = CameraMode::HullFollow; break;
+                    case CameraMode::Free: changeView(CameraMode::HullFollow); break;
                 }
+            }
+            // Held, the left trigger looks down the gun; let go, it is back to driving.
+            if (gamepad_.pressed(Gamepad::Aim) && cameraMode_ == CameraMode::HullFollow) {
+                aimHeld_ = true;
+                changeView(CameraMode::TurretAim);
+            } else if (aimHeld_ && !gamepad_.down(Gamepad::Aim)) {
+                aimHeld_ = false;
+                changeView(CameraMode::HullFollow);
             }
             prevCameraToggleKeyDown_ = cameraToggleDown;
             if (cameraToggleDown || gamepad_.pressed(Gamepad::Y)) referenceView_.clear();
@@ -1548,6 +1622,21 @@ void Application::mainLoop() {
         if (weaponPreview_ && referenceView_ == "water") {
             if (frameCounter_ == 90 || frameCounter_ == 180) spawnWaterSplash(waterReferenceTarget_);
         }
+        // At the tree or boulder in view, to see the mark it leaves.
+        if (weaponPreview_ && frameCounter_ == 90 && (referenceView_ == "trees" || referenceView_ == "rocks")) {
+            auto shootAt = [&](const auto& things, float height, glm::vec3 from) {
+                if (things.empty()) return;
+                const auto& thing = *std::min_element(things.begin(), things.end(), [&](const auto& a, const auto& b) {
+                    return glm::distance(a.position, tank_->position()) < glm::distance(b.position, tank_->position());
+                });
+                Projectile shell;
+                shell.position = shell.previousPosition = thing.position + from * thing.scale + glm::vec3(0.0f, height * thing.scale, 0.0f);
+                shell.velocity = -glm::normalize(from) * 25.0f * Projectile::kPace;
+                projectiles_.push_back(shell);
+            };
+            if (referenceView_ == "trees") shootAt(trees_, 0.7f, {-3.0f, 0.0f, -5.0f});
+            else shootAt(rocks_, 0.4f, {1.8f, 1.6f, -2.3f});
+        }
         if (weaponPreview_ && frameCounter_ == 180) {
             glm::vec3 point = tank_->position() + tank_->forward()*3.8f;
             point.y = terrain_->heightAt(point.x,point.z);
@@ -1563,6 +1652,7 @@ void Application::mainLoop() {
             // driveTankWithAI already does the equivalent internally and
             // running both would double-spend fuel and could double-fire.
             if (!pauseMenuOpen_) driveTankWithAI(*tank_, *opponentTank_, CombatantId::Player, deltaTime);
+            else tank_->rememberPose();
         } else {
             // Whether the player's own tank may act *at all* right now --
             // covers turret/elevation/power/firing, not just driving.
@@ -1694,6 +1784,7 @@ void Application::mainLoop() {
         engineSound(AudioEngine::kOpponent, matchEnabled_ && hasOpponent_ ? opponentTank_.get() : nullptr, CombatantId::Opponent);
 
         if (!pauseMenuOpen_) driveTankWithAI(*opponentTank_, *tank_, CombatantId::Opponent, deltaTime);
+        else if (hasOpponent_) opponentTank_->rememberPose();
 
         updateProjectilesAndCollisions(deltaTime);
 
@@ -1776,6 +1867,11 @@ void Application::mainLoop() {
             glm::vec3 blendedFront = glm::normalize(glm::mix(blendFromFront_, rawDesiredFront, cameraBlend_));
             camera_.setPose(blendedEye, blendedFront);
             if (cameraBlend_ >= 1.0f) cameraTransitioning_ = false;
+        } else if (viewBlend_ < 1.0f && desiredCameraTarget == AwayCameraTarget::None && cameraMode_ != CameraMode::Free) {
+            constexpr float kViewBlendDuration = 0.18f;
+            viewBlend_ = std::min(1.0f, viewBlend_ + deltaTime / kViewBlendDuration);
+            const float t = glm::smoothstep(0.0f, 1.0f, viewBlend_);
+            camera_.setPose(glm::mix(blendFromEye_, rawDesiredEye, t), glm::normalize(glm::mix(blendFromFront_, rawDesiredFront, t)));
         }
 
         if (!referenceView_.empty()) applyReferenceCamera();
@@ -1821,6 +1917,16 @@ void Application::updateGamepad(float deltaTime) {
     if (typing || gamepad_.disconnected()) inputDevice_ = InputDevice::Keyboard;
 }
 
+void Application::changeView(CameraMode mode) {
+    // The free camera starts from wherever the view is, so only the others move.
+    if (mode != CameraMode::Free && awayCameraTarget_ == AwayCameraTarget::None && !cameraTransitioning_) {
+        blendFromEye_ = camera_.position();
+        blendFromFront_ = camera_.front();
+        viewBlend_ = 0.0f;
+    }
+    cameraMode_ = mode;
+}
+
 void Application::openPauseMenu() {
     pauseMenuOpen_ = true;
     pauseMenu_.page = PauseMenu::Page::Root;
@@ -1859,7 +1965,7 @@ void Application::updatePauseMenu() {
     for (size_t i = 0; i < buttons.size(); ++i) if (buttons[i].rect.contains(cursor)) pauseMenu_.hovered = int(i);
 
     bool up = glfwGetKey(window_, GLFW_KEY_UP) == GLFW_PRESS, down = glfwGetKey(window_, GLFW_KEY_DOWN) == GLFW_PRESS;
-    bool enter = glfwGetKey(window_, GLFW_KEY_ENTER) == GLFW_PRESS || glfwGetKey(window_, GLFW_KEY_KP_ENTER) == GLFW_PRESS;
+    bool enter = !altHeld() && (glfwGetKey(window_, GLFW_KEY_ENTER) == GLFW_PRESS || glfwGetKey(window_, GLFW_KEY_KP_ENTER) == GLFW_PRESS);
     bool mouse = glfwGetMouseButton(window_, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
     int count = int(buttons.size());
     if ((up && !prevMenuUpDown_) || gamepad_.step(Gamepad::Up)) pauseMenu_.focus = (pauseMenu_.focus + count - 1) % count;
@@ -1888,6 +1994,7 @@ void Application::activatePauseMenuItem(int item) {
         default: break;
     }
     switch (PauseMenu::GraphicsRow(item - PauseMenu::ItemGraphicsRow)) {
+        case PauseMenu::GraphicsRow::Display: fullScreenRequested_ = true; break;
         case PauseMenu::GraphicsRow::Resolution: {
             // Steps down through the offered scales, wrapping back to native.
             static constexpr float kScales[] = {1.0f, 0.85f, 0.75f, 0.67f, 0.5f};
@@ -1912,6 +2019,7 @@ void Application::activatePauseMenuItem(int item) {
 
 PauseMenu::Graphics Application::graphicsOptions() const {
     PauseMenu::Graphics g;
+    g.fullScreen = glfwGetWindowMonitor(window_) != nullptr;
     g.shadows = shadowsEnabled_;
     g.treeShadowMode = treeShadowMode_;
     g.rayQuality = rayQualityPreset_;
@@ -2000,7 +2108,7 @@ void Application::toggleSound() {
     // rather than assuming the flip took effect -- same as the terrain menu.
     audio_->setEnabled(!soundEnabled_);
     soundEnabled_ = audio_->enabled();
-    if (soundEnabled_) audio_->playShot();
+    if (soundEnabled_) audio_->playShot({});
 }
 
 void Application::reportPerformance() {
@@ -2916,6 +3024,7 @@ WeaponEffects::Ground Application::groundAt(glm::vec3 point) const {
 // A shell entering standing water: no fire, no scorch, no debris. The wave
 // and foam response lives in the water shader (see spawnWaterRipple below).
 void Application::spawnWaterSplash(glm::vec3 point) {
+    audio_->playSplash(heardFrom(point));
     WeaponEffects::splash(particles_, point, effectsRng_);
     // A sharp fast wave with a slower, longer-lived swell behind it -- the
     // shader renders each as a propagating ring of bent reflections with
@@ -2936,10 +3045,20 @@ void Application::spawnWaterRipple(glm::vec3 position, float initialRadius, floa
     WeaponEffects::addBounded(waterRipples_, ripple, kMaxWaterRipples);
 }
 
-void Application::spawnExplosion(glm::vec3 position, WeaponEffects::Burst burst, WeaponEffects::Charge charge) {
+AudioEngine::Place Application::heardFrom(glm::vec3 position) const {
+    const glm::vec3 to = position - camera_.position();
+    const float distance = glm::length(to);
+    const glm::vec3 right = glm::normalize(glm::cross(camera_.front(), glm::vec3(0, 1, 0)) + glm::vec3(1e-5f, 0, 0));
+    // Something close by is all around rather than to one side.
+    return {distance, glm::dot(to, right) / std::max(distance, 5.0f)};
+}
+
+void Application::spawnExplosion(glm::vec3 position, WeaponEffects::Burst burst, WeaponEffects::Charge charge, bool onArmour) {
     // Every explosion in the game (shell impacts, crushed crates, previews)
     // funnels through here, so this one call covers them all.
-    audio_->playExplosion(glm::distance(position, camera_.position()), charge.reach);
+    using Surface = AudioEngine::Surface;
+    audio_->playExplosion(heardFrom(position), onArmour ? Surface::Armour : burst == WeaponEffects::Burst::Ground ? Surface::Earth
+                          : burst == WeaponEffects::Burst::Crate ? Surface::Crate : Surface::Solid, charge.reach);
 
     // Lights nearby ground and smoke, unshadowed (see DynamicLight.h), for about
     // as long as the fire lasts.
@@ -2972,7 +3091,7 @@ void Application::spawnExplosion(glm::vec3 position, WeaponEffects::Burst burst,
 }
 
 void Application::collapseBox(const Box& box, const Tank& tank) {
-    audio_->playCrunch(glm::distance(box.position, camera_.position()));
+    audio_->playCrunch(heardFrom(box.position));
     const glm::vec3 towards = tank.forward() * (tank.signedSpeed() < 0.0f ? -1.0f : 1.0f);
     const int material = static_cast<int>(matchEnabled_ ? static_cast<size_t>(box.powerUp) : kPlainCrateMaterial);
     WeaponEffects::addBounded(collapses_, CrateCollapse(box.worldMatrix(), material, towards, effectsRng_), size_t(6));
@@ -3022,6 +3141,7 @@ void Application::updateWakes(float deltaTime) {
 
 void Application::collectBox(Box& box, CombatantId collector) {
     matchState_.collectPowerUp(collector, box.powerUp);
+    if (collector == CombatantId::Player) audio_->playPickup();
 
     // Top up: same crate, relocated to a fresh valid spot with a fresh
     // power-up (and so a fresh icon) -- immediately collectible again,
@@ -3941,7 +4061,7 @@ void Application::fireProjectile(Tank& firingTank, CombatantId firer) {
                            matchState_.phase() == Phase::Turn;
     if (feedsMatchState) matchState_.consumeArmedPowerUp();
 
-    audio_->playShot();
+    audio_->playShot(heardFrom(firingTank.muzzleWorldPosition()));
 
     // Shot dispersion (see MatchState::dispersionDegrees) -- zero outside
     // --match, so free play's exact aim (and existing --weapon-preview
@@ -4044,14 +4164,21 @@ std::optional<Application::ShellImpact> Application::findShellImpact(
         float t = 0.0f;
         if (CollisionSystem::segmentIntersectsSphere(shell.previousPosition, shell.position,
                                                        canopyCenter, 1.1f * tree.scale, &t))
-            return ShellImpact{ShellImpact::Kind::Tree, glm::mix(shell.previousPosition, shell.position, t)};
+        {
+            const glm::vec3 point = glm::mix(shell.previousPosition, shell.position, t);
+            return ShellImpact{ShellImpact::Kind::Tree, point, 0,
+                               WeaponEffects::trunkMark(point, shell.velocity, tree.position, tree.scale)};
+        }
     }
     for (const auto& rock : rocks) {
         glm::vec3 rockCenter = rock.position + glm::vec3(0.0f, 0.4f * rock.scale, 0.0f);
         float t = 0.0f;
         if (CollisionSystem::segmentIntersectsSphere(shell.previousPosition, shell.position,
                                                        rockCenter, 0.85f * rock.scale, &t))
-            return ShellImpact{ShellImpact::Kind::Rock, glm::mix(shell.previousPosition, shell.position, t)};
+        {
+            const glm::vec3 point = glm::mix(shell.previousPosition, shell.position, t);
+            return ShellImpact{ShellImpact::Kind::Rock, point, 0, WeaponEffects::HitMark{point, 0.45f + 0.15f * rock.scale}};
+        }
     }
 
     // Standing water before terrain: a shell dropping into a lake or
@@ -4187,11 +4314,8 @@ Application::SimulatedShot Application::simulateShot(glm::vec3 muzzle, glm::vec3
     Projectile shell;
     shell.position = shell.previousPosition = muzzle;
     shell.velocity = velocity;
-    // The live shells step at the frame's deltaTime; a fixed 60 Hz step is
-    // what every automated run (and a typical interactive frame) uses.
-    constexpr float kStep = 1.0f / 60.0f;
     while (shell.alive) {
-        shell.update(kStep);
+        shell.update(Projectile::kStep);
         if (std::abs(shell.position.x) > boundaryHalfExtent_ || std::abs(shell.position.z) > boundaryHalfExtent_) break;
         auto impact = findShellImpact(shell, trees, rocks);
         if (!impact) continue;
@@ -4351,10 +4475,10 @@ void Application::updateProjectilesAndCollisions(float deltaTime) {
     // trail's density on screen doesn't depend on framerate and doesn't
     // drop a puff every single frame at 25 units/sec.
     constexpr float kTrailSpacing = 0.5f;
-    for (auto& shell : projectiles_) {
-        if (!shell.alive) continue;
+    const int steps = std::max(1, int(std::ceil(deltaTime / Projectile::kStep - 0.01f)));
+    for (auto& shell : projectiles_) for (int step = 0; step < steps && shell.alive; ++step) {
         glm::vec3 prePosition = shell.position;
-        shell.update(deltaTime);
+        shell.update(deltaTime / steps);
         // Past the orange boundary there is nothing left to hit, so the shot
         // is over the moment it crosses -- otherwise an off-map shell would
         // keep the turn in Resolving for up to its whole 12 s lifetime.
@@ -4383,9 +4507,9 @@ void Application::updateProjectilesAndCollisions(float deltaTime) {
             const auto& firer = matchState_.combatant(matchState_.activeCombatant());
             charge = {firer.splashRadiusMultiplier, firer.damageMultiplier > 1.0f};
         }
-        auto triggerHit = [&](glm::vec3 hitPoint, WeaponEffects::Burst burst) {
+        auto triggerHit = [&](glm::vec3 hitPoint, WeaponEffects::Burst burst, bool onArmour = false) {
             shell.alive = false;
-            spawnExplosion(hitPoint, burst, charge);
+            spawnExplosion(hitPoint, burst, charge, onArmour);
             if (matchEnabled_) {
                 glm::vec2 hitXZ(hitPoint.x, hitPoint.z);
                 // Only one shot can ever be pending resolution at a time
@@ -4428,7 +4552,11 @@ void Application::updateProjectilesAndCollisions(float deltaTime) {
                 spawnGroundScorch(impact->point, charge.reach);
                 break;
             default:
-                triggerHit(impact->point, WeaponEffects::Burst::Hard);
+                triggerHit(impact->point, WeaponEffects::Burst::Hard, impact->kind == ShellImpact::Kind::Tank);
+                if (impact->mark) {
+                    impact->mark->radius *= charge.reach;
+                    WeaponEffects::addBounded(hitMarks_, *impact->mark, WeaponEffects::kMaxHitMarks);
+                }
                 break;
             }
         }
@@ -4486,7 +4614,7 @@ void Application::updateProjectilesAndCollisions(float deltaTime) {
     updateWakes(deltaTime);
     for (auto& collapse : collapses_) collapse.update(deltaTime);
     std::erase_if(collapses_, [](const CrateCollapse& c) { return c.finished(); });
-    WeaponEffects::update(particles_,deltaTime);
+    WeaponEffects::update(particles_, deltaTime, static_cast<float>(windTime_));
     for (auto& particle : particles_) {
         const float ground = terrain_->heightAt(particle.position.x, particle.position.z);
         // Smoke rolls over rising ground; what was thrown up lands and is gone.
@@ -4668,6 +4796,9 @@ void Application::drawFrame() {
     // something smooth.
     ubo.cameraPos = glm::vec4(camera_.position(), static_cast<float>(frameCounter_ % 1024));
     static_assert(WeaponEffects::kMaxScorches == 16); // shader/FrameUBO capacity
+    static_assert(WeaponEffects::kMaxHitMarks == 16);
+    ubo.weaponEffects.y = static_cast<float>(hitMarks_.size());
+    for (size_t i = 0; i < hitMarks_.size(); ++i) ubo.hitMarks[i] = glm::vec4(hitMarks_[i].position, hitMarks_[i].radius);
     ubo.weaponEffects.x = static_cast<float>(scorches_.size());
     for (size_t i=0; i<scorches_.size(); ++i) {
         ubo.scorchPositionRadius[i] = glm::vec4(scorches_[i].position,scorches_[i].radius);
@@ -4944,11 +5075,7 @@ void Application::drawFrame() {
                     // previousModel = value (not the struct's identity
                     // default) matters here even for static rocks/crates --
                     // otherwise their motion-vector reprojection would jump
-                    // from the world origin every frame. Gear/track-shoe
-                    // batches get the same treatment for now (documented
-                    // limitation: their real per-frame rotation isn't
-                    // snapshotted yet, so this reads as "didn't move" rather
-                    // than wrongly "teleported from the origin").
+                    // from the world origin every frame.
                     rasterInstances.push_back(wind ? windInstance(value,ubo.windTime.x,ubo.windTime.y)
                                                    : RasterInstance{value, value});
             }
@@ -4963,12 +5090,20 @@ void Application::drawFrame() {
     std::vector<InstanceBatch> weedBatches = appendGroups(weedGroups, true);
     std::vector<InstanceBatch> hedgeBatches = appendGroups(hedgeGroups, true);
     performanceSample_.visibleProps = static_cast<double>(rasterInstances.size());
-    auto gearBatches = appendGroups(tank_->gearTransforms());
+    // Wheels and track shoes also carry where they were, or they smear as they turn.
+    auto movingGear = [](const Tank& tank) {
+        const auto now = tank.gearTransforms(), before = tank.prevGearTransforms();
+        std::vector<std::vector<RasterInstance>> groups(now.size());
+        for (size_t i = 0; i < now.size(); ++i)
+            for (size_t j = 0; j < now[i].size(); ++j) groups[i].push_back({now[i][j], before[i][j]});
+        return groups;
+    };
+    auto gearBatches = appendGroups(movingGear(*tank_));
     // hasOpponent_ is false whenever opponentTank_ was never placed (see
     // initialize()) -- skip it rather than draw a second tank sitting at
     // whatever default pose an unplaced Tank happens to have.
     std::vector<InstanceBatch> opponentGearBatches;
-    if (hasOpponent_) opponentGearBatches = appendGroups(opponentTank_->gearTransforms());
+    if (hasOpponent_) opponentGearBatches = appendGroups(movingGear(*opponentTank_));
 
     // The running gear is drawn from baked instances, so a wreck's pose goes into
     // those; drawTankParts applies it to the rest.
@@ -5879,7 +6014,8 @@ void Application::drawFrame() {
         hudState.rangeMeters = laser.distance;
         hudState.rangeOnTarget = laser.onTarget;
         hudState.focalLength = unjitteredProj[1][1];
-        hudState.stadiaLength = tank_->hullLength();
+        hudState.gunLowest = Tank::kMinimumGunElevation;
+        hudState.gunHighest = Tank::kMaximumGunElevation;
     }
     if (matchEnabled_) hudState.opponent = opponentSighting_.known();
     hudState.device = inputDevice_;
@@ -5947,7 +6083,7 @@ void Application::drawFrame() {
         // point is already covered precisely by tests/ProjectileTest.cpp.
         if (player.armedPowerUp == PowerUpType::AimAssist) {
             constexpr int kTrajectorySamples = 12;
-            constexpr float kTrajectoryStep = 0.15f;
+            constexpr float kTrajectoryStep = 0.15f / Projectile::kPace;
             glm::vec3 point = tank_->muzzleWorldPosition();
             glm::vec3 velocity = tank_->aimDirection() * tank_->shotSpeed();
             trajectoryPoints.reserve(kTrajectorySamples);
