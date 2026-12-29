@@ -51,6 +51,7 @@ int main(int argc, char** argv) {
         bool animateTracks = true;
         bool weaponPreview = false;
         bool matchEnabled = false;
+        bool twoPlayer = false;
         bool matchPreview = false;
         int matchTrial = 0;
         std::optional<OpponentAI::Difficulty> playerDifficulty;
@@ -117,6 +118,7 @@ int main(int argc, char** argv) {
             if (std::strcmp(argv[i], "--static-tracks") == 0) animateTracks = false;
             if (std::strcmp(argv[i], "--weapon-preview") == 0) weaponPreview = true;
             if (std::strcmp(argv[i], "--match") == 0) matchEnabled = true;
+            if (std::strcmp(argv[i], "--two-player") == 0) twoPlayer = matchEnabled = true;
             // Deterministic full-match check, in the style of
             // --weapon-preview/--drive-preview: both tanks are AI-driven
             // with a fixed timestep. Inherently needs the rules engine.
@@ -238,6 +240,7 @@ int main(int argc, char** argv) {
         app.setShadowPreview(shadowPreview,freezeWind);
         app.setDrivePreview(drivePreview);
         app.setMatchPreview(matchPreview);
+        if (twoPlayer && !showTerrainMenu) app.playTwoPlayer();
         app.setMatchTrial(matchTrial, playerDifficulty.value_or(aiDifficulty));
         if (treeLodMode) app.setTreeLodMode(*treeLodMode);
         if (treeLodBenchmark) app.beginTreeLodBenchmark();

@@ -18,7 +18,7 @@ struct Rect {
 };
 // Controls in keyboard-focus order.
 enum Item {
-    ItemOriginal, ItemAdvanced, ItemLandform, ItemSeed, ItemRandom, ItemFreeroam, ItemMatch,
+    ItemOriginal, ItemAdvanced, ItemLandform, ItemSeed, ItemRandom, ItemFreeroam, ItemMatch, ItemTwoPlayer,
     ItemEasy, ItemMedium, ItemHard, ItemStart, ItemQuit, ItemCount
 };
 const std::array<Rect, ItemCount>& controls();
@@ -29,7 +29,8 @@ int neighbour(int item, int direction);
 int beside(int item, int direction);
 
 struct State {
-    bool advanced = false, match = true;
+    bool advanced = false;
+    int game = ItemMatch;  // or ItemFreeroam or ItemTwoPlayer
     int landform = 0, difficulty = 1;  // indices into Application's own lists
     std::string seed;
     bool seedSelected = false, seedValid = true;

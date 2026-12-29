@@ -408,12 +408,14 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     // silently overwrite the other (see matchEnabled_'s own comment for why
     // this used to be a footgun).
     matchEnabled_ = matchEnabled;
+    twoPlayer_ = twoPlayer_ && matchEnabled_;
+    if (twoPlayer_) handOver_.start(firstMover_);
     aiDifficulty_ = {aiDifficulty, aiDifficulty};
     std::cout << "World seed: " << worldSeed_ << '\n';
     using Stage = LoadingScreen::Stage;
     std::string summary = valleyTerrain ? "ADVANCED TERRAIN - " : "ORIGINAL TERRAIN - ";
     if (valleyTerrain) summary += std::string(MacroTerrain::landformName(landform)) + " - ";
-    summary += "SEED " + std::to_string(worldSeed_) + (matchEnabled ? " - 1V1 MATCH" : " - FREEROAM");
+    summary += "SEED " + std::to_string(worldSeed_) + (!matchEnabled ? " - FREEROAM" : twoPlayer_ ? " - TWO PLAYERS" : " - 1V1 MATCH");
     std::transform(summary.begin(), summary.end(), summary.begin(),
                    [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
     loadingScreen_.start(valleyTerrain, summary);
@@ -1505,6 +1507,7 @@ void Application::mainLoop() {
             windTime_ = std::fmod(windTime_ + static_cast<double>(deltaTime), kWindTimeWrapPeriod);
 
         input_->update();
+        const bool wasPaused = pauseMenuOpen_;
         if (pauseMenuOpen_) updatePauseMenu();
 
         if (!treeLodBenchmark_ && !pauseMenuOpen_) {
@@ -1625,9 +1628,12 @@ void Application::mainLoop() {
             // below is entirely skipped, not just its inputs zeroed, since
             // driveTankWithAI already does the equivalent internally and
             // running both would double-spend fuel and could double-fire.
-            if (!pauseMenuOpen_) driveTankWithAI(*tank_, *opponentTank_, CombatantId::Player, deltaTime);
-            else tank_->rememberPose();
+            if (pauseMenuOpen_) tank_->rememberPose();
+            else if (twoPlayer_ && handOver_.stage != HandOver::Stage::Playing) letRest(*tank_, deltaTime);
+            else driveTankWithAI(*tank_, *opponentTank_, CombatantId::Player, deltaTime);
         } else {
+            const CombatantId mover = viewer();
+            Tank& tank = viewersTank();
             // Whether the player's own tank may act *at all* right now --
             // covers turret/elevation/power/firing, not just driving.
             // Always true in free play. In a match it additionally requires
@@ -1639,12 +1645,12 @@ void Application::mainLoop() {
             // now that the turn is actually rendered instead of
             // instantaneous.
             bool playerTurnActive = !matchEnabled_ ||
-                (!cameraTransitioning_ && matchState_.activeCombatant() == CombatantId::Player &&
+                (!cameraTransitioning_ && !handOver_.covered() && matchState_.activeCombatant() == mover &&
                  !matchState_.isGameOver());
             if (!treeLodBenchmark_) {
             // Standing-water depth at the hull centre -- wading drag inside
             // Tank::update, wake placement in updateTrackMarks.
-            glm::vec3 hullPosition = tank_->position();
+            glm::vec3 hullPosition = tank.position();
             float wadeDepth = 0.0f;
             if (auto level = waterLevelAt(hullPosition.x, hullPosition.z)) {
                 wadeDepth = std::max(
@@ -1660,13 +1666,13 @@ void Application::mainLoop() {
                 (!matchEnabled_ ||
                  ((matchState_.phase() == Phase::Turn ||
                    (matchState_.phase() == Phase::Resolving && postFireDriveWindow_ > 0.0f)) &&
-                  matchState_.combatant(CombatantId::Player).fuelRemaining > 0.0f));
+                  matchState_.combatant(mover).fuelRemaining > 0.0f));
             // The opponent is a moving obstacle once item 7 gives it real
             // driving -- appended fresh each frame (unlike the static
             // trees/rocks in obstacles_) rather than folded into it.
             std::vector<CollisionSystem::CircleObstacle> playerObstacles = obstacles_;
             if (hasOpponent_) {
-                playerObstacles.push_back({{opponentTank_->position().x, opponentTank_->position().z},
+                playerObstacles.push_back({{tankOf(other()).position().x, tankOf(other()).position().z},
                                             opponentFootprintRadius_});
             }
             Tank::Controls playerControls = Tank::Controls::fromInput(*input_, driveEnabled);
@@ -1677,16 +1683,17 @@ void Application::mainLoop() {
             // The sticks fly the free camera while it is in use; the keyboard
             // has keys enough for both.
             if (cameraMode_ != CameraMode::Free) playerControls.addGamepad(gamepad_, driveEnabled, playerTurnActive);
-            playerControls.turn = hullTurn(playerControls.throttle, playerControls.turn, tank_->signedSpeed());
-            tank_->update(playerControls, deltaTime, *terrain_,
+            playerControls.turn = hullTurn(playerControls.throttle, playerControls.turn, tank.signedSpeed());
+            tank.update(playerControls, deltaTime, *terrain_,
                           playerObstacles, boundaryHalfExtent_, wadeDepth);
         }
 
         if (matchEnabled_) {
-            bool wasOutOfFuel = matchState_.combatant(CombatantId::Player).fuelRemaining <= 0.0f;
-            matchState_.spendFuel(MatchState::movementFuelCost(
-                tank_->signedSpeed(), tank_->angularSpeed(), deltaTime));
-            if (!wasOutOfFuel && matchState_.combatant(CombatantId::Player).fuelRemaining <= 0.0f)
+            bool wasOutOfFuel = matchState_.combatant(mover).fuelRemaining <= 0.0f;
+            // Rolling to a stop in the other's turn is not at their expense.
+            if (matchState_.activeCombatant() == mover)
+                matchState_.spendFuel(MatchState::movementFuelCost(tank.signedSpeed(), tank.angularSpeed(), deltaTime));
+            if (!wasOutOfFuel && matchState_.combatant(mover).fuelRemaining <= 0.0f)
                 std::cout << "Fuel exhausted -- firing still available\n";
 
             // Cycle which held power-up is armed for the next shot (see
@@ -1695,11 +1702,11 @@ void Application::mainLoop() {
             // they apply immediately on collection (see
             // MatchState::collectPowerUp).
             bool armKeyDown = glfwGetKey(window_, GLFW_KEY_V) == GLFW_PRESS;
-            if (((armKeyDown && !prevArmPowerUpKeyDown_) || gamepad_.pressed(Gamepad::X)) && !pauseMenuOpen_) {
+            if (((armKeyDown && !prevArmPowerUpKeyDown_) || gamepad_.pressed(Gamepad::X)) && playerTurnActive && !pauseMenuOpen_) {
                 static constexpr std::array<PowerUpType, 3> kArmableTypes = {
                     PowerUpType::IncreasedDamage, PowerUpType::LargerSplash, PowerUpType::AimAssist,
                 };
-                const auto& player = matchState_.combatant(CombatantId::Player);
+                const auto& player = matchState_.combatant(mover);
                 size_t startIndex = 0;
                 if (player.armedPowerUp) {
                     for (size_t i = 0; i < kArmableTypes.size(); ++i)
@@ -1726,7 +1733,7 @@ void Application::mainLoop() {
         // change). Only excluded during Resolving (a shell of yours is
         // already in flight) or when it's not your turn at all.
         bool fireEnabled = playerTurnActive && !pauseMenuOpen_ && (!matchEnabled_ || matchState_.phase() == Phase::Turn);
-        if (fireDown && !prevFireDown_ && fireEnabled) fireProjectile(*tank_, CombatantId::Player);
+        if (fireDown && !prevFireDown_ && fireEnabled) fireProjectile(tank, mover);
         prevFireDown_ = fireDown;
         }
 
@@ -1749,7 +1756,7 @@ void Application::mainLoop() {
             const bool running = tank && (!matchEnabled_ || matchState_.combatant(id).alive);
             float intensity = 0.0f;
             // The opponent stands frozen at speed while the pause menu is open.
-            if (running && !(pauseMenuOpen_ && id == CombatantId::Opponent))
+            if (running && !(pauseMenuOpen_ && id != viewer()))
                 intensity = std::max(glm::smoothstep(0.15f, 5.5f, std::abs(tank->signedSpeed())),
                                      glm::clamp(tank->angularSpeed() / 0.9f, 0.0f, 1.0f));
             audio_->updateEngineSound(engine, running, intensity,
@@ -1758,8 +1765,14 @@ void Application::mainLoop() {
         engineSound(AudioEngine::kPlayer, tank_.get(), CombatantId::Player);
         engineSound(AudioEngine::kOpponent, matchEnabled_ && hasOpponent_ ? opponentTank_.get() : nullptr, CombatantId::Opponent);
 
-        if (!pauseMenuOpen_) driveTankWithAI(*opponentTank_, *tank_, CombatantId::Opponent, deltaTime);
-        else if (hasOpponent_) opponentTank_->rememberPose();
+        // The other tank: the computer's, or resting until its player's turn.
+        if (hasOpponent_) {
+            const CombatantId second = matchPreview_ ? CombatantId::Opponent : other();
+            const bool handingOver = twoPlayer_ && handOver_.stage != HandOver::Stage::Playing;
+            if (pauseMenuOpen_) tankOf(second).rememberPose();
+            else if (handingOver || !computerDrives(second)) letRest(tankOf(second), deltaTime);
+            else driveTankWithAI(tankOf(second), *tank_, second, deltaTime);
+        }
 
         updateProjectilesAndCollisions(deltaTime);
 
@@ -1767,6 +1780,7 @@ void Application::mainLoop() {
 
         updateSightings(deltaTime);
         lastHit_.age += deltaTime;
+        updateHandOver(wasPaused, deltaTime);
 
         // Turn camera: during the opponent's turn, override cameraMode_'s
         // own view to follow the opponent tank, then its fired shell, and
@@ -1776,7 +1790,7 @@ void Application::mainLoop() {
         // true, so "control never changes hands while the camera is moving"
         // holds regardless of which direction the blend is running.
         AwayCameraTarget desiredCameraTarget = AwayCameraTarget::None;
-        if (matchEnabled_ && hasOpponent_ && !matchState_.isGameOver() &&
+        if (matchEnabled_ && hasOpponent_ && !twoPlayer_ && !matchState_.isGameOver() &&
             matchState_.activeCombatant() == CombatantId::Opponent) {
             // The opponent is watched only while the player's tank can see it, or watching
             // would give away where it hides. A moment behind a tree does not count.
@@ -1826,10 +1840,10 @@ void Application::mainLoop() {
             case AwayCameraTarget::None:
                 switch (cameraMode_) {
                     case CameraMode::HullFollow:
-                        followTank(*tank_, false, deltaTime);
+                        followTank(viewersTank(), false, deltaTime);
                         break;
                     case CameraMode::TurretAim:
-                        followTank(*tank_, true, deltaTime);
+                        followTank(viewersTank(), true, deltaTime);
                         break;
                     case CameraMode::Free:
                         if (!cameraTransitioning_ && !pauseMenuOpen_) camera_.update(*input_, gamepad_, deltaTime);
@@ -3196,9 +3210,9 @@ void Application::updateWakes(float deltaTime) {
 
 void Application::collectBox(Box& box, CombatantId collector) {
     matchState_.collectPowerUp(collector, box.powerUp);
-    if (collector == CombatantId::Player) {
+    if (collector == viewer()) {
         audio_->playPickup();
-        collected_ = Collected{box.powerUp, box.position - tank_->position()};
+        collected_ = Collected{box.powerUp, box.position - viewersTank().position()};
     }
 
     // Top up: same crate, relocated to a fresh valid spot with a fresh
@@ -3237,23 +3251,15 @@ void Application::updateTrackMarks(float deltaTime) {
     Hedgerows::update(hedges_, deltaTime);
     constexpr float kTrackMarkSpacing = 0.34f;
     constexpr float kDustSpacing = 0.72f;
-    constexpr size_t kMaxTrackMarks = 256;
-    const glm::vec3 contactPositions[] = {
-        tank_->leftTrackGroundPosition(),
-        tank_->rightTrackGroundPosition(),
-    };
-    const float contactSpeeds[] = {
-        tank_->leftTrackGroundSpeed(),
-        tank_->rightTrackGroundSpeed(),
-    };
-    const float contactAmounts[] = {
-        tank_->leftTrackContactAmount(),
-        tank_->rightTrackContactAmount(),
-    };
-
-    for (size_t trackIndex = 0; trackIndex < trackTrails_.size(); ++trackIndex) {
-        TrackTrailState& trail = trackTrails_[trackIndex];
-        glm::vec3 current = contactPositions[trackIndex];
+    constexpr size_t kMaxTrackMarks = 512;
+    // Both tanks leave tracks, so either can be followed.
+    for (size_t trailIndex = 0; trailIndex < trackTrails_.size(); ++trailIndex) {
+        if (trailIndex >= 2 && !hasOpponent_) break;
+        const Tank& tank = tankOf(trailIndex < 2 ? CombatantId::Player : CombatantId::Opponent);
+        const size_t trackIndex = trailIndex % 2;
+        const bool left = trackIndex == 0;
+        TrackTrailState& trail = trackTrails_[trailIndex];
+        glm::vec3 current = left ? tank.leftTrackGroundPosition() : tank.rightTrackGroundPosition();
         current.y = terrain_->heightAt(current.x, current.z);
         if (!trail.initialized) {
             trail.previousPosition = current;
@@ -3265,13 +3271,13 @@ void Application::updateTrackMarks(float deltaTime) {
         float segmentLength = glm::length(segment);
         if (segmentLength < 1e-5f) continue;
         glm::vec3 travelDirection = segment / segmentLength;
-        float trackSpeed = contactSpeeds[trackIndex];
-        float contactAmount = contactAmounts[trackIndex];
+        float trackSpeed = left ? tank.leftTrackGroundSpeed() : tank.rightTrackGroundSpeed();
+        float contactAmount = left ? tank.leftTrackContactAmount() : tank.rightTrackContactAmount();
         float speedAmount = glm::smoothstep(0.25f, 6.0f, trackSpeed);
         float accelerationAmount =
-            glm::clamp(std::abs(tank_->longitudinalAcceleration()) / 8.0f, 0.0f, 1.0f);
-        float slipAmount = glm::clamp(tank_->lateralSlipSpeed() / 1.25f, 0.0f, 1.0f);
-        float turnAmount = glm::clamp(tank_->angularSpeed() / 1.0f, 0.0f, 1.0f);
+            glm::clamp(std::abs(tank.longitudinalAcceleration()) / 8.0f, 0.0f, 1.0f);
+        float slipAmount = glm::clamp(tank.lateralSlipSpeed() / 1.25f, 0.0f, 1.0f);
+        float turnAmount = glm::clamp(tank.angularSpeed() / 1.0f, 0.0f, 1.0f);
         float markIntensity = glm::clamp(0.55f + speedAmount * 0.12f +
                                              accelerationAmount * 0.18f + slipAmount * 0.12f +
                                              turnAmount * 0.12f,
@@ -3301,13 +3307,13 @@ void Application::updateTrackMarks(float deltaTime) {
                 return;
             glm::vec3 normal = terrain_->normalAt(point.x, point.z);
             glm::vec3 tangent = travelDirection - normal * glm::dot(travelDirection, normal);
-            if (glm::length(tangent) < 1e-5f) tangent = tank_->forward();
+            if (glm::length(tangent) < 1e-5f) tangent = tank.forward();
 
             TrackMark mark;
             mark.position = point + normal * 0.05f;
             mark.up = normal;
             mark.forward = glm::normalize(tangent);
-            mark.width = tank_->trackWidth();
+            mark.width = tank.trackWidth();
             mark.length = 0.9f;
             mark.intensity = markIntensity * contactAmount;
             trackMarks_.push_back(mark);
@@ -3317,7 +3323,7 @@ void Application::updateTrackMarks(float deltaTime) {
             glm::vec3 point = glm::mix(trail.previousPosition, current, t);
             glm::vec3 normal = terrain_->normalAt(point.x, point.z);
             glm::vec3 tangent = travelDirection - normal * glm::dot(travelDirection, normal);
-            if (glm::length(tangent) < 1e-5f) tangent = tank_->forward();
+            if (glm::length(tangent) < 1e-5f) tangent = tank.forward();
             tangent = glm::normalize(tangent);
             glm::vec3 sideways = glm::normalize(glm::cross(normal, tangent));
             float noise = terrainHash(glm::vec2(point.x, point.z) * 2.7f +
@@ -3331,9 +3337,9 @@ void Application::updateTrackMarks(float deltaTime) {
                 glm::vec3 surfacePoint(point.x, *level, point.z);
                 // Thrown back off the tail of the track; the wake itself is WaterWake's.
                 const glm::vec3 outwards = sideways * (trackIndex == 0 ? -1.0f : 1.0f);
-                const float reversing = tank_->signedSpeed() < 0.0f ? -1.0f : 1.0f;
-                const glm::vec3 back = -tank_->forward() * reversing;
-                WeaponEffects::wadeSpray(particles_, surfacePoint + back * (tank_->hullLength() * 0.42f),
+                const float reversing = tank.signedSpeed() < 0.0f ? -1.0f : 1.0f;
+                const glm::vec3 back = -tank.forward() * reversing;
+                WeaponEffects::wadeSpray(particles_, surfacePoint + back * (tank.hullLength() * 0.42f),
                                          back * trackSpeed * 0.25f + outwards * 0.4f, agitation, effectsRng_);
                 return;
             }
@@ -3365,7 +3371,7 @@ void Application::countMatch() {
     // Once a match, and only ones somebody played.
     if (matchCounted_ || matchPreview_) return;
     matchCounted_ = true;
-    MatchScore::Tally* tally = score_.against(aiDifficulty_[1].name);
+    MatchScore::Tally* tally = score_.against(twoPlayer_ ? MatchScore::kTwoPlayer : aiDifficulty_[1].name);
     if (!tally) return;
     ++(matchState_.winner() == CombatantId::Player ? tally->won : tally->lost);
     if (!scoreFile_.empty() && !SavedSettings::saveText(scoreFile_, score_.write()))
@@ -3373,11 +3379,50 @@ void Application::countMatch() {
 }
 
 void Application::reportHit(CombatantId on, const ArmourHit::Hit& hit) {
+    // One blast can catch both; the target's matters more than the firer's own.
+    if (on == matchState_.activeCombatant() && lastHit_.age <= 0.0f) return;
     lastHit_ = {on, hit, 0.0f};
 }
 
+std::string Application::nameOf(CombatantId id) const {
+    if (twoPlayer_) return id == CombatantId::Player ? "PLAYER 1" : "PLAYER 2";
+    return id == CombatantId::Player ? "YOU" : "OPPONENT";
+}
+
+void Application::letRest(Tank& tank, float deltaTime) {
+    tank.update(Tank::Controls{}, deltaTime, *terrain_, obstacles_, boundaryHalfExtent_, 0.0f);
+}
+
+void Application::updateHandOver(bool wasPaused, float deltaTime) {
+    const bool down = !altHeld() && (glfwGetKey(window_, GLFW_KEY_ENTER) == GLFW_PRESS || glfwGetKey(window_, GLFW_KEY_KP_ENTER) == GLFW_PRESS);
+    // The press that closed the pause menu is not also for the curtain. With the computer
+    // playing both sides there is nobody to press anything.
+    const bool pressed = !wasPaused && ((down && !prevReadyKeyDown_) || gamepad_.pressed(Gamepad::A));
+    prevReadyKeyDown_ = down;
+    if (!twoPlayer_ || !matchEnabled_ || !hasOpponent_ || pauseMenuOpen_) return;
+    const bool ready = pressed || (matchPreview_ && handOver_.seconds > 2.0f);
+    const bool wasCovered = handOver_.covered();
+    if (handOver_.update(matchState_.activeCombatant(), matchState_.isGameOver(), ready, deltaTime)) {
+        // Start afresh behind the curtain: nothing of the last player's view or input is kept.
+        cameraMode_ = CameraMode::HullFollow;
+        aimHeld_ = cameraTransitioning_ = false;
+        awayCameraTarget_ = AwayCameraTarget::None;
+        viewBlend_ = 1.0f;
+        chaseCamera_.reset();
+        traverseRamp_ = elevateRamp_ = powerRamp_ = {};
+        collected_.reset();
+        showHudHelp_ = false;
+    }
+    if (wasCovered && !handOver_.covered()) lastHit_ = {};  // the curtain has told them
+}
+
 void Application::restartMatch() {
-    matchState_ = MatchState();
+    if (twoPlayer_) {
+        firstMover_ = firstMover_ == CombatantId::Player ? CombatantId::Opponent : CombatantId::Player;
+        handOver_.start(firstMover_);
+        cameraMode_ = CameraMode::HullFollow;
+    }
+    matchState_ = MatchState(MatchState::kDefaultFuelCapacity, MatchState::kDefaultFuelCapacity, firstMover_);
     tank_->placeAt(playerSpawnPosition_, playerSpawnForward_, *terrain_);
     if (hasOpponent_) opponentTank_->placeAt(opponentSpawnPosition_, opponentSpawnForward_, *terrain_);
     aiTurnState_ = {};
@@ -3777,7 +3822,7 @@ void Application::fireProjectile(Tank& firingTank, CombatantId firer) {
     // the aim direction for a small cone of spread, not a single plane;
     // angles are small enough that adding radians directly (rather than
     // tan(angle)) before renormalizing is an adequate approximation. Skipped
-    // entirely for the AI-controlled opponent: OpponentAI::aimErrorRadians
+    // entirely for a computer-driven tank: OpponentAI::aimSpread
     // is its one, deliberately difficulty-scaled error model (already baked
     // into its solved aim direction before this is ever called), and its
     // shot power is solved precisely for its fixed firing elevation (see
@@ -3785,11 +3830,10 @@ void Application::fireProjectile(Tank& firingTank, CombatantId firer) {
     // know about either, so layering it on top just adds an unscaled wobble
     // that doesn't shrink with difficulty, undermining the whole premise of
     // a "harder" opponent (Hard difficulty is meant to aim precisely, not
-    // precisely-plus-random-static). The player keeps full 2-axis
-    // dispersion as before -- this is specifically about the AI's own,
-    // separately-modeled error.
+    // precisely-plus-random-static). A person's tank has the full 2-axis
+    // dispersion, whichever of the two it is.
     glm::vec3 aimDirection = firingTank.aimDirection();
-    if (matchEnabled_ && firer != CombatantId::Opponent && !matchPreview_) {
+    if (matchEnabled_ && !computerDrives(firer)) {
         float maxDispersion = glm::radians(
             MatchState::dispersionDegrees(matchState_.combatant(firer).accuracyBonus));
         if (maxDispersion > 0.0f) {
@@ -3945,14 +3989,14 @@ float Application::firstSolidAlong(glm::vec3 from, glm::vec3 to) const {
 Application::LaserReturn Application::laserRange() const {
     constexpr float kLaserMaxRange = 400.0f;
     constexpr float kMarchStep = 0.5f;
-    glm::vec3 origin = tank_->muzzleWorldPosition();
-    glm::vec3 direction = tank_->aimDirection();
+    glm::vec3 origin = viewersTank().muzzleWorldPosition();
+    glm::vec3 direction = viewersTank().aimDirection();
     glm::vec3 end = origin + direction * kLaserMaxRange;
     LaserReturn result;
     float nearest = firstSolidAlong(origin, end) * kLaserMaxRange;
     // Ground, water and the opponent's hull: marched up to the nearest
     // object hit so far.
-    const Tank* opponent = matchEnabled_ && hasOpponent_ ? opponentTank_.get() : nullptr;
+    const Tank* opponent = matchEnabled_ && hasOpponent_ ? &tankOf(other()) : nullptr;
     for (float d = kMarchStep; d < nearest; d += kMarchStep) {
         glm::vec3 p = origin + direction * d;
         if (std::abs(p.x) > boundaryHalfExtent_ || std::abs(p.z) > boundaryHalfExtent_) break;
@@ -4346,7 +4390,7 @@ void Application::drawFrame() {
         const float rise = 1.0f - std::pow(1.0f - std::min(collected_->age / 0.7f, 1.0f), 3.0f);
         const glm::vec3 right = glm::normalize(glm::cross(camera_.front(), glm::vec3(0, 1, 0)) + glm::vec3(1e-5f, 0, 0));
         const glm::vec3 over = aiming ? right * 2.4f + glm::vec3(0, 1.5f, 0) : glm::vec3(0, 3.3f, 0);
-        const glm::vec3 at = tank_->position() + glm::mix(collected_->from, over, rise);
+        const glm::vec3 at = viewersTank().position() + glm::mix(collected_->from, over, rise);
         const float turn = collected_->age * 3.6f;
         powerUpSize = (aiming ? 0.46f : 0.80f) * glm::smoothstep(0.0f, 0.35f, collected_->age) *
                       glm::smoothstep(0.0f, 0.25f, Collected::kSeconds - collected_->age);
@@ -5557,17 +5601,18 @@ void Application::drawFrame() {
 
     hud_->begin();
     CombatHud::State hudState;
-    hudState.position = tank_->position();
-    hudState.forward = tank_->forward();
-    hudState.aimDirection = tank_->aimDirection();
+    const Tank& tank = viewersTank();
+    hudState.position = tank.position();
+    hudState.forward = tank.forward();
+    hudState.aimDirection = tank.aimDirection();
     // Keep the established gun-ray projection and its unjittered camera.
-    const glm::vec3 aimWorldPoint = tank_->muzzleWorldPosition() +
+    const glm::vec3 aimWorldPoint = tank.muzzleWorldPosition() +
                                    hudState.aimDirection * kAimProjectionDistance;
     hudState.aimClip = unjitteredProj * ubo.view * glm::vec4(aimWorldPoint, 1.0f);
-    hudState.speed = tank_->signedSpeed();
-    hudState.turretYaw = tank_->turretYaw();
-    hudState.gunElevation = tank_->gunElevation();
-    hudState.shotPower = tank_->shotPower();
+    hudState.speed = tank.signedSpeed();
+    hudState.turretYaw = tank.turretYaw();
+    hudState.gunElevation = tank.gunElevation();
+    hudState.shotPower = tank.shotPower();
     hudState.boundaryHalfExtent = boundaryHalfExtent_;
     hudState.targets = boxes_;
     hudState.camera = !referenceView_.empty() ? "INSPECTION" :
@@ -5582,7 +5627,7 @@ void Application::drawFrame() {
         hudState.gunLowest = Tank::kMinimumGunElevation;
         hudState.gunHighest = Tank::kMaximumGunElevation;
     }
-    if (matchEnabled_) hudState.opponent = sightings_[0].known();
+    if (matchEnabled_) hudState.opponent = sightings_[static_cast<size_t>(viewer())].known();
     if (powerUpSize > 0.0f)
         hudState.pickup = CombatHud::State::Pickup{collected_->type,
             unjitteredProj * ubo.view * glm::vec4(collected_->position - glm::vec3(0, powerUpSize * 1.25f, 0), 1.0f),
@@ -5603,15 +5648,21 @@ void Application::drawFrame() {
     std::string inventoryTextStorage;
     std::string turnLabelStorage;
     std::string hitTextStorage;
+    std::string curtainStorage;
+    std::string playerNameStorage, opponentNameStorage;
     std::string scoreTextStorage;
     std::vector<glm::vec4> trajectoryPoints;
     if (matchEnabled_) {
         hudState.matchActive = true;
         hudState.opponentPresent = hasOpponent_;
         if (matchState_.isGameOver()) {
-            turnLabelStorage = matchState_.winner() == CombatantId::Player ? "YOU WIN" : "OPPONENT WINS";
-        } else if (matchState_.activeCombatant() == CombatantId::Player) {
-            turnLabelStorage = matchState_.phase() == Phase::Resolving ? "SHELL IN FLIGHT" : "YOUR TURN";
+            turnLabelStorage = twoPlayer_ ? nameOf(*matchState_.winner()) + " WINS"
+                : matchState_.winner() == CombatantId::Player ? "YOU WIN" : "OPPONENT WINS";
+        } else if (matchState_.activeCombatant() == viewer()) {
+            turnLabelStorage = matchState_.phase() == Phase::Resolving ? "SHELL IN FLIGHT"
+                : twoPlayer_ ? nameOf(viewer()) + "'S TURN" : "YOUR TURN";
+        } else if (twoPlayer_) {
+            turnLabelStorage = "TURN OVER";
         } else {
             turnLabelStorage = !projectiles_.empty() ? "SHELL IN FLIGHT"
                 : awayCameraTarget_ == AwayCameraTarget::None ? "OPPONENT OUT OF SIGHT" : "OPPONENT'S TURN";
@@ -5620,36 +5671,41 @@ void Application::drawFrame() {
         // deterministic replay"): briefly at match start/after a restart,
         // persistently once the match ends.
         constexpr uint32_t kMatchBannerFrames = 120;  // ~2s at 60fps
-        hudState.showMatchStartBanner = !matchState_.isGameOver() &&
+        hudState.showMatchStartBanner = !twoPlayer_ && !matchState_.isGameOver() &&
             frameCounter_ - matchStartFrame_ < kMatchBannerFrames;
         hudState.showMatchOverBanner = matchState_.isGameOver();
         hudState.matchOverText = turnLabelStorage;
-        scoreTextStorage = score_.summary(aiDifficulty_[1].name);
+        scoreTextStorage = score_.summary(twoPlayer_ ? MatchScore::kTwoPlayer : aiDifficulty_[1].name);
         constexpr float kHitTextSeconds = 4.0f;
-        if (lastHit_.age < kHitTextSeconds && !matchState_.isGameOver()) {
+        const bool curtain = twoPlayer_ && handOver_.covered();
+        const bool toldNow = curtain ? lastHit_.on == viewer() && lastHit_.hit.damage > 0.0f : lastHit_.age < kHitTextSeconds;
+        if (toldNow && !matchState_.isGameOver()) {
             const ArmourHit::Hit& hit = lastHit_.hit;
-            hitTextStorage = lastHit_.on == CombatantId::Player ? "YOU: " : "OPPONENT: ";
+            hitTextStorage = curtain ? "YOU WERE HIT: " : nameOf(lastHit_.on) + ": ";
             hitTextStorage += !hit.direct ? "NEAR MISS" : hit.zone == ArmourHit::Zone::Front ? "FRONT HIT"
                 : hit.zone == ArmourHit::Zone::Rear ? "REAR HIT" : "SIDE HIT";
             hitTextStorage += "  -" + std::to_string(std::max(1, int(std::lround(100 * hit.damage / MatchState::kMaxHealth)))) + "%";
             hudState.tracksHit = hit.tracks;
-            hudState.hitOnPlayer = lastHit_.on == CombatantId::Player;
+            hudState.hitOnPlayer = lastHit_.on == viewer();
         }
-        const auto& mover = matchState_.combatant(CombatantId::Player);
-        hudState.mustFire = !matchState_.isGameOver() && matchState_.activeCombatant() == CombatantId::Player &&
+        if (curtain) curtainStorage = nameOf(viewer()) + "'S TURN";
+        hudState.playerName = playerNameStorage = nameOf(viewer());
+        hudState.opponentName = opponentNameStorage = nameOf(other());
+        const auto& mover = matchState_.combatant(viewer());
+        hudState.mustFire = !matchState_.isGameOver() && matchState_.activeCombatant() == viewer() &&
                             matchState_.phase() == Phase::Turn && mover.fuelRemaining <= 0.0f && mover.shellsRemaining > 0 &&
                             awayCameraTarget_ == AwayCameraTarget::None;
-        const auto& playerCombatState = matchState_.combatant(CombatantId::Player);
+        const auto& playerCombatState = matchState_.combatant(viewer());
         hudState.playerCombat = {playerCombatState.alive, playerCombatState.health, MatchState::kMaxHealth,
                                   playerCombatState.fuelRemaining, playerCombatState.fuelCapacity,
                                   playerCombatState.shellsRemaining, playerCombatState.shellsPerTurn};
         if (hasOpponent_) {
-            const auto& opponentCombatState = matchState_.combatant(CombatantId::Opponent);
+            const auto& opponentCombatState = matchState_.combatant(other());
             hudState.opponentCombat = {opponentCombatState.alive, opponentCombatState.health, MatchState::kMaxHealth,
                                         opponentCombatState.fuelRemaining, opponentCombatState.fuelCapacity,
                                         opponentCombatState.shellsRemaining, opponentCombatState.shellsPerTurn};
         }
-        const auto& player = matchState_.combatant(CombatantId::Player);
+        const auto& player = matchState_.combatant(viewer());
         for (PowerUpType type : {PowerUpType::IncreasedDamage, PowerUpType::LargerSplash, PowerUpType::AimAssist}) {
             int count = player.powerUps[static_cast<size_t>(type)];
             if (count <= 0) continue;
@@ -5667,20 +5723,21 @@ void Application::drawFrame() {
         if (player.armedPowerUp == PowerUpType::AimAssist) {
             constexpr int kTrajectorySamples = 12;
             constexpr float kTrajectoryStep = 0.15f / Projectile::kPace;
-            glm::vec3 point = tank_->muzzleWorldPosition();
-            glm::vec3 velocity = tank_->aimDirection() * tank_->shotSpeed();
+            glm::vec3 point = tank.muzzleWorldPosition();
+            glm::vec3 velocity = tank.aimDirection() * tank.shotSpeed();
             trajectoryPoints.reserve(kTrajectorySamples);
             for (int i = 0; i < kTrajectorySamples; ++i) {
                 trajectoryPoints.push_back(unjitteredProj * ubo.view * glm::vec4(point, 1.0f));
                 velocity.y -= Projectile::kGravity * kTrajectoryStep;
                 point += velocity * kTrajectoryStep;
-                if (point.y < tank_->position().y - 5.0f) break;
+                if (point.y < tank.position().y - 5.0f) break;
             }
         }
     }
     hudState.inventoryText = inventoryTextStorage;
     hudState.turnLabel = turnLabelStorage;
     hudState.hitText = hitTextStorage;
+    hudState.curtain = curtainStorage;
     hudState.scoreText = scoreTextStorage;
     hudState.trajectoryClip = trajectoryPoints;
 

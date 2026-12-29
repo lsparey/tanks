@@ -344,17 +344,24 @@ seconds to move again before the other's turn. The rules are the same for both s
   to it. Firing gives a tank's place away, so it pays to move afterwards. While the opponent
   is out of sight in its turn, the camera stays with your tank.
 
+**Two players** (on the start menu, or `--two-player` with `--no-menu`) take turns at one
+screen, sharing the keyboard and controller or using one each. After a shot lands, a curtain
+(`HandOver`) hides everything until the next player presses `Enter` (A or cross on a
+controller), and says whether they were hit. They take it in turns to go first. Both tanks
+leave tracks, so either can be followed.
+
 The computer (`OpponentTurn.cpp`, judgement in `OpponentAI`) compares places it can reach by
 the shot from there, cover, crates and distance, plans a shot around the ground and trees, and
 corrects its aim while you stay put. Easy aims poorly and ignores cover; Medium and Hard use
 cover, and work out where you may have gone.
 
-Matches won and lost against each level are kept in `score.txt` beside the settings (see
+Matches won and lost against each level, and between two players, are kept in `score.txt` beside the settings (see
 [Settings](#settings)) and shown when a match starts and ends. Delete it to start again.
 
 To compare levels, `--match-trial N` plays N matches of the computer against itself as fast
 as it can and prints the results; `--player-ai LEVEL` and `--ai-difficulty LEVEL` choose the
-two sides, and `--seed` the map. A level is `easy`, `medium`, `hard` or a spread in degrees.
+two sides, and `--seed` the map. `--match-preview --two-player` has the computer play both
+sides through the two-player screens. A level is `easy`, `medium`, `hard` or a spread in degrees.
 More than three at once overloads a laptop.
 
 ## Combat HUD

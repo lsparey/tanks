@@ -35,7 +35,7 @@ bool Application::selectTerrain(bool& valleyTerrain, MacroTerrain::Landform& lan
     // near-instant load), 1v1 Match and Medium difficulty, regardless of
     // the CLI flags (which only automation runs set anyway). Advanced
     // terrain, freeroam and the other difficulties are each one click away.
-    int selected = 0, focus = 10, form = 0, matchModeSelected = 1, difficultySelected = 1;
+    int selected = 0, focus = ItemStart, form = 0, game = ItemMatch, difficultySelected = 1;
     std::string seed = std::to_string(worldSeed_);
     bool selectSeed = false, mouseWasDown = false;
     std::array<bool, GLFW_KEY_LAST + 1> keys{};
@@ -65,14 +65,14 @@ bool Application::selectTerrain(bool& valleyTerrain, MacroTerrain::Landform& lan
             bool backwards = key(GLFW_KEY_UP) || (key(GLFW_KEY_TAB) &&
                 (glfwGetKey(window_, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS || glfwGetKey(window_, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS));
             focus = (focus + (backwards ? kControlCount - 1 : 1)) % kControlCount;
-            if (focus == 3) selectSeed = true;
+            if (focus == ItemSeed) selectSeed = true;
         }
         const bool padLeft = gamepad_.step(Gamepad::Left), padRight = gamepad_.step(Gamepad::Right);
         if (gamepad_.step(Gamepad::Up) || gamepad_.step(Gamepad::Down)) {
             focus = neighbour(focus, gamepad_.step(Gamepad::Down) ? 1 : -1);
-            if (focus == 3) selectSeed = true;
+            if (focus == ItemSeed) selectSeed = true;
         }
-        if (focus == 2 && selected != 0 && (key(GLFW_KEY_LEFT) || key(GLFW_KEY_RIGHT) || padLeft || padRight))
+        if (focus == ItemLandform && selected != 0 && (key(GLFW_KEY_LEFT) || key(GLFW_KEY_RIGHT) || padLeft || padRight))
             form = (form + (key(GLFW_KEY_LEFT) || padLeft ? 5 : 1)) % 6;
         else if (padLeft || padRight)
             focus = beside(focus, padRight ? 1 : -1);
@@ -89,16 +89,15 @@ bool Application::selectTerrain(bool& valleyTerrain, MacroTerrain::Landform& lan
         int activated = -1;
         if (mouseDown && !mouseWasDown && hovered >= 0) {
             focus = activated = hovered;
-            if (focus == 3) selectSeed = true;
+            if (focus == ItemSeed) selectSeed = true;
         }
         if ((!altHeld() && (key(GLFW_KEY_ENTER) || key(GLFW_KEY_KP_ENTER))) || gamepad_.pressed(Gamepad::A)) activated = focus;
-        if (activated >= 0 && activated < 2) selected = activated;
-        if (activated == 2 && selected != 0) form = (form + 1) % 6;
-        if (activated == 4) { seed = std::to_string(std::random_device{}()); selectSeed = false; }
-        if (activated == 5) matchModeSelected = 0;
-        if (activated == 6) matchModeSelected = 1;
-        if (activated >= 7 && activated <= 9 && matchModeSelected == 1) difficultySelected = activated - 7;
-        if (focus == 3) {
+        if (activated == ItemOriginal || activated == ItemAdvanced) selected = activated;
+        if (activated == ItemLandform && selected != 0) form = (form + 1) % 6;
+        if (activated == ItemRandom) { seed = std::to_string(std::random_device{}()); selectSeed = false; }
+        if (activated >= ItemFreeroam && activated <= ItemTwoPlayer) game = activated;
+        if (activated >= ItemEasy && activated <= ItemHard && game == ItemMatch) difficultySelected = activated - ItemEasy;
+        if (focus == ItemSeed) {
             if (key(GLFW_KEY_A) && (glfwGetKey(window_, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS ||
                                    glfwGetKey(window_, GLFW_KEY_RIGHT_CONTROL) == GLFW_PRESS)) selectSeed = true;
             if (key(GLFW_KEY_BACKSPACE) || key(GLFW_KEY_DELETE)) {
@@ -115,14 +114,15 @@ bool Application::selectTerrain(bool& valleyTerrain, MacroTerrain::Landform& lan
         uint32_t parsedSeed = 0;
         auto parsed = std::from_chars(seed.data(), seed.data() + seed.size(), parsedSeed);
         bool validSeed = parsed.ec == std::errc{} && parsed.ptr == seed.data() + seed.size();
-        if (activated == 11) { glfwSetWindowShouldClose(window_, GLFW_TRUE); break; }
-        if (activated == 10 && validSeed) {
+        if (activated == ItemQuit) { glfwSetWindowShouldClose(window_, GLFW_TRUE); break; }
+        if (activated == ItemStart && validSeed) {
             valleyTerrain = selected != 0;
             terrainResolution = modes[selected].erosion;
             refinementPasses = modes[selected].passes;
             landform = forms[form];
             worldSeed_ = parsedSeed;
-            matchEnabled = matchModeSelected == 1;
+            matchEnabled = game != ItemFreeroam;
+            twoPlayer_ = game == ItemTwoPlayer;
             aiDifficulty = difficulties[difficultySelected];
             glfwSetCharCallback(window_, nullptr);
             return true;
@@ -137,7 +137,7 @@ bool Application::selectTerrain(bool& valleyTerrain, MacroTerrain::Landform& lan
         presentOverlay([&] {
             auto extent = swapchain_->extent();
             TerrainMenuScreen::draw(*hud_, {extent.width, extent.height},
-                                    {selected != 0, matchModeSelected == 1, form, difficultySelected, seed, selectSeed,
+                                    {selected != 0, game, form, difficultySelected, seed, selectSeed,
                                      validSeed, focus, hovered, inputDevice_});
         });
         glfwWaitEventsTimeout(1.0 / 30.0);

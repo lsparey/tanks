@@ -55,10 +55,10 @@ bool Application::clearLine(const ArmourHit::Hull& from, const ArmourHit::Hull& 
 void Application::updateSightings(float deltaTime) {
     if (!matchEnabled_ || !hasOpponent_) return;
     const ArmourHit::Hull player = hullOf(*tank_), opponent = hullOf(*opponentTank_);
-    // The player's gun can find a gap the commander cannot see through.
+    // A person's gun can find a gap the commander cannot see through.
     sightings_[0].update(opponentTank_->position(), opponentTank_->forward(), deltaTime,
-                         [&] { return clearLine(player, opponent) || laserRange().onTarget; });
-    sightings_[1].update(tank_->position(), tank_->forward(), deltaTime, [&] { return clearLine(opponent, player); });
+                         [&] { return clearLine(player, opponent) || (viewer() == CombatantId::Player && laserRange().onTarget); });
+    sightings_[1].update(tank_->position(), tank_->forward(), deltaTime, [&] { return clearLine(opponent, player) || (viewer() == CombatantId::Opponent && laserRange().onTarget); });
 }
 
 ArmourHit::Hull Application::believedTarget(CombatantId selfId) const {

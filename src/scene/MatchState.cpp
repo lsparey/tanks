@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-MatchState::MatchState(float playerFuelCapacity, float opponentFuelCapacity) {
+MatchState::MatchState(float playerFuelCapacity, float opponentFuelCapacity, CombatantId first) : active_(first) {
     auto& player = combatants_[static_cast<size_t>(CombatantId::Player)];
     player.fuelRemaining = player.fuelCapacity = playerFuelCapacity;
     auto& opponent = combatants_[static_cast<size_t>(CombatantId::Opponent)];

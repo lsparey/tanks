@@ -252,6 +252,32 @@ int main() {
         require(hud.vertices().size()>without && hud.missingGlyphs()==0,"A hit is announced");
     }
 
+    // Between two players' turns the whole window is covered, and nothing else shows.
+    for (auto extent : {glm::vec2(640,480),glm::vec2(1280,720),glm::vec2(3440,1440),glm::vec2(720,1280)}) {
+        CombatHud::State handing;
+        handing.matchActive=handing.opponentPresent=true;
+        handing.curtain="PLAYER 2'S TURN";
+        handing.hitText="YOU WERE HIT: REAR HIT  -50%";
+        handing.tracksHit=true;
+        handing.scoreText="PLAYER 1: 104    PLAYER 2: 102";
+        hud.begin();
+        CombatHud::draw(hud,extent,handing);
+        require(hud.missingGlyphs()==0,"The curtain uses only letters that exist");
+        glm::vec2 low(1), high(-1);
+        for (int i=0;i<6;++i) {
+            const auto& v=hud.vertices()[i];
+            low=glm::min(low,glm::vec2(v.position)); high=glm::max(high,glm::vec2(v.position));
+            require(v.color.a==1,"The curtain is solid");
+        }
+        require(low.x<=-.9999f && low.y<=-.9999f && high.x>=.9999f && high.y>=.9999f,"The curtain reaches every corner");
+        const size_t before=hud.vertices().size();
+        handing.opponent=Sighting::Known{{10,0,10},{0,0,1},true};
+        handing.gunSight=handing.help=true;
+        hud.begin();
+        CombatHud::draw(hud,extent,handing);
+        require(hud.vertices().size()==before,"The map and sight are not drawn over it");
+    }
+
     // Every hint also has a controller's wording. The panels here are the widest.
     for (auto device : {InputDevice::Keyboard,InputDevice::Xbox,InputDevice::PlayStation}) {
         CombatHud::State pad;
@@ -343,7 +369,7 @@ int main() {
             for (int next : {neighbour(reached[i],1),neighbour(reached[i],-1),beside(reached[i],1),beside(reached[i],-1)})
                 if (std::find(reached.begin(),reached.end(),next)==reached.end()) reached.push_back(next);
         require(reached.size()==ItemCount,"Every start menu item can be reached");
-        require(neighbour(ItemMatch,1)==ItemMedium && neighbour(ItemMedium,-1)==ItemMatch,"Down goes to the row below");
+        require(neighbour(ItemTwoPlayer,1)==ItemMedium && neighbour(ItemMedium,-1)==ItemTwoPlayer,"Down goes to the row below");
         require(neighbour(ItemHard,1)==ItemQuit && neighbour(ItemQuit,1)==ItemOriginal,"Rows keep their side and wrap");
         require(beside(ItemEasy,1)==ItemMedium && beside(ItemHard,1)==ItemHard,"Sideways stays in the row");
     }
@@ -357,7 +383,7 @@ int main() {
         for (int focus=0;focus<TerrainMenuScreen::ItemCount;++focus) {
             const bool odd=focus%2;
             hud.begin();
-            TerrainMenuScreen::draw(hud,extent,{odd,odd,focus%6,focus%3,odd ? "4294967295" : "",true,odd,focus,focus,InputDevice(focus%3)});
+            TerrainMenuScreen::draw(hud,extent,{odd,TerrainMenuScreen::ItemFreeroam+focus%3,focus%6,focus%3,odd ? "4294967295" : "",true,odd,focus,focus,InputDevice(focus%3)});
             require(hud.missingGlyphs()==0,"The start menu uses only letters that exist");
             for (auto& v : hud.vertices())
                 require(std::abs(v.position.x)<=1.001f && std::abs(v.position.y)<=1.001f,"Start menu stays in viewport");

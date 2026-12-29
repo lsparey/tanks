@@ -87,7 +87,8 @@ public:
     };
 
     explicit MatchState(float playerFuelCapacity = kDefaultFuelCapacity,
-                        float opponentFuelCapacity = kDefaultFuelCapacity);
+                        float opponentFuelCapacity = kDefaultFuelCapacity,
+                        CombatantId first = CombatantId::Player);
 
     CombatantId activeCombatant() const { return active_; }
     Phase phase() const { return phase_; }

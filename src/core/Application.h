@@ -54,6 +54,7 @@
 #include "../render/Hedgerows.h"
 #include "../scene/WaterRipple.h"
 #include "../scene/WaterWake.h"
+#include "HandOver.h"
 #include "MatchScore.h"
 #include "../scene/ArmourHit.h"
 #include "../scene/Sighting.h"
@@ -137,6 +138,9 @@ public:
     // weaponPreview_: both tanks are AI-driven (see driveTankWithAI) with a
     // fixed timestep, for scripted regression/reproducibility captures.
     void setMatchPreview(bool enabled) { matchPreview_ = enabled; }
+    // Two people taking turns at this screen, in place of the computer. The start menu can
+    // choose this too.
+    void playTwoPlayer() { twoPlayer_ = true, handOver_.start(firstMover_); }
     void setMatchTrial(int matches, OpponentAI::Difficulty player) {
         trial_.matches = matches;
         aiDifficulty_[static_cast<size_t>(CombatantId::Player)] = player;
@@ -293,6 +297,19 @@ private:
     bool freezeWind_ = false;
     bool drivePreview_ = false;
     bool matchPreview_ = false;
+    bool twoPlayer_ = false;
+    HandOver handOver_;
+    CombatantId firstMover_ = CombatantId::Player;  // two players take it in turns to go first
+    bool prevReadyKeyDown_ = false;
+    Tank& tankOf(CombatantId id) const { return id == CombatantId::Player ? *tank_ : *opponentTank_; }
+    // The person at the screen, and their tank. With one player, always the same.
+    CombatantId viewer() const { return handOver_.viewer; }
+    CombatantId other() const { return viewer() == CombatantId::Player ? CombatantId::Opponent : CombatantId::Player; }
+    Tank& viewersTank() const { return tankOf(viewer()); }
+    bool computerDrives(CombatantId id) const { return matchPreview_ || (!twoPlayer_ && id == CombatantId::Opponent); }
+    void updateHandOver(bool wasPaused, float deltaTime);
+    void letRest(Tank& tank, float deltaTime);
+    std::string nameOf(CombatantId id) const;
     std::optional<ScreenshotRequest> screenshotRequest_;
     int screenshotCounter_ = 0;  // suffixes F12-triggered screenshot filenames
     glm::mat4 prevViewProj_{1.0f};
@@ -605,7 +622,7 @@ private:
         float distanceSinceDust = 0.0f;
         bool initialized = false;
     };
-    std::array<TrackTrailState, 2> trackTrails_;
+    std::array<TrackTrailState, 4> trackTrails_;  // each tank's left and right
     std::vector<TreeInstance> trees_;
     std::vector<RockInstance> rocks_;
     std::vector<ShrubInstance> shrubs_;

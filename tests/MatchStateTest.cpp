@@ -306,6 +306,9 @@ int main() {
                 "Repaired by the turn after");
     }
 
+    // Either side can go first.
+    require(MatchState(20, 20, CombatantId::Opponent).activeCombatant() == CombatantId::Opponent, "The other side can start");
+
     // 13. A scripted match where every hit is a full hit ends in destruction after exactly three -- the literal
     // acceptance wording ("a scripted three-direct-hit match ends in
     // destruction").

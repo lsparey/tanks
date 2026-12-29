@@ -215,12 +215,24 @@ void banner(HudCanvas& c, std::string_view caption, std::string_view score, std:
     if (!score.empty()) c.centered(score,x,y+66,body,white);
     if (!hint.empty()) c.centered(hint,x,y+(score.empty() ? 66 : 94),body,grey);
 }
+
+void curtain(HudCanvas& c, const State& s) {
+    const float x=c.size.x/2, y=c.size.y*.4f;
+    c.rect(0,0,c.size.x,c.size.y,panel);
+    c.centered(s.curtain,x,y,large,accent);
+    if (!s.hitText.empty()) c.centered(s.hitText,x,y+56,body,warn);
+    if (!s.hitText.empty() && s.tracksHit) c.centered("TRACKS DAMAGED: HALF FUEL THIS TURN",x,y+78,small,warn);
+    c.centered("OTHER PLAYER, LOOK AWAY",x,y+116,body,white);
+    c.centered(std::string(s.device==InputDevice::Keyboard ? "ENTER" : buttonNames(s.device).select)+"  START TURN",x,y+142,body,grey);
+    if (!s.scoreText.empty()) c.centered(s.scoreText,x,c.size.y-kMargin-20,body,grey);
+}
 }  // namespace
 
 void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
     if (viewportPixels.x<=0 || viewportPixels.y<=0) return;
     HudCanvas c(hud,viewportPixels);
     const float w=c.size.x,h=c.size.y;
+    if (!s.curtain.empty()) { curtain(c,s); return; }
 
     // Top left: how to get help, and the camera when it is not the usual one.
     const ButtonNames& names=buttonNames(s.device);
@@ -300,8 +312,8 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
         c.right(s.inventoryText,w/2+line/2,top+8,small,white);
     }
     if (s.matchActive) {
-        vitals(c,kMargin,false,"YOU",s.playerCombat);
-        if (s.opponentPresent) vitals(c,w-kMargin,true,"OPPONENT",s.opponentCombat);
+        vitals(c,kMargin,false,s.playerName,s.playerCombat);
+        if (s.opponentPresent) vitals(c,w-kMargin,true,s.opponentName,s.opponentCombat);
     }
 
     const float below=map(c,s)+8;

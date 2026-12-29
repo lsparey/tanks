@@ -62,6 +62,10 @@ struct State {
     // Pre-formatted by the caller (e.g. "YOUR TURN", "OPPONENT'S TURN",
     // "SHELL IN FLIGHT", "YOU WIN"), same reasoning as inventoryText.
     std::string_view turnLabel;
+    std::string_view playerName = "YOU", opponentName = "OPPONENT";
+    // Between two players' turns: whose is next. Nothing else is drawn, and the whole window
+    // is covered, so neither sees where the other is. hitText and scoreText go on it.
+    std::string_view curtain;
     bool mustFire = false;  // no fuel left, and the turn lasts until every shell is fired
 
     // Big center-screen banner, distinct from the small persistent
