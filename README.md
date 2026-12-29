@@ -299,7 +299,7 @@ settings, so results stay comparable.
 | `F4` | Reset performance samples for a new measurement |
 | `Alt`+`Enter` | Switch between full screen and a window |
 | `F12` | Save a PNG under `screenshots/` |
-| `T` / `G` | Raise / lower shot power |
+| `T` | Mortar view on or off. The mouse, or `Q` / `E` and `R` / `F`, then moves where it lands |
 | `V` | Arm a held power-up (match) |
 | `N` | After a match: play again on a new map |
 | `M` | After a match: back to the start menu, to change level, players or map |
@@ -312,7 +312,7 @@ on-screen hints name the buttons of whichever was used last.
 | --- | --- |
 | Left stick | Drive and steer, faster the further it is pushed |
 | Right stick | Traverse the turret and raise or lower the gun |
-| `LB` / `RB` (`L1` / `R1`) | Lower / raise shot power |
+| `RB` (`R1`) | Mortar view on or off. The right stick then moves where it lands |
 | `LT` (`L2`) | Hold to look down the gun; let go to return to driving |
 | `RT` (`R2`) | Fire |
 | `X` (Square) | Arm a held power-up (match) |
@@ -327,7 +327,7 @@ In free-camera mode the sticks and bumpers move the camera instead of the tank.
 Unplugging the controller in use pauses the game. A seed can only be typed on the
 keyboard. `src/scene/Gamepad.cpp` holds the dead zone and repeat times.
 
-The turret, gun and shot power keys start slowly and reach full speed after about a
+The turret, gun and mortar aiming keys start slowly and reach full speed after about a
 second, so tap them to aim finely and hold them for large changes. `src/scene/KeyRamp.h`
 holds the timings.
 
@@ -341,6 +341,12 @@ seconds to move again before the other's turn. The rules are the same for both s
 
 - **Armour** (`ArmourHit`): a full hit in the side takes a third of a tank's health, in the
   front half that, in the rear half as much again. One shell never destroys an undamaged tank.
+- **Gun and mortar:** the gun fires flat and fast, and needs a clear line. The mortar (`Mortar.h`)
+  is aimed at a place on the ground from above and comes down steeply, behind hills and hedges.
+  Trees still stop it. It scatters more with distance, does a fifth of a tank's health at best
+  wherever it hits, cannot be fired closer than 18 m, and scatters the same for the computer. A
+  tank yours cannot see is not shown from above. Aim assist shows the gun's path or halves the
+  mortar's scatter; tighter accuracy helps both.
 - **Tracks:** a direct hit low on the side leaves that tank half its fuel next turn.
 - **Sight** (`Sighting`): a side knows where the other is only while its tank has a clear line
   to it. Firing gives a tank's place away, so it pays to move afterwards. While the opponent
@@ -353,9 +359,10 @@ controller), and says whether they were hit. They take it in turns to go first. 
 leave tracks, so either can be followed.
 
 The computer (`OpponentTurn.cpp`, judgement in `OpponentAI`) compares places it can reach by
-the shot from there, cover and distance, plans a shot around the ground and trees, and
+the shot from there and distance, plans a shot around the ground and trees, and
 corrects its aim while you stay put. It fetches a crate it can reach first when that is worth
-the detour, then moves on if it has the fuel; it has no use for aim assist. Easy aims poorly and ignores cover; Medium and Hard use
+the detour, then moves on if it has the fuel; it has no use for aim assist. It uses the
+mortar mostly when it has no line for the gun. Easy aims poorly and ignores cover; Medium and Hard use
 cover, and work out where you may have gone.
 
 Every game gets a new map. Each is a new `Application`, so nothing is left over from the last;
@@ -374,14 +381,17 @@ More than three at once overloads a laptop.
 ## Combat HUD
 
 The display along the bottom shows the turret's angle to the hull, speed in km/h
-(taking one world unit as a metre), gun elevation and shot power. In the gun view the
-last two move beside the sight, next to the laser range. The sight follows the
+(taking one world unit as a metre), gun elevation, and whether the gun or the
+mortar fires next. In the gun view the elevation moves beside the sight, next to the laser range. The sight follows the
 unjittered gun-ray projection: it shows where the barrel points, not where a shell
 will land. A camera other than the two driving views is named at the top left.
 
-Shells leave the barrel at 4.5 to 45 world units per second depending on shot
-power, and follow a gentle ballistic arc. The reticle marks the barrel direction at 25 units;
-raise the gun to compensate for drop on longer shots.
+Shells leave the gun at one fixed speed (`Tank::kShotSpeed`) and fall about a metre in 120, so
+raise the gun a little for a distant target. The reticle marks the barrel direction at 25 units.
+
+In the mortar view the shell lands somewhere in the white ring, and its blast reaches as far as
+the orange one. Below are the range, how long the shell takes and how wide it scatters. A red
+diamond marks where the opponent was last seen.
 
 The map shows the whole playable area from above, with the remaining crates, the
 hull's direction and the gun's. North is world -Z and east is +X, which puts the sun

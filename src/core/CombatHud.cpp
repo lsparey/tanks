@@ -83,8 +83,7 @@ std::string signedDegrees(float radians) {
 
 // Gunner's sight (gun view only, no reticle while driving). The tip of the chevron
 // is where the gun points, with a mil scale either side; it does not predict the
-// fall of shot. Round it, an arc fills with shot power and another shows how high
-// the gun is within its travel. The middle is kept clear for the target.
+// fall of shot. An arc beside it shows how high the gun is within its travel. The middle is kept clear for the target.
 void gunSight(HudCanvas& c, const State& s) {
     if (!s.gunSight || s.aimClip.w<=.01f) return;
     const glm::vec2 aim=glm::vec2(s.aimClip)/s.aimClip.w;
@@ -120,16 +119,13 @@ void gunSight(HudCanvas& c, const State& s) {
         for (float x : {-1.f,1.f}) for (float y : {-1.f,1.f}) stroke({{x*30,y*22},{x*42,y*22},{x*42,y*12}},2,warn);
 
     // Angles are clockwise from the right, as y points down.
-    constexpr float kRing=150,kSpan=.56f,kPi=3.14159265f;
+    constexpr float kRing=150,kSpan=.56f;
     auto at=[](float angle,float radius) { return glm::vec2(std::cos(angle),std::sin(angle))*radius; };
     auto arc=[&](float from,float to) {
         std::vector<glm::vec2> points;
         for (int i=0;i<=24;++i) points.push_back(at(glm::mix(from,to,i/24.f),kRing));
         return points;
     };
-    const float power=glm::clamp(s.shotPower,0.f,1.f), low=kPi-kSpan, high=kPi+kSpan;
-    stroke(arc(low,high),4,white,.28f);
-    if (power>.005f) stroke(arc(low,glm::mix(low,high,power)),4);
     auto elevation=[&](float radians) {
         const float travel=std::max(s.gunHighest-s.gunLowest,.001f);
         return glm::mix(kSpan,-kSpan,glm::clamp((radians-s.gunLowest)/travel,0.f,1.f));
@@ -143,10 +139,7 @@ void gunSight(HudCanvas& c, const State& s) {
     for (const auto& st : strokes) c.path(st.points,false,st.width,st.color,st.alpha);
 
     constexpr float kBox=88,kBoxH=46;
-    const float lx=p.x-kRing-14-kBox, rx=p.x+kRing+14, top=p.y-kBoxH/2;
-    c.chip(lx,top,kBox,kBoxH);
-    c.right("POWER",lx+kBox-10,top+8,small,grey);
-    c.right(fixed(s.shotPower*100)+"%",lx+kBox-10,top+25,heading);
+    const float rx=p.x+kRing+14, top=p.y-kBoxH/2;
     c.chip(rx,top,kBox,kBoxH);
     c.reading("GUN",signedDegrees(s.gunElevation),rx+10,top+8);
     char range[8]="----";
@@ -155,6 +148,48 @@ void gunSight(HudCanvas& c, const State& s) {
     c.chip(p.x-kBox/2,below,kBox,kBoxH);
     c.centered(s.rangeOnTarget ? "TANK" : "RANGE",p.x,below+8,small,s.rangeOnTarget ? warn : grey);
     c.centered(range,p.x,below+25,heading,mark);
+}
+
+void mortarSight(HudCanvas& c, const State& s) {
+    if (!s.mortar || s.mortar->clip.w<=.01f) return;
+    const auto& m=*s.mortar;
+    auto pixel=[&](glm::vec4 clip) { return glm::vec2((clip.x/clip.w+1)*c.size.x/2,(1-clip.y/clip.w)*c.size.y/2); };
+    const glm::vec3 color=m.tooClose ? warn : white;
+    float lowest=0;
+    auto ring=[&](std::span<const glm::vec4> clip,float width,glm::vec3 shade,float alpha) {
+        std::vector<glm::vec2> points;
+        for (const auto& at : clip) {
+            if (at.w<=.01f) return;
+            points.push_back(pixel(at));
+            lowest=std::max(lowest,points.back().y);
+        }
+        if (points.empty()) return;
+        c.path(points,true,width+2,panel,.5f*alpha);
+        c.path(points,true,width,shade,alpha);
+    };
+    ring(m.blastRing,1.3f,m.tooClose ? warn : accent,.75f);
+    ring(m.scatterRing,2.2f,color,1);
+    const glm::vec2 p=pixel(m.clip);
+    for (float width : {3.6f,1.6f}) for (glm::vec2 way : {glm::vec2(1,0),glm::vec2(-1,0),glm::vec2(0,1),glm::vec2(0,-1)})
+        c.line(p+way*4.f,p+way*13.f,width,width>2 ? panel : color);
+    if (m.lastSeen && m.lastSeen->w>.01f) {
+        const glm::vec2 at=pixel(*m.lastSeen);
+        constexpr float kEdge=50;
+        if (at.x>kEdge && at.y>kEdge && at.x<c.size.x-kEdge && at.y<c.size.y-kEdge) {
+            const std::vector<glm::vec2> diamond{{at.x,at.y-10},{at.x+10,at.y},{at.x,at.y+10},{at.x-10,at.y}};
+            c.path(diamond,true,3.6f,panel,.6f);
+            c.path(diamond,true,1.8f,warn);
+            c.centered("LAST SEEN",at.x,at.y-26,small,warn);
+        }
+    }
+    // Clear of the speed and power-ups along the bottom.
+    constexpr float kWidth=286,kHeight=46;
+    const float x=glm::clamp(p.x-kWidth/2,kMargin,c.size.x-kMargin-kWidth), y=std::min(lowest+14,c.size.y-kMargin-90-kHeight);
+    c.chip(x,y,kWidth,kHeight);
+    if (m.tooClose) { c.centered("TOO CLOSE TO FIRE",x+kWidth/2,y+16,body,warn); return; }
+    c.reading("RANGE",fixed(m.distance)+" M",x+12,y+8);
+    c.reading("FLIGHT",fixed(m.seconds,1)+" S",x+108,y+8);
+    c.reading("SCATTER",fixed(m.scatter,1)+" M",x+200,y+8);
 }
 
 // What a crate held, on a plate over the tank with its name.
@@ -196,7 +231,10 @@ float map(HudCanvas& c, const State& s) {
     }
     const glm::vec2 player=point(s.position);
     const glm::vec2 end=glm::clamp(player+mapDirection(s.aimDirection)*18.f,{x+1,y+1},{x+kSize-1,y+kSize-1});
-    c.line(player,end,1.4f,white);
+    if (s.mortar) {
+        const glm::vec2 at=point(s.mortar->at);
+        for (glm::vec2 way : {glm::vec2(1,0),glm::vec2(0,1)}) c.line(at-way*5.f,at+way*5.f,1.4f,s.mortar->tooClose ? warn : white);
+    } else c.line(player,end,1.4f,white);
     solid(arrow(s.position,s.forward),white);
     c.rect(x,y+kSize,kSize,1,white,.12f);
     char heading[8];
@@ -222,8 +260,7 @@ void curtain(HudCanvas& c, const State& s) {
     c.centered(s.curtain,x,y,large,accent);
     if (!s.hitText.empty()) c.centered(s.hitText,x,y+56,body,warn);
     if (!s.hitText.empty() && s.tracksHit) c.centered("TRACKS DAMAGED: HALF FUEL THIS TURN",x,y+78,small,warn);
-    c.centered("OTHER PLAYER, LOOK AWAY",x,y+116,body,white);
-    c.centered(std::string(s.device==InputDevice::Keyboard ? "ENTER" : buttonNames(s.device).select)+"  START TURN",x,y+142,body,grey);
+    c.centered(std::string(s.device==InputDevice::Keyboard ? "ENTER" : buttonNames(s.device).select)+"  START TURN",x,y+116,body,grey);
     if (!s.scoreText.empty()) c.centered(s.scoreText,x,c.size.y-kMargin-20,body,grey);
 }
 }  // namespace
@@ -279,6 +316,7 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
     }
 
     gunSight(c,s);
+    mortarSight(c,s);
     pickup(c,s);
 
     // Predicted shot while aim assist is armed. A point behind the camera
@@ -301,7 +339,10 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
     c.text("KM/H",x+54+textWidth(std::to_string(speed),heading)+5,y+26+7*(heading-small),small,grey);
     if (driving) {
         c.reading("GUN",signedDegrees(s.gunElevation),x+154,y+9);
-        c.reading("POWER",fixed(s.shotPower*100)+"%",x+250,y+9);
+        // What fires next, and the button for the other.
+        c.reading("",s.mortar ? "MORTAR" : "GUN",x+244,y+9);
+        c.text(names.mortar,x+244,y+9,small,accent);
+        c.text(s.mortar ? "GUN" : "MORTAR",x+244+textWidth(names.mortar,small)+6,y+9,small,grey);
     }
     if (!s.inventoryText.empty()) {
         const float line=textWidth(s.inventoryText,small)+textWidth(names.arm,small)+10;

@@ -1,4 +1,5 @@
 #include "scene/CollisionSystem.h"
+#include "scene/Mortar.h"
 #include "scene/Projectile.h"
 
 #include <stdexcept>
@@ -17,40 +18,6 @@ Projectile levelShot() {
     shell.previousPosition = shell.position;
     shell.velocity = {0, 0, 75};
     return shell;
-}
-
-// Muzzle-velocity range for manual aiming's shot power (0..1). Must match
-// Tank::kMinShotSpeed/kMaxShotSpeed -- duplicated rather than shared because
-// Projectile is deliberately Tank-agnostic, the same way tree_shadow.vert
-// and basic.vert duplicate RasterInstance's layout across a boundary that
-// can't easily share a header.
-constexpr float kMinShotSpeed = 4.5f * Projectile::kPace;
-constexpr float kMaxShotSpeed = 45.0f * Projectile::kPace;
-constexpr float kMuzzleHeight = 1.5f;  // representative height above flat ground
-
-// Integrates a shell fired from (0, kMuzzleHeight, 0) until it returns to
-// ground level, returning the horizontal distance traveled. Uses its own
-// unbounded lifetime (not Projectile's shipped default) so it measures the
-// true ballistic landing point regardless of whether a real shot would time
-// out first -- see Projectile.h's lifetimeRemaining comment.
-float landingDistance(float speed, float elevationRadians) {
-    Projectile shell;
-    shell.position = {0, kMuzzleHeight, 0};
-    shell.previousPosition = shell.position;
-    shell.velocity = {0, speed * std::sin(elevationRadians), speed * std::cos(elevationRadians)};
-    shell.lifetimeRemaining = 1e6f;
-    constexpr float kStep = 1.0f / 240.0f;
-    float simulated = 0.0f;
-    while (shell.position.y > 0.0f) {
-        shell.update(kStep);
-        simulated += kStep;
-        if (simulated > 300.0f) throw std::runtime_error("shell did not land within a bounded simulation window");
-    }
-    // Linear interpolation between the last two samples for a smoother
-    // landing point than the raw step granularity would give.
-    float t = shell.previousPosition.y / (shell.previousPosition.y - shell.position.y);
-    glm::vec3 landing = glm::mix(shell.previousPosition, shell.position, t);
-    return glm::length(glm::vec2(landing.x, landing.z));
 }
 
 int main() {
@@ -99,31 +66,20 @@ int main() {
     shell.update(0.3f);
     require(!shell.alive, "Ballistic shell retains lifetime cleanup");
 
-    // Manual aiming's (elevation, power) -> landing distance table: for
-    // every tested elevation, landing distance strictly increases with
-    // power. Elevations match Tank's authored Challenger 2 gun limits
-    // (-10 to +20 degrees); powers span the full 0..1 range the T/G keys
-    // adjust.
-    const float elevations[] = {glm::radians(-10.0f), glm::radians(0.0f),
-                                 glm::radians(10.0f), glm::radians(20.0f)};
-    const float powers[] = {0.0f, 0.25f, 0.5f, 0.75f, 1.0f};
-    for (float elevation : elevations) {
-        float previous = -1.0f;
-        for (float power : powers) {
-            float speed = kMinShotSpeed + power * (kMaxShotSpeed - kMinShotSpeed);
-            float distance = landingDistance(speed, elevation);
-            require(distance > previous, "landing distance is not strictly monotonic in power");
-            previous = distance;
+    // The mortar comes down where it is sent, over any ground, slowly enough to watch and
+    // steeply enough to clear what hides its target.
+    for (float distance : {Mortar::kNearest, 60.0f, 150.0f, 250.0f})
+        for (float rise : {-15.0f, 0.0f, 15.0f}) {
+            const glm::vec3 from(5, 20, -3), to = from + glm::vec3(0.6f * distance, rise, 0.8f * distance);
+            Projectile lob = Mortar::launch(from, to);
+            const float seconds = Mortar::flightSeconds(from, to);
+            for (int i = 0; i < 600; ++i) lob.update(seconds / 600);
+            require(glm::length(lob.position - to) < 0.05f && lob.alive, "A mortar shell lands where it was sent");
+            if (distance > 50) require(-lob.velocity.y > glm::length(glm::vec2(lob.velocity.x, lob.velocity.z)), "It comes down steeply");
+            require(seconds > 0.8f && seconds < 7.0f, "Its flight can be watched");
         }
-    }
-
-    // Extreme cases named in the acceptance text. Minimum power lands
-    // within a few hull lengths (Tank::hullLength ~4.48 m); maximum power
-    // at a level shot reaches across the boundary (Application's default
-    // terrain worldSize 180 m, boundary half-extent 72 m after the 10%
-    // inset -- see Application.cpp's kBoundaryInsetFraction).
-    float minLevel = landingDistance(kMinShotSpeed, 0.0f);
-    require(minLevel > 5.0f && minLevel < 20.0f, "minimum power does not land within a few hull lengths");
-    float maxLevel = landingDistance(kMaxShotSpeed, 0.0f);
-    require(maxLevel > 72.0f, "maximum power at a level shot does not reach the boundary");
+    require(Mortar::scatter(100, 0, false) > Mortar::scatter(30, 0, false), "It scatters more from further away");
+    require(Mortar::scatter(100, 1, false) < Mortar::scatter(100, 0, false) && Mortar::scatter(100, 0, true) < Mortar::scatter(100, 0, false),
+            "Accuracy crates and aim assist close it up");
+    require(Mortar::kNearest > Mortar::scatter(Mortar::kNearest, 0, false) + Mortar::kBlastRadius + 4, "It cannot be fired at itself");
 }

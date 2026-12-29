@@ -1,5 +1,7 @@
 #include "OpponentAI.h"
 
+#include "Mortar.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -26,16 +28,25 @@ float aimSpread(const Difficulty& difficulty, float accuracyBonus, int shotsAtSa
     return glm::radians(difficulty.spreadDegrees * corrected / (1.0f + std::max(0.0f, accuracyBonus)));
 }
 
-float scoreSpot(const Spot& spot, const Difficulty& difficulty, float spreadRadians, bool targetSeen) {
-    // A shot is worth less from far away: the same error in angle misses by more. A blast
-    // reaches about this far, so missing by that much is worth half.
-    constexpr float kForgiven = 4.0f;
-    const float miss = spreadRadians * spot.targetDistance / kForgiven;
-    float score = spot.shotDamage / (1.0f + miss * miss);
-    if (difficulty.takesCover && spot.hidden) score += 0.3f;
+float gunWorth(float damage, float spreadRadians, float distance) {
+    constexpr float kForgiven = 5.0f;  // missing by this much is worth half
+    const float miss = spreadRadians * distance / kForgiven;
+    return damage / (1.0f + miss * miss);
+}
+
+float mortarWorth(float damage, float spreadRadians, float scatter, float distance) {
+    // From the middle of the tank, on average; its hull is about a metre and a half across that.
+    const float miss = 0.6f * (scatter + spreadRadians * distance);
+    return damage * std::max(0.0f, 1.0f - std::max(0.0f, miss - 1.5f) / Mortar::kBlastRadius);
+}
+
+float scoreSpot(const Spot& spot, const Difficulty& difficulty, bool targetSeen) {
+    float score = spot.shotWorth;
+    // Little, as only the mortar can be fired from cover, and there is time to reach some afterwards.
+    if (difficulty.takesCover && spot.hidden) score += 0.05f;
     if (!targetSeen && !spot.hidden) score += 0.4f;
     // With nothing to shoot at from anywhere, closer is better.
-    return score - 0.008f * spot.drive - 0.004f * spot.targetDistance;
+    return score - 0.004f * spot.drive - 0.004f * spot.targetDistance;
 }
 
 float scoreCrate(PowerUpType crate, float scoreThere, float bestSpot, float drive, float fuelAfterwards) {
@@ -54,15 +65,11 @@ float scoreCrate(PowerUpType crate, float scoreThere, float bestSpot, float driv
     return worth + then - 0.012f * drive;
 }
 
-float solvePowerForDistance(float horizontalDistance, float dropHeight, float elevationRadians, float gravity,
-                            float minShotSpeed, float maxShotSpeed) {
-    float cosElevation = std::cos(elevationRadians);
-    float effectiveDrop = dropHeight + horizontalDistance * std::tan(elevationRadians);
-    if (effectiveDrop <= 1e-4f || cosElevation <= 1e-4f) return 1.0f;  // unreachable at this elevation: max power
-    float requiredSpeed = horizontalDistance *
-        std::sqrt(std::max(gravity, 1e-4f) / (2.0f * cosElevation * cosElevation * effectiveDrop));
-    float range = std::max(maxShotSpeed - minShotSpeed, 1e-4f);
-    return std::clamp((requiredSpeed - minShotSpeed) / range, 0.0f, 1.0f);
+std::optional<float> elevationFor(float distance, float rise, float gravity, float speed) {
+    const float v2 = speed * speed, under = v2 * v2 - gravity * (gravity * distance * distance + 2.0f * rise * v2);
+    if (under < 0.0f || distance <= 1e-4f) return std::nullopt;
+    // Multiplied through by the other root, as subtracting two nearly equal numbers loses the answer.
+    return std::atan((gravity * distance * distance + 2.0f * rise * v2) / (distance * (v2 + std::sqrt(under))));
 }
 
 }  // namespace OpponentAI

@@ -15,7 +15,7 @@ struct Hull {
     float halfSegmentLength = 0, radius = 1, height = 1;  // a capsule, seen from above
     float length() const { return 2 * (halfSegmentLength + radius); }
 };
-enum class Zone { Front, Side, Rear };
+enum class Zone { Front, Side, Rear, Top };  // Top: a mortar shell, from anywhere
 struct Hit { Zone zone = Zone::Side; float damage = 0; bool direct = false, tracks = false; };
 
 // Health lost by a full hit: the front armour is thickest, the engine deck thinnest.
@@ -45,6 +45,16 @@ inline Hit assess(const Hull& hull, glm::vec3 point, float splashRadius, float d
     hit.damage = std::min(kMostDamage, std::max(0.f, 1 - away / splashRadius) * damageMultiplier * damageAt(hit.zone));
     hit.direct = away <= .05f;
     hit.tracks = hit.direct && hit.zone == Zone::Side && point.y <= hull.position.y + kTrackHeight * hull.height;
+    return hit;
+}
+
+// A mortar shell comes down on the roof, where the armour is the same all over.
+inline Hit assessMortar(const Hull& hull, glm::vec3 point, float blastRadius, float fullDamage) {
+    Hit hit;
+    const float away = distance(hull, {point.x, point.z});
+    hit.zone = Zone::Top;
+    hit.damage = std::min(kMostDamage, std::max(0.f, 1 - away / blastRadius) * fullDamage);
+    hit.direct = away <= .05f;
     return hit;
 }
 

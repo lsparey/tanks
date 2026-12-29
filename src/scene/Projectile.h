@@ -22,18 +22,13 @@ struct Projectile {
     glm::vec3 position;
     glm::vec3 previousPosition;
     glm::vec3 velocity;
-    // Covers the longest flight this game's power/elevation range actually
-    // needs: a level shot at Tank::kMaxShotSpeed lands well within this, and
-    // moderate elevation at moderate-to-high power still lands before it
-    // expires. Under this game's weak kGravity, elevation combined with
-    // near-maximum power produces a flight time that grows sharply and can
-    // exceed even a generous lifetime -- see tests/ProjectileTest.cpp's
-    // (elevation, power) table, which documents this rather than hiding it:
-    // an extreme shot expiring mid-flight rather than visibly landing is an
-    // accepted limitation, not a bug. In practice the map boundary ends
-    // most long shots first (see Application::updateProjectilesAndCollisions).
+    // Mortar shells fall faster (see Mortar.h).
+    float gravity = kGravity;
+    bool mortar = false;
+    // Longer than a shell from the gun takes to cross the map. One fired high leaves it instead.
     static constexpr float kLifetime = 12.0f / kPace;
     float lifetimeRemaining = kLifetime;
+    float age = 0.0f;
     bool alive = true;
     // Distance travelled since the last smoke-trail puff was dropped --
     // reset by whoever spawns a puff (see Application::updateProjectilesAndCollisions),
@@ -46,17 +41,17 @@ struct Projectile {
         previousPosition = position;
         // Exact constant-acceleration step keeps drop independent of frame
         // rate. Collision still sweeps between the old and new positions.
-        const glm::vec3 acceleration(0.0f, -kGravity, 0.0f);
+        const glm::vec3 acceleration(0.0f, -gravity, 0.0f);
         position += velocity * deltaTime + acceleration * (0.5f * deltaTime * deltaTime);
         velocity += acceleration * deltaTime;
         lifetimeRemaining -= deltaTime;
+        age += deltaTime;
         if (lifetimeRemaining <= 0.0f) alive = false;
     }
 
     // Where the shell is drawn. It starts a little ahead of its own flight, so it is clear of the flash from the first frame, and settles
     // back onto the real path while still close to the gun. Hits use `position`.
     glm::vec3 drawnPosition() const {
-        const float age = kLifetime - lifetimeRemaining;
         const float speed = glm::length(velocity);
         if (speed < 0.001f) return position;
         return position + velocity * ((0.1f / kPace + 0.8f / speed) * std::exp(-age * kPace / 0.4f));

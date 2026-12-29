@@ -1,5 +1,7 @@
 #include "Application.h"
 
+#include "../scene/Mortar.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -15,6 +17,13 @@ constexpr float kSelfDamageWeight = 1.5f;
 constexpr float kNearestToTarget = 14.0f;  // closer than this, small errors swing the bearing wildly
 
 float yawOf(glm::vec2 direction) { return std::atan2(direction.x, direction.y); }
+
+Projectile gunShell(glm::vec3 muzzle, float yaw, float elevation) {
+    Projectile shell;
+    shell.position = shell.previousPosition = muzzle;
+    shell.velocity = Tank::kShotSpeed * glm::vec3(std::sin(yaw) * std::cos(elevation), std::sin(elevation), std::cos(yaw) * std::cos(elevation));
+    return shell;
+}
 }  // namespace
 
 ArmourHit::Hull Application::hullOf(const Tank& tank) const {
@@ -192,7 +201,6 @@ bool Application::keepChoosing(const Tank& self, CombatantId selfId) {
     const glm::vec2 here(me.position.x, me.position.z);
     const float muzzleUp = muzzle.y - terrain_->heightAt(here.x, here.y);
     const float muzzleReach = glm::length(glm::vec2(muzzle.x, muzzle.z) - here);
-    const float spread = spreadFor(selfId);
     std::uniform_real_distribution<float> opinion(-difficulty.misjudgement, difficulty.misjudgement);
     // Each takes many simulated shots, so one a frame keeps the picture smooth. Looking for
     // cover takes none, and there are only seconds to reach it.
@@ -212,8 +220,8 @@ bool Application::keepChoosing(const Tank& self, CombatantId selfId) {
             if (candidate.crate == PowerUpType::ExtraShell) score += 1.5f;
             else if (candidate.crate && candidate.crate != PowerUpType::AimAssist) score += 0.5f;
         } else {
-            spot.shotDamage = planTacticalShot(candidate.at, there.position.y + muzzleUp, muzzleReach, target, selfId, {}).damage;
-            score = OpponentAI::scoreSpot(spot, difficulty, spread, inView) + opinion(powerUpRng_);
+            spot.shotWorth = planTacticalShot(candidate.at, there.position.y + muzzleUp, muzzleReach, target, selfId, {}).score;
+            score = OpponentAI::scoreSpot(spot, difficulty, inView) + opinion(powerUpRng_);
             if (candidate.crate)
                 score = OpponentAI::scoreCrate(*candidate.crate, score, turn.bestSpot, spot.drive,
                                                matchState_.combatant(selfId).fuelRemaining - spot.drive - 4.0f);
@@ -369,7 +377,7 @@ void Application::driveTankWithAI(Tank& self, const Tank& other, CombatantId sel
                 const float spread = spreadFor(selfId);
                 std::uniform_real_distribution<float> error(-spread, spread);
                 turn.yawError = error(powerUpRng_);
-                turn.rangeError = 2.0f * error(powerUpRng_);
+                turn.pitchError = 0.5f * error(powerUpRng_);
                 turn.replans = 0;
                 turn.aimSeconds = 0.0f;
                 turn.aimSolved = true;
@@ -392,16 +400,14 @@ void Application::driveTankWithAI(Tank& self, const Tank& other, CombatantId sel
     // Fly the shot about to leave the barrel first, without the error put in on purpose:
     // the plan was made before the turret swung. If it now falls well short, plan again.
     constexpr int kMaxReplans = 2;
-    if (turn.replans < kMaxReplans) {
+    if (turn.replans < kMaxReplans && !turn.plan.mortar) {
         Hulls hulls;
         const size_t selfIndex = static_cast<size_t>(selfId);
         hulls[selfIndex] = hullOf(self);
         hulls[1 - selfIndex] = believedTarget(selfId);
         const glm::vec3 barrel = self.aimDirection();
-        const float yaw = yawOf({barrel.x, barrel.z}) - turn.yawError, level = glm::length(glm::vec2(barrel.x, barrel.z));
-        const glm::vec3 meant(std::sin(yaw) * level, barrel.y, std::cos(yaw) * level);
-        const SimulatedShot check = simulateShot(self.muzzleWorldPosition(), meant * (self.shotSpeed() / (1.0f + 0.5f * turn.rangeError)),
-                                                 hulls, selfId, trees_, rocks_);
+        const float yaw = yawOf({barrel.x, barrel.z}) - turn.yawError, pitch = std::asin(glm::clamp(barrel.y, -1.0f, 1.0f)) - turn.pitchError;
+        const SimulatedShot check = simulateShot(gunShell(self.muzzleWorldPosition(), yaw, pitch), hulls, selfId, trees_, rocks_);
         if (check.targetDamage - kSelfDamageWeight * check.selfDamage < 0.8f * turn.plan.damage - 0.05f) {
             turn.partsPlanned = 0;
             ++turn.replans;
@@ -412,7 +418,14 @@ void Application::driveTankWithAI(Tank& self, const Tank& other, CombatantId sel
     const glm::vec3 at = believedTarget(selfId).position;
     gunnery.shots = glm::distance(gunnery.firedAt, at) < 4.0f ? gunnery.shots + 1 : 1;
     gunnery.firedAt = at;
-    fireProjectile(self, selfId);
+    std::optional<glm::vec3> mortarAt;
+    if (turn.plan.mortar) {
+        // The same error as with the gun, but along the ground, where being out in range costs more.
+        const glm::vec2 from(self.position().x, self.position().z), way = glm::vec2(at.x, at.z) - from;
+        const glm::vec2 to = glm::vec2(at.x, at.z) + glm::vec2(way.y, -way.x) * turn.yawError + way * (2.0f * turn.pitchError);
+        mortarAt = glm::vec3(to.x, terrain_->heightAt(to.x, to.y), to.y);
+    }
+    fireProjectile(self, selfId, mortarAt);
     turn.aimSolved = false;
     turn.partsPlanned = 0;
     if (matchState_.combatant(selfId).shellsRemaining > 0) return;  // another shot from here
@@ -425,14 +438,16 @@ bool Application::aimAt(const Tank& self, const ArmourHit::Hull& target, AiTurnS
                         Tank::Controls& controls) const {
     // Worked out afresh every frame from where the barrel is, in the world: the gun pitches
     // with the hull, and either tank may still be sliding to a stop.
+    if (turn.plan.mortar) {
+        constexpr float kLayingSeconds = 1.2f;
+        turn.aimSeconds += deltaTime;
+        return turn.aimSeconds > kLayingSeconds;
+    }
     const glm::vec2 at = glm::vec2(target.position.x, target.position.z) + target.axis * turn.plan.aimAlong;
     const glm::vec3 muzzle = self.muzzleWorldPosition(), barrel = self.aimDirection();
     const glm::vec2 toAim = at - glm::vec2(muzzle.x, muzzle.z);
-    const float power = OpponentAI::solvePowerForDistance(glm::length(toAim), muzzle.y - target.position.y - turn.plan.aimHeight,
-                                                          turn.plan.worldElevation, Projectile::kGravity, Tank::kMinShotSpeed, Tank::kMaxShotSpeed);
-    // Range goes with the square of speed.
-    const float speed = glm::mix(Tank::kMinShotSpeed, Tank::kMaxShotSpeed, power) * (1.0f + 0.5f * turn.rangeError);
-    const float wanted = glm::clamp((speed - Tank::kMinShotSpeed) / (Tank::kMaxShotSpeed - Tank::kMinShotSpeed), 0.0f, 1.0f);
+    const float level = OpponentAI::elevationFor(glm::length(toAim), target.position.y + turn.plan.aimHeight - muzzle.y,
+                                                 Projectile::kGravity, Tank::kShotSpeed).value_or(0.0f);
 
     // Full speed until the last frame, then just as far as it needs, as a stick allows.
     // Against a stop is as close as it gets.
@@ -446,27 +461,22 @@ bool Application::aimAt(const Tank& self, const ArmourHit::Hull& target, AiTurnS
     const float reach = glm::length(glm::vec2(muzzle.x - self.position().x, muzzle.z - self.position().z));
     const float yaw = std::remainder(yawOf(toAim) + turn.yawError - yawOf({barrel.x, barrel.z}), kTwoPi) /
                       (1.0f + reach / std::max(0.1f, glm::length(toAim)));
-    const float elevation = turn.plan.worldElevation - std::asin(glm::clamp(barrel.y, -1.0f, 1.0f));
+    const float elevation = level + turn.pitchError - std::asin(glm::clamp(barrel.y, -1.0f, 1.0f));
     const bool traversed = settle(yaw, self.turretTurnSpeed(), 0.001f, false, false, controls.traverse);
     const bool elevated = settle(elevation, Tank::kGunElevationSpeedRadians, 0.0007f, self.gunElevation() >= Tank::kMaximumGunElevation - 1e-4f,
                                  self.gunElevation() <= Tank::kMinimumGunElevation + 1e-4f, controls.elevate);
-    const bool powered = settle(wanted - self.shotPower(), Tank::kShotPowerAdjustSpeed, 0.001f, self.shotPower() >= 1.0f,
-                                self.shotPower() <= 0.0f, controls.power);
     // A turn only ends with a shot, so it always fires in the end.
     constexpr float kMostAimingSeconds = 20.0f;
     turn.aimSeconds += deltaTime;
-    return (traversed && elevated && powered) || turn.aimSeconds > kMostAimingSeconds;
+    return (traversed && elevated) || turn.aimSeconds > kMostAimingSeconds;
 }
 
-Application::SimulatedShot Application::simulateShot(glm::vec3 muzzle, glm::vec3 velocity, const Hulls& hulls, CombatantId shooter,
+Application::SimulatedShot Application::simulateShot(Projectile shell, const Hulls& hulls, CombatantId shooter,
                                                      std::span<const TreeInstance> trees, std::span<const RockInstance> rocks) const {
     SimulatedShot result;
     const auto& self = hulls[static_cast<size_t>(shooter)];
     const auto& target = hulls[1 - static_cast<size_t>(shooter)];
     if (!self || !target) return result;
-    Projectile shell;
-    shell.position = shell.previousPosition = muzzle;
-    shell.velocity = velocity;
     while (shell.alive) {
         shell.update(Projectile::kStep);
         if (std::abs(shell.position.x) > boundaryHalfExtent_ || std::abs(shell.position.z) > boundaryHalfExtent_) break;
@@ -474,8 +484,8 @@ Application::SimulatedShot Application::simulateShot(glm::vec3 muzzle, glm::vec3
         if (!impact) continue;
         result.miss = ArmourHit::distance(*target, {impact->point.x, impact->point.z});
         if (impact->kind != ShellImpact::Kind::Water) {
-            result.targetDamage = ArmourHit::assess(*target, impact->point, kSplashRadius, 1.0f).damage;
-            result.selfDamage = ArmourHit::assess(*self, impact->point, kSplashRadius, 1.0f).damage;
+            result.targetDamage = hitBy(shell, *target, impact->point, 1.0f, 1.0f).damage;
+            result.selfDamage = hitBy(shell, *self, impact->point, 1.0f, 1.0f).damage;
         }
         break;
     }
@@ -484,13 +494,9 @@ Application::SimulatedShot Application::simulateShot(glm::vec3 muzzle, glm::vec3
 
 Application::TacticalPlan Application::planTacticalShot(glm::vec2 pivotXZ, float muzzleY, float muzzleReach,
                                                        const ArmourHit::Hull& target, CombatantId selfId, std::optional<int> part) const {
-    // Scored as a blend of the exact solve and a step of power/elevation
-    // either side (about what control quantization and the muzzle-position
-    // prediction below cost), so a shot that only works on a knife edge --
-    // a gap in the canopy, a crest the shell barely skims -- loses to a
-    // robust one.
-    constexpr float kPowerJitter = 0.006f;
-    constexpr float kElevationJitter = 0.004f;
+    // Scored as a blend of the exact aim and a little either side, so a shot that only works on
+    // a knife edge (a gap in the canopy, a crest the shell barely skims) loses to a robust one.
+    constexpr float kJitter = 0.004f;
 
     const glm::vec2 targetXZ(target.position.x, target.position.z);
     glm::vec2 toTarget = targetXZ - pivotXZ;
@@ -515,6 +521,13 @@ Application::TacticalPlan Application::planTacticalShot(glm::vec2 pivotXZ, float
     std::vector<RockInstance> corridorRocks;
     for (const auto& rock : rocks_) if (nearFiringLine(rock.position, 0.85f * rock.scale)) corridorRocks.push_back(rock);
 
+    const float spread = spreadFor(selfId);
+    const auto& known = sightings_[selfIndex].known();
+    // Out of sight, it may well have moved since.
+    const float sure = known && known->inView ? 1.0f : 0.6f;
+    const bool quick = !part;
+    TacticalPlan best;
+
     // The gun's travel is hull-relative, so which world elevations are
     // reachable depends on how the hull is pitched along the firing line
     // (it faces the target before firing, so the hull lies along it).
@@ -523,63 +536,57 @@ Application::TacticalPlan Application::planTacticalShot(glm::vec2 pivotXZ, float
     float hullPitch = std::atan((terrain_->heightAt(ahead.x, ahead.y) - terrain_->heightAt(behind.x, behind.y)) /
                                 (2.0f * kSlopeProbe));
     constexpr float kElevationMargin = 0.02f;
-    float lowest = Tank::kMinimumGunElevation + hullPitch + kElevationMargin;
-    float highest = Tank::kMaximumGunElevation + hullPitch - kElevationMargin;
+    const float lowest = Tank::kMinimumGunElevation + hullPitch + kElevationMargin;
+    const float highest = Tank::kMaximumGunElevation + hullPitch - kElevationMargin;
 
-    // Aim points in the target's own frame: hull centre and the rear half, low on
-    // the hull for flat shots and on the deck for plunging ones: one pair to a part. A quick
-    // plan (scouting a firing position) only asks "is there a shot at all".
-    const float alongOptions[] = {0.0f, -0.3f * target.length()};
-    const float heightOptions[] = {0.35f * target.height, target.height};
-    const bool quick = !part;
-    const int a = part.value_or(0) / 2, h = part.value_or(0) % 2;
-    const float step = glm::radians(quick ? 3.0f : 1.5f);
-
-    // With no shot that does damage, the one landing nearest that does not hurt itself.
-    TacticalPlan best;
-    best.aimHeight = heightOptions[0];
-    best.worldElevation = highest;
-    glm::vec2 aimXZ = targetXZ + target.axis * alongOptions[a];
-    float aimY = target.position.y + heightOptions[h];
-    glm::vec2 aimBearing = aimXZ - pivotXZ;
-    float aimDistance = glm::length(aimBearing);
-    if (aimDistance < 1e-3f) return best;
-    aimBearing /= aimDistance;
-    // Where the muzzle will be once the turret has swung onto this
-    // bearing (height held -- the pre-fire re-check covers the rest).
-    glm::vec2 muzzleXZ = pivotXZ + aimBearing * muzzleReach;
-    glm::vec3 muzzle(muzzleXZ.x, muzzleY, muzzleXZ.y);
-    float horizontal = glm::length(aimXZ - muzzleXZ);
-    for (float elevation = lowest; elevation <= highest + 1e-4f; elevation += step) {
+    // Aim points in the target's own frame: the middle and the rear half, each low on the hull
+    // and at the turret, which may be all that shows over a crest. Then the mortar.
+    constexpr int kGunAims = 4;
+    static_assert(kPlanParts == kGunAims + 1);
+    for (int aim = part.value_or(0); aim < kGunAims; aim += quick ? 1 : kPlanParts) {
+        if (quick && aim >= 2) break;
+        TacticalPlan plan;
+        plan.aimAlong = aim / 2 == 0 ? 0.0f : -0.3f * target.length();
+        plan.aimHeight = (aim % 2 == 0 ? 0.35f : 0.8f) * target.height;
+        const glm::vec2 aimXZ = targetXZ + target.axis * plan.aimAlong, way = aimXZ - pivotXZ;
+        const float distance = glm::length(way);
+        if (distance < 1e-3f) continue;
+        // Where the muzzle will be once the turret has swung onto this
+        // bearing (height held -- the pre-fire re-check covers the rest).
+        const glm::vec2 muzzleXZ = pivotXZ + way / distance * muzzleReach;
+        const auto elevation = OpponentAI::elevationFor(glm::length(aimXZ - muzzleXZ), target.position.y + plan.aimHeight - muzzleY,
+                                                        Projectile::kGravity, Tank::kShotSpeed);
+        if (!elevation || *elevation < lowest || *elevation > highest) continue;
         SimulatedShot shot;
-        auto scoreAt = [&](float e, float powerOffset) {
-            float power = OpponentAI::solvePowerForDistance(horizontal, muzzleY - aimY, e, Projectile::kGravity,
-                                                            Tank::kMinShotSpeed, Tank::kMaxShotSpeed);
-            float speed = glm::mix(Tank::kMinShotSpeed, Tank::kMaxShotSpeed,
-                                   glm::clamp(power + powerOffset, 0.0f, 1.0f));
-            glm::vec3 direction(aimBearing.x * std::cos(e), std::sin(e), aimBearing.y * std::cos(e));
-            shot = simulateShot(muzzle, direction * speed, hulls, selfId, corridorTrees, corridorRocks);
+        auto scoreAt = [&](float up, float across) {
+            shot = simulateShot(gunShell({muzzleXZ.x, muzzleY, muzzleXZ.y}, yawOf(way) + across, *elevation + up), hulls, selfId,
+                                corridorTrees, corridorRocks);
             return shot.targetDamage - kSelfDamageWeight * shot.selfDamage;
         };
-        float centre = scoreAt(elevation, 0.0f);
-        if (centre <= 0.0f) {
-            if (best.score <= 0.0f && shot.selfDamage <= 0.0f && shot.miss < best.miss) {
-                best = {alongOptions[a], heightOptions[h], elevation, 0.0f, 0.0f, shot.miss};
-            }
+        const float centre = scoreAt(0.0f, 0.0f);
+        plan.miss = shot.miss;
+        if (centre > 0.0f) {
+            plan.damage = centre;
+            plan.score = centre;
+            if (!quick) plan.score = 0.4f * centre + 0.15f * (scoreAt(kJitter, 0) + scoreAt(-kJitter, 0) + scoreAt(0, kJitter) + scoreAt(0, -kJitter));
+            plan.score = sure * OpponentAI::gunWorth(plan.score, spread, distance);
+        } else if (shot.selfDamage > 0.0f) {
             continue;
         }
-        float score = centre;
-        if (!quick) {
-            score = 0.4f * centre + 0.15f * (scoreAt(elevation, -kPowerJitter) + scoreAt(elevation, kPowerJitter) +
-                                             scoreAt(elevation - kElevationJitter, 0.0f) +
-                                             scoreAt(elevation + kElevationJitter, 0.0f));
-        }
-        // Slight preference for flatter (shorter, less wind-up) shots
-        // between otherwise equal candidates.
-        score -= 0.001f * std::abs(glm::degrees(elevation));
-        if (score > best.score) {
-            best = {alongOptions[a], heightOptions[h], elevation, centre, score, 0.0f};
-        }
+        if (plan.score > best.score || (plan.score == best.score && plan.miss < best.miss)) best = plan;
+    }
+    if ((quick || *part == kGunAims) && targetDistance >= Mortar::kNearest) {
+        TacticalPlan plan;
+        plan.mortar = true;
+        const glm::vec3 from = hulls[selfIndex]->position + glm::vec3(0, hulls[selfIndex]->height + 0.6f, 0);
+        const SimulatedShot shot = simulateShot(Mortar::launch(from, target.position), hulls, selfId, corridorTrees, corridorRocks);
+        plan.damage = shot.targetDamage;
+        plan.miss = shot.miss;
+        const float scatter = Mortar::scatter(targetDistance, matchState_.combatant(selfId).accuracyBonus, false);
+        // One it can see it would sooner shoot at.
+        const float reluctance = known && known->inView ? 0.6f : 1.0f;
+        plan.score = reluctance * sure * OpponentAI::mortarWorth(shot.targetDamage, spread, scatter, targetDistance);
+        if (plan.score > best.score || (plan.score == best.score && plan.miss < best.miss)) best = plan;
     }
     return best;
 }

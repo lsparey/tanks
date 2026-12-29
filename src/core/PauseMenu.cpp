@@ -20,7 +20,8 @@ constexpr ControlLine kControls[] = {
     {"A/D", "STEER", false},
     {"Q/E", "TRAVERSE TURRET", false},
     {"R/F", "GUN UP / DOWN", false},
-    {"T/G", "SHOT POWER UP / DOWN", false},
+    {"T", "MORTAR VIEW ON OR OFF", false},
+    {"MOUSE", "MOVE THE MORTAR'S AIM", false},
     {"LMB/SPACE", "FIRE", false},
     {"V", "ARM HELD POWER-UP", false},
     {"C", "CYCLE CAMERA", false},
@@ -38,8 +39,8 @@ constexpr ControlLine kControls[] = {
 
 constexpr ControlLine kXboxControls[] = {
     {"LEFT STICK", "DRIVE AND STEER", false},
-    {"RIGHT STICK", "TURRET AND GUN", false},
-    {"LB/RB", "SHOT POWER DOWN / UP", false},
+    {"RIGHT STICK", "TURRET AND GUN, OR MORTAR AIM", false},
+    {"RB", "MORTAR VIEW ON OR OFF", false},
     {"LT", "HOLD TO AIM DOWN THE GUN", false},
     {"RT", "FIRE", false},
     {"X", "ARM HELD POWER-UP", false},
@@ -53,8 +54,8 @@ constexpr ControlLine kXboxControls[] = {
 };
 constexpr ControlLine kPlayStationControls[] = {
     {"LEFT STICK", "DRIVE AND STEER", false},
-    {"RIGHT STICK", "TURRET AND GUN", false},
-    {"L1/R1", "SHOT POWER DOWN / UP", false},
+    {"RIGHT STICK", "TURRET AND GUN, OR MORTAR AIM", false},
+    {"R1", "MORTAR VIEW ON OR OFF", false},
     {"L2", "HOLD TO AIM DOWN THE GUN", false},
     {"R2", "FIRE", false},
     {"SQUARE", "ARM HELD POWER-UP", false},
@@ -120,15 +121,16 @@ constexpr CrateHelp kCrates[] = {
     {PowerUpType::ExtraShell, "ONE MORE SHOT THIS TURN. APPLIES ON PICKUP."},
     {PowerUpType::IncreasedDamage, "NEXT SHOT DEALS DOUBLE DAMAGE.", true},
     {PowerUpType::LargerSplash, "NEXT SHOT HAS A 1.5X BLAST RADIUS.", true},
-    {PowerUpType::AimAssist, "SHOWS THE PREDICTED SHOT PATH WHILE ARMED.", true},
+    {PowerUpType::AimAssist, "SHOWS THE GUN'S SHOT PATH, OR HALVES THE MORTAR'S SCATTER.", true},
     {PowerUpType::TighterAccuracy, "PERMANENTLY REDUCES SHOT SCATTER."},
     {PowerUpType::MoreFuel, "20 FUEL NOW AND 20 MORE TANK CAPACITY. PERMANENT."},
 };
 constexpr const char* kHowToPlay[] = {
     "TURN-BASED DUEL AGAINST ONE OTHER TANK: THE COMPUTER'S OR A SECOND PLAYER'S.",
     "ON YOUR TURN, DRIVE (EVERY METRE AND PIVOT BURNS FUEL), THEN AIM THE GUN.",
-    "RANGE COMES FROM SHOT POWER. YOUR TURN ENDS WHEN YOU HAVE NO SHELLS LEFT.",
-    "A SIDE HIT TAKES 33% OF A TANK'S HEALTH, THE FRONT 17% AND THE REAR 50%.",
+    "WITH NO CLEAR SHOT, USE THE MORTAR: PICK A SPOT FROM ABOVE. IT LANDS IN THE RING.",
+    "YOUR TURN ENDS WHEN YOU HAVE NO SHELLS LEFT.",
+    "A SIDE HIT TAKES 33% OF A TANK'S HEALTH, THE FRONT 17%, THE REAR 50%, A MORTAR 20%.",
     "A LOW HIT ON THE SIDE DAMAGES THE TRACKS: HALF FUEL NEXT TURN.",
     "NEITHER TANK KNOWS WHERE THE OTHER IS UNLESS IT SEES IT. FIRING GIVES YOU AWAY,",
     "SO MOVE AFTERWARDS. THE MAP OUTLINES WHERE THE OPPONENT WAS LAST SEEN.",

@@ -65,19 +65,15 @@ public:
     Tank(VulkanContext& ctx, CommandContext& commands, const std::string& modelPath,
          bool animateTracks = true);
 
-    // Muzzle velocity range for shotPower() = 0..1 (see shotSpeed()). Tuned
-    // against Projectile::kGravity so a level shot at minimum power lands
-    // within a few hull lengths and at maximum power reaches across the
-    // boundary -- see tests/ProjectileTest.cpp's (elevation, power) table.
-    static constexpr float kMinShotSpeed = 4.5f * Projectile::kPace;
-    static constexpr float kMaxShotSpeed = 45.0f * Projectile::kPace;
+    // The gun always fires at this speed, so that aiming it is only ever a matter of pointing it:
+    // a level shot falls about a metre in 120.
+    static constexpr float kShotSpeed = 45.0f * Projectile::kPace;
     // Held-key adjustment rates and the gun's hull-relative travel -- public
     // so the AI can size its per-frame convergence tolerances and knows
     // when an elevation it wants is past the stop.
     static constexpr float kGunElevationSpeedRadians = 0.1745329f;  // 10 degrees/s
     static constexpr float kMinimumGunElevation = -0.1745329f;      // -10 degrees
     static constexpr float kMaximumGunElevation = 0.3490659f;       // +20 degrees
-    static constexpr float kShotPowerAdjustSpeed = 0.5f;  // full 0..1 range in 2 seconds held
 
     // Held-key-equivalent snapshot for one update() call -- decouples Tank
     // from InputManager/GLFW entirely, so anything (a real player or the
@@ -89,17 +85,16 @@ public:
         float turn = 0.0f;      // of the hull, positive left; see hullTurn for a driver's steering
         float traverse = 0.0f;  // positive left, like turn
         float elevate = 0.0f;
-        float power = 0.0f;
 
-        // Reads the current W/S/A/D/Q/E/R/F/T/G key state.
+        // Reads the current W/S/A/D/Q/E/R/F key state.
         // `driveEnabled=false` zeroes throttle/turn only (chassis coasts to
         // rest under the same braking a released throttle already produces
         // -- see MatchState's fuel-limited movement: driving stops when a
         // turn's fuel is spent, but aiming/firing do not) -- turret,
-        // elevation and power stay live either way.
+        // and elevation stay live either way.
         static Controls fromInput(const InputManager& input, bool driveEnabled);
-        // Adds the sticks and bumpers on top; `driveEnabled` as above, and
-        // `aimEnabled` likewise for turret, elevation and power.
+        // Adds the sticks on top; `driveEnabled` as above, and `aimEnabled`
+        // likewise for turret and elevation.
         void addGamepad(const Gamepad& pad, bool driveEnabled, bool aimEnabled);
     };
 
@@ -134,11 +129,8 @@ public:
     float turretYaw() const { return turretYaw_; }
     float turretTurnSpeed() const { return turretTurnSpeedRadians_; }  // rad/s
     float gunElevation() const { return gunElevation_; }
-    // Normalized 0..1, adjusted by held T (up)/G (down) keys in update().
-    // Alongside turret yaw and gun elevation as the third manual-aiming
-    // axis: elevation shapes the arc, power sets how far it flies.
-    float shotPower() const { return shotPower_; }
-    float shotSpeed() const { return glm::mix(kMinShotSpeed, kMaxShotSpeed, shotPower_); }
+    // On the turret roof, clear of the hull's own collision height.
+    glm::vec3 mortarWorldPosition() const { return position_ + up_ * (height_ + 0.6f); }
     // Hull's local-space X extent (outer edge to outer edge) -- see load().
     float hullWidth() const { return hullWidth_; }
     float hullLength() const { return hullLength_; }
@@ -184,11 +176,8 @@ public:
     // Start a firing response: snap the barrel rearward into its return
     // spring and add a small opposite impulse to the planar hull velocity.
     // Projectile/muzzle effects should be spawned before calling this so
-    // they originate at the muzzle's pre-recoil position. `powerFraction`
-    // (0..1, see shotPower()) scales both the kick and the hull impulse --
-    // "recoil scales visibly with power" -- while the barrel's authored
-    // maximum travel stays fixed regardless of power.
-    void applyGunRecoil(float powerFraction);
+    // they originate at the muzzle's pre-recoil position.
+    void applyGunRecoil();
 
     // Baked-in correction for the source model's own axes/scale/pivot,
     // applied before the computed world orientation. Tuned once by
@@ -285,7 +274,6 @@ private:
 
     float turretYaw_ = 0.0f;  // radians, relative to the hull, about local +Y
     float gunElevation_ = 0.0f;  // radians; positive raises the muzzle
-    float shotPower_ = 0.5f;     // normalized 0..1; see shotPower()/shotSpeed()
 
     // Positive distance moves the barrel backward along its local -Z axis.
     // Firing changes this immediately; a damped spring returns it to rest.

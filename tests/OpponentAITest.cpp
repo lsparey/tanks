@@ -1,3 +1,4 @@
+#include "scene/Mortar.h"
 #include "scene/OpponentAI.h"
 #include "scene/Projectile.h"
 
@@ -10,76 +11,21 @@ void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
 
-// Independently verifies solvePowerForDistance's closed-form algebra by
-// numerically integrating the same ballistic motion Projectile uses (see
-// tests/ProjectileTest.cpp's own landingDistance()), rather than
-// re-deriving the same formula a second time -- that would just duplicate
-// whatever bug the derivation had, not catch it.
-float landingDistance(float speed, float dropHeight, float elevationRadians) {
-    Projectile shell;
-    shell.position = {0.0f, dropHeight, 0.0f};
-    shell.previousPosition = shell.position;
-    shell.velocity = {0.0f, speed * std::sin(elevationRadians), speed * std::cos(elevationRadians)};
-    shell.lifetimeRemaining = 1e6f;
-    constexpr float kStep = 1.0f / 240.0f;
-    float simulated = 0.0f;
-    while (shell.position.y > 0.0f) {
-        shell.update(kStep);
-        simulated += kStep;
-        if (simulated > 300.0f) throw std::runtime_error("shell did not land within a bounded simulation window");
-    }
-    float t = shell.previousPosition.y / (shell.previousPosition.y - shell.position.y);
-    glm::vec3 landing = glm::mix(shell.previousPosition, shell.position, t);
-    return glm::length(glm::vec2(landing.x, landing.z));
-}
-
 int main() {
-    // solvePowerForDistance: monotonic in distance, clamped at both ends --
-    // mirrors item 4's own landing-distance monotonicity tests. Elevation
-    // 0 exactly reproduces the original level-shot algebra.
-    {
-        constexpr float kDropHeight = 1.5f, kElevation = 0.0f, kGravity = Projectile::kGravity, kMinSpeed = 4.5f * Projectile::kPace, kMaxSpeed = 45.0f * Projectile::kPace;
-        float previous = -1.0f;
-        for (float distance : {5.0f, 20.0f, 50.0f, 90.0f, 140.0f}) {
-            float power = OpponentAI::solvePowerForDistance(distance, kDropHeight, kElevation, kGravity, kMinSpeed, kMaxSpeed);
-            require(power >= 0.0f && power <= 1.0f, "Solved power stays within [0, 1]");
-            require(power > previous, "Solved power is strictly monotonic in distance");
-            previous = power;
+    // The gun's elevation: a shell sent off at it passes through the point asked for.
+    for (float distance : {15.0f, 60.0f, 140.0f})
+        for (float rise : {-12.0f, 0.0f, 15.0f}) {
+            constexpr float kSpeed = 45.0f * Projectile::kPace;
+            const auto elevation = OpponentAI::elevationFor(distance, rise, Projectile::kGravity, kSpeed);
+            require(elevation.has_value(), "The gun reaches across the map");
+            Projectile shell;
+            shell.position = shell.previousPosition = {0, 0, 0};
+            shell.velocity = {0.0f, kSpeed * std::sin(*elevation), kSpeed * std::cos(*elevation)};
+            while (shell.position.z < distance) shell.update(1.0f / 960.0f);
+            const float t = (distance - shell.previousPosition.z) / (shell.position.z - shell.previousPosition.z);
+            require(std::abs(glm::mix(shell.previousPosition.y, shell.position.y, t) - rise) < 0.03f, "The solved elevation goes through the target");
         }
-        require(OpponentAI::solvePowerForDistance(0.0f, kDropHeight, kElevation, kGravity, kMinSpeed, kMaxSpeed) == 0.0f,
-                "A target at zero distance clamps to minimum power");
-        require(OpponentAI::solvePowerForDistance(10000.0f, kDropHeight, kElevation, kGravity, kMinSpeed, kMaxSpeed) == 1.0f,
-                "A target far beyond the reachable range clamps to maximum power");
-    }
-    // At a fixed non-level elevation, the solved speed must still land at
-    // (approximately) the requested horizontal distance -- this is the
-    // exact bug that once made shots sail over the player: solving as
-    // if elevation were 0 while actually firing a few degrees up. Distances
-    // are chosen to keep the required speed inside [kMinSpeed, kMaxSpeed]
-    // (unclamped) for every dropHeight, so this isolates the algebra from
-    // the separate, expected min/max-power clamping tested above.
-    {
-        constexpr float kElevation = 0.0523599f;  // 3 degrees
-        constexpr float kGravity = Projectile::kGravity, kMinSpeed = 4.5f * Projectile::kPace, kMaxSpeed = 45.0f * Projectile::kPace;
-        auto checkLands = [&](float dropHeight, float distance) {
-            float power = OpponentAI::solvePowerForDistance(distance, dropHeight, kElevation, kGravity, kMinSpeed, kMaxSpeed);
-            float speed = kMinSpeed + power * (kMaxSpeed - kMinSpeed);
-            float actual = landingDistance(speed, dropHeight, kElevation);
-            require(std::abs(actual - distance) < 0.5f,
-                    "Solved power lands within half a unit of the requested distance at a fixed elevation");
-        };
-        for (float dropHeight : {1.5f, 3.0f}) {
-            for (float distance : {30.0f, 50.0f, 80.0f}) checkLands(dropHeight, distance);
-        }
-        for (float distance : {50.0f, 80.0f}) checkLands(6.0f, distance);
-    }
-    // A target sitting too far above the muzzle for the fixed upward
-    // elevation alone to ever reach clamps to maximum power rather than
-    // computing a nonsensical (negative/NaN) required speed.
-    {
-        float power = OpponentAI::solvePowerForDistance(5.0f, -100.0f, 0.0523599f, Projectile::kGravity, 4.5f, 45.0f);
-        require(power == 1.0f, "An unreachably elevated target clamps to maximum power");
-    }
+    require(!OpponentAI::elevationFor(1000.0f, 0.0f, 10.0f, 50.0f), "Out of reach is no elevation at all");
 
     using namespace OpponentAI;
     // Aim: better with difficulty, with accuracy crates, and with each shot at the same place.
@@ -92,14 +38,22 @@ int main() {
             require(aimSpread(kMedium, 0, shot + 1) < aimSpread(kMedium, 0, shot), "Staying put gets you hit");
         require(aimSpread(kEasy, 0, 50) > 0 && aimSpread(kEasy, 0, 50) == aimSpread(kEasy, 0, 60), "But it never becomes perfect");
     }
-    // Where to fire from.
+    // What a shot is worth, allowing for missing.
     {
         const float spread = aimSpread(kMedium, 0, 0);
-        auto score = [&](Spot spot, const Difficulty& level = kMedium, bool seen = true) { return scoreSpot(spot, level, spread, seen); };
-        const Spot plain{.drive = 10, .targetDistance = 50, .shotDamage = 1};
+        require(gunWorth(1, 0, 90) == 1 && gunWorth(1, spread, 90) < gunWorth(1, spread, 30), "Closer is easier to hit from");
+        require(gunWorth(1.5f, spread, 50) > gunWorth(1, spread, 50), "A shot at the rear beats one at the side");
+        auto mortar = [&](float distance, float error) { return mortarWorth(Mortar::kDamage, error, Mortar::scatter(distance, 0, false), distance); };
+        require(mortar(100, spread) < mortar(30, spread) && mortar(60, aimSpread(kEasy, 0, 0)) < mortar(60, 0), "The mortar likewise");
+        require(mortar(60, 0) < gunWorth(1, 0, 60), "Nobody lobs a shell at a side the gun can hit");
+    }
+    // Where to fire from.
+    {
+        auto score = [&](Spot spot, const Difficulty& level = kMedium, bool seen = true) { return scoreSpot(spot, level, seen); };
+        const Spot plain{.drive = 10, .targetDistance = 50, .shotWorth = 1};
         auto with = [&](auto change) { Spot spot = plain; change(spot); return spot; };
-        require(score(plain) > score(with([](Spot& s) { s.shotDamage = 0; })), "Somewhere with a shot beats somewhere without");
-        require(score(with([](Spot& s) { s.shotDamage = 1.5f; })) > score(plain), "A shot at the rear beats one at the side");
+        require(score(plain) > score(with([](Spot& s) { s.shotWorth = 0; })), "Somewhere with a shot beats somewhere without");
+        require(score(with([](Spot& s) { s.shotWorth = 1.5f; })) > score(plain), "A shot at the rear beats one at the side");
         require(score(with([](Spot& s) { s.targetDistance = 25; })) > score(plain), "Closer is easier to hit from");
         require(score(with([](Spot& s) { s.drive = 30; })) < score(plain), "Driving further costs fuel");
         const Spot hidden = with([](Spot& s) { s.hidden = true; });

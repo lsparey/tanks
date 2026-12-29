@@ -464,9 +464,8 @@ int main() {
 
     // 18. dispersionDegrees, pinned.
     {
-        require(MatchState::dispersionDegrees(0.0f) == 1.5f, "Baseline dispersion with no accuracy bonus");
-        require(MatchState::dispersionDegrees(0.5f) == 1.0f, "Partial accuracy bonus reduces dispersion");
-        require(MatchState::dispersionDegrees(1.5f) == 0.0f, "Full accuracy bonus removes dispersion");
-        require(MatchState::dispersionDegrees(2.0f) == 0.0f, "Dispersion cannot go negative");
+        require(MatchState::dispersionDegrees(0.0f) == MatchState::kBaseDispersionDegrees, "Baseline dispersion with no accuracy bonus");
+        require(MatchState::dispersionDegrees(0.5f) < MatchState::dispersionDegrees(0.0f), "An accuracy crate reduces it");
+        require(MatchState::dispersionDegrees(3.0f) > 0.0f, "But never to nothing");
     }
 }

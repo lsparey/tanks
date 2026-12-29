@@ -16,6 +16,7 @@ struct TrackMark {
     float lifetimeRemaining = 7.0f;
     float initialLifetime = 7.0f;
     bool alive = true;
+    int owner = 0;  // CombatantId
 
     void update(float deltaTime) {
         lifetimeRemaining -= deltaTime;

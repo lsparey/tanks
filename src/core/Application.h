@@ -156,6 +156,7 @@ private:
     enum class CameraMode {
         HullFollow,
         TurretAim,
+        Mortar,  // from above, choosing where the mortar lands; only in your own turn
         Free,
     };
 
@@ -228,6 +229,20 @@ private:
     // the controls alone.
     float viewBlend_ = 1.0f;
     void changeView(CameraMode mode);
+    // The mortar view: where it is aimed, and the ground there, smoothed so the view does not bob.
+    glm::vec2 mortarAim_{0.0f};
+    float mortarGround_ = 0.0f, mortarWatched_ = 0.0f;  // seconds since its shell landed
+    bool prevMortarKeyDown_ = false, leavingMortar_ = false;
+    bool mayAimMortar() const;
+    void openMortarView();
+    void moveMortarAim(glm::vec2 move);  // metres east and north
+    void updateMortarView(float deltaTime);
+    glm::vec3 mortarTarget() const { return {mortarAim_.x, surfaceAt(mortarAim_.x, mortarAim_.y), mortarAim_.y}; }
+    float surfaceAt(float x, float z) const;  // the ground, or the water over it
+    // Looking down on the map would show a tank the viewer's own cannot see, so it is left out,
+    // with its shadow and tracks.
+    bool hidesOther() const;
+    bool seesOther() const;
     bool aimHeld_ = false;  // the gun view lasts only while the trigger is held
     glm::vec3 blendFromEye_{0.0f};
     glm::vec3 blendFromFront_{0.0f, 0.0f, -1.0f};
@@ -355,7 +370,7 @@ private:
     // player's moving-rigid-body one.
     std::unique_ptr<Tank> opponentTank_;
     std::unique_ptr<InputManager> input_;
-    KeyRamp traverseRamp_, elevateRamp_, powerRamp_;  // the player's aiming keys
+    KeyRamp traverseRamp_, elevateRamp_;  // the player's aiming keys
     GamepadDevice gamepadDevice_;
     Gamepad gamepad_;
     InputDevice inputDevice_ = InputDevice::Keyboard;  // names the buttons in hints
@@ -544,7 +559,7 @@ private:
     std::array<OpponentAI::Difficulty, 2> aiDifficulty_{OpponentAI::kMedium, OpponentAI::kMedium};  // by CombatantId
     // --match-trial: matches between two computer players, as fast as they can be worked out.
     struct MatchTrial {
-        struct Side { int shots = 0, hits = 0; float damage = 0.0f, selfDamage = 0.0f; };
+        struct Side { int shots = 0, hits = 0, mortars = 0, mortarHits = 0; float damage = 0.0f, mortarDamage = 0.0f, selfDamage = 0.0f; };
         int matches = 0;  // still to play
         uint32_t steps = 0;
         std::array<Side, 2> side{};
@@ -556,9 +571,7 @@ private:
         // Aim point in the target hull's own frame: meters along its
         // forward axis, meters above its base.
         float aimAlong = 0.0f, aimHeight = 0.0f;
-        // World-space launch elevation -- world rather than gun-relative,
-        // since the gun pitches with the hull on a slope.
-        float worldElevation = 0.0f;
+        bool mortar = false;  // aimed at the ground under the aim point
         float damage = 0.0f;
         float score = 0.0f;   // to compare plans by
         float miss = 1e9f;    // metres, when nothing lands
@@ -587,7 +600,7 @@ private:
         TacticalPlan plan;
         int partsPlanned = 0;
         bool aimSolved = false;
-        float yawError = 0.0f, rangeError = 0.0f;  // of this shot: radians, and part of the range
+        float yawError = 0.0f, pitchError = 0.0f;  // of this shot, in radians
         int replans = 0;
         float aimSeconds = 0.0f;
     };
@@ -780,7 +793,7 @@ private:
     // Stops rolling, then turns to `yaw`. Nothing left to do: no controls.
     static Tank::Controls stopFacing(const Tank& self, float yaw);
     // Plans one part of the shot; true after the last. All in one frame would be a visible hitch.
-    static constexpr int kPlanParts = 4;
+    static constexpr int kPlanParts = 5;
     bool planShot(const Tank& self, CombatantId selfId);
     // Moves the gun towards the planned shot; true once it is on it.
     bool aimAt(const Tank& self, const ArmourHit::Hull& target, AiTurnState& turn, float deltaTime, Tank::Controls& controls) const;
@@ -793,7 +806,9 @@ private:
     void playAnother(bool changeSettings);
     // Player call site is fireProjectile(*tank_, CombatantId::Player);
     // opponent AI calls fireProjectile(*opponentTank_, CombatantId::Opponent).
-    void fireProjectile(Tank& firingTank, CombatantId firer);
+    // With somewhere to land, it is the mortar that fires.
+    static ArmourHit::Hit hitBy(const Projectile& shell, const ArmourHit::Hull& hull, glm::vec3 point, float blastScale, float damageScale);
+    void fireProjectile(Tank& firingTank, CombatantId firer, std::optional<glm::vec3> mortarAt = {});
     void spawnGroundScorch(glm::vec3 point, float reach = 1.0f);
     void updateProjectilesAndCollisions(float deltaTime);
     // What a shell's last update() step (previousPosition -> position) ran
@@ -811,15 +826,15 @@ private:
     };
     std::optional<ShellImpact> findShellImpact(const Projectile& shell, const Hulls& hulls, std::span<const TreeInstance> trees,
                                                std::span<const RockInstance> rocks) const;
-    // Flies a shell from `muzzle` at `velocity` through findShellImpact (no side effects),
+    // Flies a shell just fired through findShellImpact (no side effects),
     // against these tanks, and reports what it does to each and how far it misses by.
     struct SimulatedShot { float targetDamage = 0.0f, selfDamage = 0.0f, miss = 1e9f; };
-    SimulatedShot simulateShot(glm::vec3 muzzle, glm::vec3 velocity, const Hulls& hulls, CombatantId shooter,
+    SimulatedShot simulateShot(Projectile shell, const Hulls& hulls, CombatantId shooter,
                                std::span<const TreeInstance> trees, std::span<const RockInstance> rocks) const;
-    // Searches world elevations x aim points on the target's hull with simulateShot from a
+    // Tries aim points on the target's hull with the gun, then the mortar, from a
     // firing position (the pivot, the muzzle's height and its horizontal reach from the
     // pivot -- the real ones, or a hypothetical spot's) and returns the best. A `part` of
-    // kPlanParts is one aim point; without one, a quick look at the middle of the hull, for scouting. damage is 0 when
+    // kPlanParts is one of those; without one, a quick look, for scouting. damage is 0 when
     // nothing lands; the plan is then the nearest miss.
     TacticalPlan planTacticalShot(glm::vec2 pivotXZ, float muzzleY, float muzzleReach, const ArmourHit::Hull& target,
                                   CombatantId selfId, std::optional<int> part) const;

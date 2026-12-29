@@ -59,13 +59,11 @@ public:
         return (std::abs(forwardSpeed) * kFuelPerMeter + std::abs(angularSpeed) * kFuelPerRadian) * deltaTime;
     }
 
-    // Shot dispersion in degrees at a given permanent accuracyBonus (see
-    // CombatantState::accuracyBonus, raised by collecting TighterAccuracy).
-    // "Introduced as a small default" (PLAN.md): this baseline inaccuracy is
-    // new with power-up crates, not present before this item.
-    static constexpr float kBaseDispersionDegrees = 1.5f;
+    // How far off, in degrees either way, a person's gun can be; each accuracy crate
+    // (CombatantState::accuracyBonus) closes it up. The mortar's is Mortar::scatter.
+    static constexpr float kBaseDispersionDegrees = 0.8f;
     static float dispersionDegrees(float accuracyBonus) {
-        return std::max(0.0f, kBaseDispersionDegrees - accuracyBonus);
+        return kBaseDispersionDegrees / (1.0f + std::max(0.0f, accuracyBonus));
     }
 
     // A read-only snapshot of one combatant, returned by combatant().

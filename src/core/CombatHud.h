@@ -14,7 +14,6 @@ struct State {
     glm::vec3 position{0}, forward{0,0,1}, aimDirection{0,0,1};
     glm::vec4 aimClip{0,0,0,1};
     float speed = 0, turretYaw = 0, gunElevation = 0;
-    float shotPower = 0;  // normalized 0..1; see Tank::shotPower/shotSpeed
     float boundaryHalfExtent = 1, fps = 0, gpuMs = 0;
     std::span<const Box> targets;
     std::optional<Sighting::Known> opponent;  // on the map: solid in view, an outline where last seen
@@ -44,6 +43,17 @@ struct State {
     bool rangeOnTarget = false;
     float focalLength = 0.0f;
     float gunLowest = -.17f, gunHighest = .35f;  // the ends of the elevation scale
+    // Looking down to choose where the mortar lands: somewhere inside the first ring, with its
+    // blast reaching as far as the second. Each goes round the ground, in clip space.
+    struct MortarSight {
+        glm::vec3 at{0};
+        glm::vec4 clip{0,0,0,1};
+        std::span<const glm::vec4> scatterRing, blastRing;
+        float distance = 0, seconds = 0, scatter = 0;
+        bool tooClose = false;
+        std::optional<glm::vec4> lastSeen;  // the opponent, when out of view
+    };
+    std::optional<MortarSight> mortar;
     InputDevice device = InputDevice::Keyboard;  // whose buttons the hints name
     bool help = false, diagnostics = false, treeLod = true, reflectionRays = true;
 

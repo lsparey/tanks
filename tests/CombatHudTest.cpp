@@ -113,6 +113,29 @@ int main() {
         require(onTarget!=withSight,"Laser on target changes the sight");
     }
 
+    // The mortar's sight, at every size of window, with the opponent last seen anywhere.
+    {
+        std::vector<glm::vec4> inner, outer;
+        for (int i=0;i<48;++i) {
+            const float a=6.2831853f*i/48;
+            inner.push_back({.11f*std::cos(a),.19f*std::sin(a),0,1});
+            outer.push_back({.22f*std::cos(a),.38f*std::sin(a),0,1});
+        }
+        for (auto extent : {glm::vec2(640,480),glm::vec2(1280,720),glm::vec2(3840,2160),glm::vec2(720,1280)})
+            for (glm::vec4 seen : {glm::vec4(.3f,.4f,0,1),glm::vec4(.999f,.999f,0,1),glm::vec4(-.999f,-.999f,0,1),glm::vec4(0,0,0,-1)}) {
+                size_t sizes[2];
+                for (bool tooClose : {false,true}) {
+                    state.mortar=CombatHud::State::MortarSight{{10,0,-20},{0,0,0,1},inner,outer,84,3.3f,5.4f,tooClose,seen};
+                    hud.begin(); CombatHud::draw(hud,extent,state);
+                    sizes[tooClose]=hud.vertices().size();
+                    require(hud.missingGlyphs()==0,"The mortar's sight uses only letters that exist");
+                    for (auto& v:hud.vertices()) require(std::abs(v.position.x)<=1.001f && std::abs(v.position.y)<=1.001f,"The mortar's sight stays on the screen");
+                }
+                require(sizes[0]!=sizes[1],"Being too close to fire is said");
+            }
+        state.mortar.reset();
+    }
+
     state.help=false;
     state.diagnostics=false;
     state.aimClip={0,0,0,1};

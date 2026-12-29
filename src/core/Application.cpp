@@ -1,5 +1,6 @@
 #include "Application.h"
 #include "SavedSettings.h"
+#include "../scene/Mortar.h"
 #include "../scene/Steering.h"
 #include "../scene/PowerUpShape.h"
 #include "PowerUpIcon.h"
@@ -28,6 +29,7 @@
 #include <string>
 #include <utility>
 
+#include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "../render/PlantGeometry.h"
@@ -65,6 +67,7 @@ constexpr uint32_t kWindowHeight = 720;
 // Slots 0–7 retain the broad frame phases. Slots 8–10 subdivide scenery
 // chronologically as 3 -> 8 (bark) -> 9 (depth) -> 10 (leaves) -> 4 (props).
 constexpr uint32_t kGpuTimestampsPerFrame = 12;
+constexpr float kMortarViewHeight = 46.0f;  // metres over where it is aimed
 constexpr float kAimProjectionDistance = 25.0f;
 constexpr std::array<Application::TreeLodMode,8> kTreeLodBenchmarkModes = {
     Application::TreeLodMode::Previous, Application::TreeLodMode::Reduced,
@@ -1586,9 +1589,17 @@ void Application::mainLoop() {
                     case CameraMode::TurretAim:
                         changeView(matchEnabled_ ? CameraMode::HullFollow : CameraMode::Free);
                         break;
+                    case CameraMode::Mortar:
                     case CameraMode::Free: changeView(CameraMode::HullFollow); break;
                 }
             }
+            const bool mortarKeyDown = glfwGetKey(window_, GLFW_KEY_T) == GLFW_PRESS;
+            if ((mortarKeyDown && !prevMortarKeyDown_) || (gamepad_.pressed(Gamepad::RightBumper) && cameraMode_ != CameraMode::Free)) {
+                aimHeld_ = false;
+                if (cameraMode_ == CameraMode::Mortar) changeView(CameraMode::HullFollow);
+                else if (mayAimMortar()) openMortarView();
+            }
+            prevMortarKeyDown_ = mortarKeyDown;
             // Held, the left trigger looks down the gun; let go, it is back to driving.
             if (gamepad_.pressed(Gamepad::Aim) && cameraMode_ == CameraMode::HullFollow) {
                 aimHeld_ = true;
@@ -1619,7 +1630,12 @@ void Application::mainLoop() {
         // (ghosting/trail) inspection.
         if (drivePreview_ && frameCounter_ == 90) input_->holdKey(GLFW_KEY_W);
         if (drivePreview_ && frameCounter_ == 300) input_->releaseKey(GLFW_KEY_W);
-        if (weaponPreview_ && frameCounter_ == 90) fireProjectile(*tank_, CombatantId::Player);
+        if (referenceView_ == "mortar" && frameCounter_ == 40) {
+            referenceView_.clear();
+            openMortarView();
+        }
+        if (weaponPreview_ && frameCounter_ == 90) fireProjectile(*tank_, CombatantId::Player,
+            cameraMode_ == CameraMode::Mortar ? std::optional(mortarTarget()) : std::nullopt);
         // Weapon preview aimed at the water reference view: stage a shell
         // splash at the deepest-water target the camera is already looking
         // at, so splash spray/foam/wave tuning is screenshot-iterable
@@ -1707,13 +1723,22 @@ void Application::mainLoop() {
                                             opponentFootprintRadius_});
             }
             Tank::Controls playerControls = Tank::Controls::fromInput(*input_, driveEnabled);
-            if (!playerTurnActive) playerControls.traverse = playerControls.elevate = playerControls.power = 0.0f;
+            if (!playerTurnActive) playerControls.traverse = playerControls.elevate = 0.0f;
             playerControls.traverse = traverseRamp_.update(playerControls.traverse, deltaTime);
             playerControls.elevate = elevateRamp_.update(playerControls.elevate, deltaTime);
-            playerControls.power = powerRamp_.update(playerControls.power, deltaTime);
             // The sticks fly the free camera while it is in use; the keyboard
             // has keys enough for both.
             if (cameraMode_ != CameraMode::Free) playerControls.addGamepad(gamepad_, driveEnabled, playerTurnActive);
+            if (cameraMode_ == CameraMode::Mortar) {
+                if (playerTurnActive && !pauseMenuOpen_) {
+                    constexpr float kKeySpeed = 45.0f;  // metres a second; the stick's too
+                    // The mouse moves it as far as a pointer would on the screen.
+                    const float perPixel = 2.0f * kMortarViewHeight * std::tan(glm::radians(30.0f)) / static_cast<float>(swapchain_->extent().height);
+                    const glm::vec2 mouse = input_->mouseDelta() * perPixel;
+                    moveMortarAim(glm::vec2(-playerControls.traverse, playerControls.elevate) * kKeySpeed * deltaTime + glm::vec2(mouse.x, -mouse.y));
+                }
+                playerControls.traverse = playerControls.elevate = 0.0f;
+            }
             playerControls.turn = hullTurn(playerControls.throttle, playerControls.turn, tank.signedSpeed());
             tank.update(playerControls, deltaTime, *terrain_,
                           playerObstacles, boundaryHalfExtent_, wadeDepth);
@@ -1764,7 +1789,10 @@ void Application::mainLoop() {
         // change). Only excluded during Resolving (a shell of yours is
         // already in flight) or when it's not your turn at all.
         bool fireEnabled = playerTurnActive && !pauseMenuOpen_ && (!matchEnabled_ || matchState_.phase() == Phase::Turn);
-        if (fireDown && !prevFireDown_ && fireEnabled) fireProjectile(tank, mover);
+        if (fireDown && !prevFireDown_ && fireEnabled) {
+            if (cameraMode_ != CameraMode::Mortar) fireProjectile(tank, mover);
+            else if (glm::distance(mortarAim_, glm::vec2(tank.position().x, tank.position().z)) >= Mortar::kNearest) fireProjectile(tank, mover, mortarTarget());
+        }
         prevFireDown_ = fireDown;
         }
 
@@ -1813,6 +1841,8 @@ void Application::mainLoop() {
         lastHit_.age += deltaTime;
         updateHandOver(wasPaused, deltaTime);
 
+        updateMortarView(deltaTime);
+
         // Turn camera: during the opponent's turn, override cameraMode_'s
         // own view to follow the opponent tank, then its fired shell, and
         // blend (rather than cut) both into and out of that view so the
@@ -1859,9 +1889,9 @@ void Application::mainLoop() {
                 break;
             case AwayCameraTarget::Shell: {
                 const Projectile& shell = projectiles_.front();
-                glm::vec3 travelDirection = glm::length(shell.velocity) > 1e-4f
-                                                 ? glm::normalize(shell.velocity)
-                                                 : opponentTank_->forward();
+                // Level with a mortar shell: one coming down would turn the view upside down.
+                const glm::vec3 way = shell.mortar ? glm::vec3(shell.velocity.x, 0.0f, shell.velocity.z) : shell.velocity;
+                glm::vec3 travelDirection = glm::length(way) > 1e-4f ? glm::normalize(way) : opponentTank_->forward();
                 camera_.followTarget(shell.position, travelDirection);
                 rawDesiredEye = camera_.position();
                 rawDesiredEye.y = std::max(rawDesiredEye.y, terrain_->heightAt(rawDesiredEye.x, rawDesiredEye.z) + ChaseCamera::kGroundClearance);
@@ -1876,6 +1906,13 @@ void Application::mainLoop() {
                     case CameraMode::TurretAim:
                         followTank(viewersTank(), true, deltaTime);
                         break;
+                    case CameraMode::Mortar: {
+                        // North at the top, as on the map, and leaning a little so that hills and trees have height.
+                        const glm::vec3 below(mortarAim_.x, mortarGround_, mortarAim_.y);
+                        const glm::vec3 eye = below + glm::vec3(0.0f, kMortarViewHeight, 0.3f * kMortarViewHeight);
+                        camera_.setPose(eye, below - eye);
+                        break;
+                    }
                     case CameraMode::Free:
                         if (!cameraTransitioning_ && !pauseMenuOpen_) camera_.update(*input_, gamepad_, deltaTime);
                         break;
@@ -1893,7 +1930,7 @@ void Application::mainLoop() {
             camera_.setPose(blendedEye, blendedFront);
             if (cameraBlend_ >= 1.0f) cameraTransitioning_ = false;
         } else if (viewBlend_ < 1.0f && desiredCameraTarget == AwayCameraTarget::None && cameraMode_ != CameraMode::Free) {
-            constexpr float kViewBlendDuration = 0.18f;
+            const float kViewBlendDuration = cameraMode_ == CameraMode::Mortar || leavingMortar_ ? 0.45f : 0.18f;
             viewBlend_ = std::min(1.0f, viewBlend_ + deltaTime / kViewBlendDuration);
             const float t = glm::smoothstep(0.0f, 1.0f, viewBlend_);
             camera_.setPose(glm::mix(blendFromEye_, rawDesiredEye, t), glm::normalize(glm::mix(blendFromFront_, rawDesiredFront, t)));
@@ -1942,14 +1979,15 @@ bool Application::advanceMatchTrial() {
         for (CombatantId id : {CombatantId::Player, CombatantId::Opponent}) {
             const auto& side = trial_.side[static_cast<size_t>(id)];
             std::cout << (id == CombatantId::Player ? " player" : " opponent") << " shots " << side.shots << " hits " << side.hits
-                      << " damage " << side.damage << " self " << side.selfDamage;
+                      << " damage " << side.damage << " self " << side.selfDamage << " mortars " << side.mortars << " mortarHits " << side.mortarHits
+                      << " mortarDamage " << side.mortarDamage;
         }
         if (!winner) {  // where it had got to, in case a computer player was stuck
             const auto active = static_cast<size_t>(matchState_.activeCombatant());
             const AiTurnState& turn = aiTurnState_[active];
             std::cout << " stuck " << active << " phase " << int(matchState_.phase()) << " stage " << int(turn.stage) << " solved "
                       << turn.aimSolved << " retreating " << turn.retreating << " fuel " << matchState_.combatant(matchState_.activeCombatant()).fuelRemaining
-                      << " elevation " << turn.plan.worldElevation << " damage " << turn.plan.damage;
+                      << " mortar " << turn.plan.mortar << " damage " << turn.plan.damage;
         }
         std::cout << '\n' << std::flush;
         trial_.steps = 0;
@@ -1979,7 +2017,59 @@ void Application::changeView(CameraMode mode) {
         blendFromFront_ = camera_.front();
         viewBlend_ = 0.0f;
     }
+    leavingMortar_ = cameraMode_ == CameraMode::Mortar;
     cameraMode_ = mode;
+}
+
+float Application::surfaceAt(float x, float z) const {
+    const float ground = terrain_->heightAt(x, z);
+    return std::max(ground, waterLevelAt(x, z).value_or(ground));
+}
+
+bool Application::mayAimMortar() const {
+    return !matchEnabled_ || (matchState_.activeCombatant() == viewer() && matchState_.phase() == Phase::Turn && !cameraTransitioning_ && !handOver_.covered());
+}
+
+void Application::openMortarView() {
+    const Tank& tank = viewersTank();
+    const auto& known = sightings_[static_cast<size_t>(viewer())].known();
+    if (matchEnabled_ && known) {
+        mortarAim_ = {known->position.x, known->position.z};
+    } else {
+        constexpr float kAhead = 50.0f;
+        const glm::vec3 at = tank.position() + tank.aimDirection() * kAhead;
+        mortarAim_ = {at.x, at.z};
+    }
+    moveMortarAim({0.0f, 0.0f});
+    mortarGround_ = mortarTarget().y;
+    changeView(CameraMode::Mortar);
+}
+
+void Application::moveMortarAim(glm::vec2 move) {
+    const float most = boundaryHalfExtent_ - 1.0f;
+    mortarAim_ = glm::clamp(mortarAim_ + glm::vec2(move.x, -move.y), -most, most);
+}
+
+void Application::updateMortarView(float deltaTime) {
+    if (viewBlend_ >= 1.0f) leavingMortar_ = false;
+    if (cameraMode_ != CameraMode::Mortar) return;
+    mortarGround_ += (mortarTarget().y - mortarGround_) * (1.0f - std::exp(-5.0f * deltaTime));
+    if (!matchEnabled_) return;
+    // It stays to see the shell land, then goes back to the tank, which has only seconds to get away.
+    constexpr float kWatchSeconds = 1.0f;
+    const bool landed = matchState_.phase() == Phase::Resolving && projectiles_.empty() && matchState_.combatant(viewer()).shellsRemaining == 0;
+    mortarWatched_ = landed ? mortarWatched_ + deltaTime : 0.0f;
+    if (mortarWatched_ > kWatchSeconds || matchState_.activeCombatant() != viewer() || matchState_.isGameOver()) changeView(CameraMode::HullFollow);
+}
+
+bool Application::seesOther() const {
+    const auto& known = sightings_[static_cast<size_t>(viewer())].known();
+    return !matchEnabled_ || matchState_.isGameOver() || (known && known->inView);
+}
+
+bool Application::hidesOther() const {
+    const bool above = cameraMode_ == CameraMode::Mortar || (leavingMortar_ && viewBlend_ < 1.0f);
+    return above && hasOpponent_ && referenceView_.empty() && awayCameraTarget_ == AwayCameraTarget::None && !seesOther();
 }
 
 void Application::openPauseMenu() {
@@ -3228,7 +3318,7 @@ void Application::updateWakes(float deltaTime) {
         const float depth = level ? *level - ground : 0.0f;
         const float strength = glm::smoothstep(0.02f, 0.3f, depth) * glm::smoothstep(0.3f, 4.0f, std::abs(speed));
         wakes_[i].update(deltaTime, {bow.x, bow.z}, strength);
-        if (strength < 0.15f) continue;
+        if (strength < 0.15f || (i == static_cast<size_t>(other()) && !seesOther())) continue;
         // Water thrown up and aside where the hull's front corners meet it.
         const glm::vec3 right = glm::normalize(glm::cross(lead, glm::vec3(0, 1, 0)));
         for (float side : {-1.0f, 1.0f}) {
@@ -3289,6 +3379,8 @@ void Application::updateTrackMarks(float deltaTime) {
         if (trailIndex >= 2 && !hasOpponent_) break;
         const Tank& tank = tankOf(trailIndex < 2 ? CombatantId::Player : CombatantId::Opponent);
         const size_t trackIndex = trailIndex % 2;
+        // Dust hangs in the air, and from above would give it away.
+        const bool unseen = trailIndex / 2 == static_cast<size_t>(other()) && !seesOther();
         const bool left = trackIndex == 0;
         TrackTrailState& trail = trackTrails_[trailIndex];
         glm::vec3 current = left ? tank.leftTrackGroundPosition() : tank.rightTrackGroundPosition();
@@ -3343,6 +3435,7 @@ void Application::updateTrackMarks(float deltaTime) {
 
             TrackMark mark;
             mark.position = point + normal * 0.05f;
+            mark.owner = trailIndex < 2 ? 0 : 1;
             mark.up = normal;
             mark.forward = glm::normalize(tangent);
             mark.width = tank.trackWidth();
@@ -3352,6 +3445,7 @@ void Application::updateTrackMarks(float deltaTime) {
         });
 
         emitAtSpacing(trail.distanceSinceDust, kDustSpacing, [&](float t) {
+            if (unseen) return;
             glm::vec3 point = glm::mix(trail.previousPosition, current, t);
             glm::vec3 normal = terrain_->normalAt(point.x, point.z);
             glm::vec3 tangent = travelDirection - normal * glm::dot(travelDirection, normal);
@@ -3434,7 +3528,7 @@ void Application::updateHandOver(bool wasPaused, float deltaTime) {
         awayCameraTarget_ = AwayCameraTarget::None;
         viewBlend_ = 1.0f;
         chaseCamera_.reset();
-        traverseRamp_ = elevateRamp_ = powerRamp_ = {};
+        traverseRamp_ = elevateRamp_ = {};
         collected_.reset();
         showHudHelp_ = false;
     }
@@ -3754,8 +3848,8 @@ std::vector<AccelerationStructure::Instance> Application::gatherRayTracingInstan
         instances.push_back({rockBLAS_[rock.meshVariant]->deviceAddress(), rock.worldMatrix(),
                              RayInstance::kSolidMask, RayInstance::kRock});
     }
-    appendTankRayInstances(CombatantId::Player, instances);
-    if (hasOpponent_) appendTankRayInstances(CombatantId::Opponent, instances);
+    for (CombatantId id : {CombatantId::Player, CombatantId::Opponent})
+        if ((id == CombatantId::Player || hasOpponent_) && !(id == other() && hidesOther())) appendTankRayInstances(id, instances);
     for (const auto& box : boxes_) {
         if (!box.alive) continue;
         instances.push_back({boxBLAS_->deviceAddress(), box.worldMatrix()});
@@ -3833,7 +3927,12 @@ void Application::recreateRenderTargets() {
     }
 }
 
-void Application::fireProjectile(Tank& firingTank, CombatantId firer) {
+ArmourHit::Hit Application::hitBy(const Projectile& shell, const ArmourHit::Hull& hull, glm::vec3 point, float blastScale, float damageScale) {
+    return shell.mortar ? ArmourHit::assessMortar(hull, point, Mortar::kBlastRadius * blastScale, Mortar::kDamage * damageScale)
+                        : ArmourHit::assess(hull, point, kSplashRadius * blastScale, damageScale);
+}
+
+void Application::fireProjectile(Tank& firingTank, CombatantId firer, std::optional<glm::vec3> mortarAt) {
     // Only feeds MatchState's bookkeeping when it's actually firer's turn
     // to fire -- real firing below stays unconditional (item 4), so a shot
     // during a stale/locked turn still visibly happens without corrupting
@@ -3844,9 +3943,11 @@ void Application::fireProjectile(Tank& firingTank, CombatantId firer) {
     // accuracyBonus.
     bool feedsMatchState = matchEnabled_ && matchState_.activeCombatant() == firer &&
                            matchState_.phase() == Phase::Turn;
+    const bool assisted = matchEnabled_ && matchState_.combatant(firer).armedPowerUp == PowerUpType::AimAssist;
     if (feedsMatchState) matchState_.consumeArmedPowerUp();
 
-    audio_->playShot(heardFrom(firingTank.muzzleWorldPosition()));
+    const glm::vec3 mouth = mortarAt ? firingTank.mortarWorldPosition() : firingTank.muzzleWorldPosition();
+    audio_->playShot(heardFrom(mouth));
 
     // Shot dispersion (see MatchState::dispersionDegrees) -- zero outside
     // --match, so free play's exact aim (and existing --weapon-preview
@@ -3855,17 +3956,11 @@ void Application::fireProjectile(Tank& firingTank, CombatantId firer) {
     // angles are small enough that adding radians directly (rather than
     // tan(angle)) before renormalizing is an adequate approximation. Skipped
     // entirely for a computer-driven tank: OpponentAI::aimSpread
-    // is its one, deliberately difficulty-scaled error model (already baked
-    // into its solved aim direction before this is ever called), and its
-    // shot power is solved precisely for its fixed firing elevation (see
-    // OpponentAI::solvePowerForDistance) -- this generic dispersion doesn't
-    // know about either, so layering it on top just adds an unscaled wobble
-    // that doesn't shrink with difficulty, undermining the whole premise of
-    // a "harder" opponent (Hard difficulty is meant to aim precisely, not
-    // precisely-plus-random-static). A person's tank has the full 2-axis
-    // dispersion, whichever of the two it is.
+    // is its one, deliberately difficulty-scaled error model, already in
+    // where the gun points before this is called. The mortar's scatter is
+    // its own and the same for everybody.
     glm::vec3 aimDirection = firingTank.aimDirection();
-    if (matchEnabled_ && !computerDrives(firer)) {
+    if (matchEnabled_ && !mortarAt && !computerDrives(firer)) {
         float maxDispersion = glm::radians(
             MatchState::dispersionDegrees(matchState_.combatant(firer).accuracyBonus));
         if (maxDispersion > 0.0f) {
@@ -3878,12 +3973,20 @@ void Application::fireProjectile(Tank& firingTank, CombatantId firer) {
     }
 
     Projectile shell;
-    shell.position = firingTank.muzzleWorldPosition();
-    shell.previousPosition = shell.position;
-    // Muzzle-velocity control (see Tank::shotPower/shotSpeed): power sets
-    // range, elevation shapes the arc. See tests/ProjectileTest.cpp for the
-    // (elevation, power) -> landing distance table this is tuned against.
-    shell.velocity = aimDirection * firingTank.shotSpeed();
+    if (mortarAt) {
+        const float scatter = Mortar::scatter(glm::length(glm::vec2(mortarAt->x - mouth.x, mortarAt->z - mouth.z)),
+                                              matchEnabled_ ? matchState_.combatant(firer).accuracyBonus : 0.0f, assisted);
+        std::uniform_real_distribution<float> unit(0.0f, 1.0f);
+        // Even over the whole circle it is drawn as.
+        const float away = scatter * std::sqrt(unit(powerUpRng_)), round = glm::two_pi<float>() * unit(powerUpRng_);
+        glm::vec3 lands = *mortarAt + glm::vec3(std::cos(round), 0.0f, std::sin(round)) * away;
+        lands.y = surfaceAt(lands.x, lands.z);
+        shell = Mortar::launch(mouth, lands);
+        aimDirection = glm::normalize(shell.velocity);
+    } else {
+        shell.position = shell.previousPosition = mouth;
+        shell.velocity = aimDirection * Tank::kShotSpeed;
+    }
     projectiles_.push_back(shell);
 
     // Warm, small, very short-lived flash at the muzzle -- see
@@ -3894,18 +3997,20 @@ void Application::fireProjectile(Tank& firingTank, CombatantId firer) {
 
     const glm::vec3 direction = aimDirection;
     WeaponEffects::muzzleBlast(particles_, shell.position, direction,
-                               shell.position.y - terrain_->heightAt(shell.position.x, shell.position.z), firingTank.shotPower(),
+                               shell.position.y - terrain_->heightAt(shell.position.x, shell.position.z), mortarAt ? 0.45f : 1.0f,
                                groundAt(shell.position), effectsRng_);
 
     // Spawn the shell and blast at the barrel's pre-recoil muzzle first,
     // then kick the weapon/body for this rendered frame. The camera remains
     // stable; moving it backward read as a zoom rather than firing impact.
-    firingTank.applyGunRecoil(firingTank.shotPower());
+    if (!mortarAt) firingTank.applyGunRecoil();
 
     if (feedsMatchState) {
         ++trial_.side[static_cast<size_t>(firer)].shots;
+        if (mortarAt) ++trial_.side[static_cast<size_t>(firer)].mortars;
         matchState_.recordShotFired();
-        postFireDriveWindow_ = kPostFireDriveWindowSeconds;
+        // The time a mortar shell takes to come down is not at the expense of getting away.
+        postFireDriveWindow_ = kPostFireDriveWindowSeconds + (mortarAt ? Mortar::flightSeconds(mouth, *mortarAt) : 0.0f);
         sightings_[firer == CombatantId::Player ? 1 : 0].reveal(firingTank.position(), firingTank.forward());
     }
 }
@@ -4112,8 +4217,7 @@ void Application::updateProjectilesAndCollisions(float deltaTime) {
                 const auto& firer = matchState_.combatant(matchState_.activeCombatant());
                 auto splash = [&](Tank* target, CombatantId id) {
                     if (!target) return;
-                    const ArmourHit::Hit hit = ArmourHit::assess(hullOf(*target), hitPoint, kSplashRadius * firer.splashRadiusMultiplier,
-                                                                 firer.damageMultiplier);
+                    const ArmourHit::Hit hit = hitBy(shell, hullOf(*target), hitPoint, firer.splashRadiusMultiplier, firer.damageMultiplier);
                     const float damage = hit.damage;
                     if (damage <= 0.0f) return;
                     bool wasOver = matchState_.isGameOver();
@@ -4121,6 +4225,7 @@ void Application::updateProjectilesAndCollisions(float deltaTime) {
                     auto& tally = trial_.side[static_cast<size_t>(shooter)];
                     if (id == shooter) tally.selfDamage += damage;
                     else ++tally.hits, tally.damage += damage;
+                    if (id != shooter && shell.mortar) ++tally.mortarHits, tally.mortarDamage += damage;
                     matchState_.applyDamage(id, damage);
                     if (hit.tracks) matchState_.damageTracks(id);
                     reportHit(id, hit);
@@ -4452,7 +4557,7 @@ void Application::drawFrame() {
     }
     const Tank* wakeTanks[] = {tank_.get(), hasOpponent_ ? opponentTank_.get() : nullptr};
     for (size_t i = 0; i < wakes_.size(); ++i) {
-        if (!wakeTanks[i]) continue;
+        if (!wakeTanks[i] || (i == static_cast<size_t>(other()) && hidesOther())) continue;
         ubo.wakePoints[i] = wakes_[i].packed();
         ubo.wakeBounds[i] = wakes_[i].bounds(wakeTanks[i]->hullWidth() * 0.5f);
     }
@@ -5271,6 +5376,7 @@ void Application::drawFrame() {
     vkCmdBindDescriptorSets(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
                              pipeline_->layout(), 1, 1, &trackMaterialSet_, 0, nullptr);
     for (const auto& mark : trackMarks_) {
+        if (mark.owner == static_cast<int>(other()) && hidesOther()) continue;
         Pipeline::PushConstants markPc{};
         markPc.model = mark.worldMatrix();
         markPc.opacity = mark.opacity();
@@ -5371,8 +5477,9 @@ void Application::drawFrame() {
         }
     };
     bindSurface(Pipeline::Surface::Tank);
-    drawTankParts(CombatantId::Player, camoMaterialSet_, gearBatches);
-    if (hasOpponent_) drawTankParts(CombatantId::Opponent, opponentCamoMaterialSet_, opponentGearBatches);
+    const auto shown = [&](CombatantId id) { return !(id == other() && hidesOther()); };
+    if (shown(CombatantId::Player)) drawTankParts(CombatantId::Player, camoMaterialSet_, gearBatches);
+    if (hasOpponent_ && shown(CombatantId::Opponent)) drawTankParts(CombatantId::Opponent, opponentCamoMaterialSet_, opponentGearBatches);
 
     // Each crate binds the material carrying its own power-up icon under
     // --match; free play's crates hold nothing and stay plain.
@@ -5644,11 +5751,39 @@ void Application::drawFrame() {
     hudState.speed = tank.signedSpeed();
     hudState.turretYaw = tank.turretYaw();
     hudState.gunElevation = tank.gunElevation();
-    hudState.shotPower = tank.shotPower();
     hudState.boundaryHalfExtent = boundaryHalfExtent_;
     hudState.targets = boxes_;
     hudState.camera = !referenceView_.empty() ? "INSPECTION" :
         cameraMode_ == CameraMode::Free ? "FREE CAMERA" : "";
+    std::vector<glm::vec4> scatterRing, blastRing;
+    if (referenceView_.empty() && cameraMode_ == CameraMode::Mortar && awayCameraTarget_ == AwayCameraTarget::None && viewBlend_ >= 1.0f) {
+        auto clip = [&](glm::vec3 p) { return unjitteredProj * ubo.view * glm::vec4(p, 1.0f); };
+        const glm::vec3 at = mortarTarget(), from = tank.mortarWorldPosition();
+        CombatHud::State::MortarSight sight;
+        sight.at = at;
+        sight.clip = clip(at);
+        sight.distance = glm::length(glm::vec2(at.x - from.x, at.z - from.z));
+        sight.tooClose = glm::distance(mortarAim_, glm::vec2(tank.position().x, tank.position().z)) < Mortar::kNearest;
+        sight.seconds = Mortar::flightSeconds(from, at);
+        const auto& shooter = matchState_.combatant(viewer());
+        sight.scatter = Mortar::scatter(sight.distance, matchEnabled_ ? shooter.accuracyBonus : 0.0f,
+                                        matchEnabled_ && shooter.armedPowerUp == PowerUpType::AimAssist);
+        const float blast = Mortar::kBlastRadius * (matchEnabled_ && shooter.armedPowerUp == PowerUpType::LargerSplash ? 1.5f : 1.0f);
+        auto ring = [&](float radius, std::vector<glm::vec4>& points) {
+            constexpr int kPoints = 48;
+            for (int i = 0; i < kPoints; ++i) {
+                const float turn = glm::two_pi<float>() * static_cast<float>(i) / kPoints, x = at.x + radius * std::cos(turn), z = at.z + radius * std::sin(turn);
+                points.push_back(clip({x, surfaceAt(x, z) + 0.2f, z}));
+            }
+        };
+        ring(sight.scatter, scatterRing);
+        ring(sight.scatter + blast, blastRing);
+        sight.scatterRing = scatterRing;
+        sight.blastRing = blastRing;
+        if (matchEnabled_)
+            if (const auto& known = sightings_[static_cast<size_t>(viewer())].known(); known && !known->inView) sight.lastSeen = clip(known->position);
+        hudState.mortar = sight;
+    }
     hudState.gunSight = referenceView_.empty() && cameraMode_ == CameraMode::TurretAim &&
                         awayCameraTarget_ == AwayCameraTarget::None && !cameraTransitioning_;
     if (hudState.gunSight) {
@@ -5714,7 +5849,7 @@ void Application::drawFrame() {
         if (toldNow && !matchState_.isGameOver()) {
             const ArmourHit::Hit& hit = lastHit_.hit;
             hitTextStorage = curtain ? "YOU WERE HIT: " : nameOf(lastHit_.on) + ": ";
-            hitTextStorage += !hit.direct ? "NEAR MISS" : hit.zone == ArmourHit::Zone::Front ? "FRONT HIT"
+            hitTextStorage += !hit.direct ? "NEAR MISS" : hit.zone == ArmourHit::Zone::Top ? "MORTAR HIT" : hit.zone == ArmourHit::Zone::Front ? "FRONT HIT"
                 : hit.zone == ArmourHit::Zone::Rear ? "REAR HIT" : "SIDE HIT";
             hitTextStorage += "  -" + std::to_string(std::max(1, int(std::lround(100 * hit.damage / MatchState::kMaxHealth)))) + "%";
             hudState.tracksHit = hit.tracks;
@@ -5753,10 +5888,10 @@ void Application::drawFrame() {
         // own level" stop is an adequate preview cutoff; the real landing
         // point is already covered precisely by tests/ProjectileTest.cpp.
         if (player.armedPowerUp == PowerUpType::AimAssist) {
-            constexpr int kTrajectorySamples = 12;
+            constexpr int kTrajectorySamples = 20;
             constexpr float kTrajectoryStep = 0.15f / Projectile::kPace;
             glm::vec3 point = tank.muzzleWorldPosition();
-            glm::vec3 velocity = tank.aimDirection() * tank.shotSpeed();
+            glm::vec3 velocity = tank.aimDirection() * Tank::kShotSpeed;
             trajectoryPoints.reserve(kTrajectorySamples);
             for (int i = 0; i < kTrajectorySamples; ++i) {
                 trajectoryPoints.push_back(unjitteredProj * ubo.view * glm::vec4(point, 1.0f));

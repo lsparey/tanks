@@ -26,6 +26,10 @@ int main() {
     require(at(1.75f, .5f, 0).tracks && !at(1.75f, 2, 0).tracks, "Only a low hit damages the tracks");
     require(!at(0, .5f, 3.5f).tracks && !at(0, .5f, -3.5f).tracks, "Only from the side");
     const Hit blast = at(1.75f + 2.25f, 0, 0);
+    const Hit roof = assessMortar(hull, hull.position + glm::vec3(0, 2, -3.5f), 4.5f, .75f), front = assessMortar(hull, hull.position + glm::vec3(0, 2, 3.5f), 4.5f, .75f);
+    require(roof.direct && !roof.tracks && roof.zone == Zone::Top && near(roof.damage, .75f) && near(front.damage, .75f),
+            "A mortar does the same to the front and the rear");
+    require(near(assessMortar(hull, hull.position + glm::vec3(4, 0, 0), 4.5f, .75f).damage, .375f), "And half as much half a blast away");
     require(!blast.direct && !blast.tracks && near(blast.damage, .5f), "A blast beside it does part of the damage and spares the tracks");
     require(at(1.75f + 4.5f, 0, 0).damage == 0 && at(30, 0, 0).damage == 0, "Too far away does nothing");
 

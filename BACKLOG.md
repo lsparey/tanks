@@ -15,7 +15,7 @@ is the record of what was done.
 
 ## Where the project stands
 
-**Works today.** A complete 1v1 turn-based duel (fuel, shot power, splash damage,
+**Works today.** A complete 1v1 turn-based duel (fuel, gun and mortar, splash damage,
 front, side and rear armour, track damage, hiding, six crate power-ups, three AI
 levels, two players at one screen, a score for the session, replayable matches, menus, HUD),
 plus free roam. An eroded terrain generator with lakes, material fields and
@@ -133,6 +133,7 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 | G10 | Full suspension, jumping and rollover. | L | carried |
 | G11 | Real-time multiplayer. | L | carried |
 | G12 | Ruins, landmarks and more prop families, placed for navigation and cover. | M | carried |
+| G13 | **A controller each for two players**, only when two are connected. A setup screen where the second player presses A (cross) to join; otherwise they share, as now. `GamepadDevice` reads only one at a time today. | S | new |
 
 ## Engineering
 
@@ -231,8 +232,8 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 - **Glow** (`BloomPass`) starts above the brightness of sky, cloud and sunlit grass, so the landscape looks the same
   with it on or off. It is added at the tone mapping and never enters the anti-aliasing history.
 - **The HUD stays at native resolution** and readable through renderer changes.
-- Range comes from shot power, not gun elevation. High elevation with high power
-  leaves the map by design.
+- **The gun has one speed.** Shot power was too hard to use and let the computer drop shells on the roof from
+  anywhere. The mortar is for targets out of sight, and must stay weaker than a good gun shot (`Mortar.h`).
 
 ## Tried and rejected
 

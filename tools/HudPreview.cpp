@@ -9,7 +9,7 @@
 #include <vector>
 
 int main(int argc,char** argv) {
-    if (argc<2) { std::cerr<<"Usage: hud_preview output.svg [width height] [help] [start|over|menu|controls|graphics|help-page|loading|new-game|sight|on-target|free|last-seen|-] [xbox|playstation]\n"; return 1; }
+    if (argc<2) { std::cerr<<"Usage: hud_preview output.svg [width height] [help] [start|over|menu|controls|graphics|help-page|loading|new-game|sight|on-target|mortar|too-close|free|last-seen|-] [xbox|playstation]\n"; return 1; }
     float width=argc>2 ? std::stof(argv[2]) : 1280;
     float height=argc>3 ? std::stof(argv[3]) : 720;
     if (width<=0 || height<=0) return 1;
@@ -25,7 +25,6 @@ int main(int argc,char** argv) {
     state.targets=boxes;
     state.boundaryHalfExtent=100;
     state.speed=4.2f;
-    state.shotPower=.5f;
     state.turretYaw=.4f;
     state.gunElevation=.07f;
     state.forward={.5f,0,-.87f};
@@ -54,6 +53,16 @@ int main(int argc,char** argv) {
     if (banner=="hit") { state.hitText="OPPONENT: SIDE HIT  -33%"; state.tracksHit=true; }
     state.opponent=Sighting::Known{{42,0,-38},{-.6f,0,.8f},banner!="last-seen"};
     if (banner=="sight" || banner=="on-target") { state.gunSight=true; state.rangeOnTarget=banner=="on-target"; }
+    std::vector<glm::vec4> inner,outer;
+    for (int i=0;i<48;++i) {
+        const float a=i*6.2831853f/48;
+        inner.push_back({.11f*std::cos(a),.05f+.19f*std::sin(a),0,1});
+        outer.push_back({.22f*std::cos(a),.05f+.38f*std::sin(a),0,1});
+    }
+    if (banner=="mortar" || banner=="too-close") {
+        state.mortar=CombatHud::State::MortarSight{{30,0,-30},{0,.05f,0,1},inner,outer,84,3.3f,4.0f,banner=="too-close",glm::vec4(-.3f,.4f,0,1)};
+        state.opponent->inView=false;
+    }
     if (banner=="free") { state.matchActive=false; state.opponent.reset(); state.inventoryText={}; state.camera="FREE CAMERA"; }
     const std::string pad=argc>6 ? argv[6] : "";
     const InputDevice device=pad=="xbox" ? InputDevice::Xbox : pad=="playstation" ? InputDevice::PlayStation : InputDevice::Keyboard;

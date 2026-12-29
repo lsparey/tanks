@@ -282,7 +282,6 @@ Tank::Controls Tank::Controls::fromInput(const InputManager& input, bool driveEn
     };
     controls.traverse = axis(GLFW_KEY_Q, GLFW_KEY_E);
     controls.elevate = axis(GLFW_KEY_R, GLFW_KEY_F);
-    controls.power = axis(GLFW_KEY_T, GLFW_KEY_G);
     return controls;
 }
 
@@ -297,7 +296,6 @@ void Tank::Controls::addGamepad(const Gamepad& pad, bool driveEnabled, bool aimE
     auto fine = [](float push) { return push * std::abs(push); };
     add(traverse, -fine(pad.rightStick().x));
     add(elevate, fine(pad.rightStick().y));
-    add(power, float(pad.down(Gamepad::RightBumper)) - float(pad.down(Gamepad::LeftBumper)));
 }
 
 void Tank::update(const Controls& controls, float deltaTime, const Terrain& terrain,
@@ -312,8 +310,6 @@ void Tank::update(const Controls& controls, float deltaTime, const Terrain& terr
     gunElevation_ += controls.elevate * kGunElevationSpeedRadians * deltaTime;
     gunElevation_ =
         glm::clamp(gunElevation_, kMinimumGunElevation, kMaximumGunElevation);
-    shotPower_ += controls.power * kShotPowerAdjustSpeed * deltaTime;
-    shotPower_ = glm::clamp(shotPower_, 0.0f, 1.0f);
 
     updateGunRecoil(deltaTime);
 
@@ -338,18 +334,12 @@ void Tank::update(const Controls& controls, float deltaTime, const Terrain& terr
     if (!suspensionInitialized_) updateSuspensionPose(terrain, 0.0f, 0.0f, 0.0f);
 }
 
-void Tank::applyGunRecoil(float powerFraction) {
-    // Scales the kick and hull impulse so recoil visibly grows with shot
-    // power; the barrel's authored maximum travel (kMaximumBarrelRecoilDistance)
-    // stays fixed regardless -- it's a physical travel limit, not part of
-    // the response being scaled.
-    float kickScale = glm::mix(0.5f, 1.5f, glm::clamp(powerFraction, 0.0f, 1.0f));
-
+void Tank::applyGunRecoil() {
     // Displace immediately so even a single rendered frame communicates
     // the shot, while repeated shots can accumulate a little without ever
     // pulling the barrel implausibly far into the turret.
     barrelRecoilDistance_ =
-        std::min(barrelRecoilDistance_ + kBarrelRecoilKickDistance * kickScale,
+        std::min(barrelRecoilDistance_ + kBarrelRecoilKickDistance,
                  kMaximumBarrelRecoilDistance);
     barrelRecoilVelocity_ = std::max(barrelRecoilVelocity_, 0.0f);
 
@@ -360,7 +350,7 @@ void Tank::applyGunRecoil(float powerFraction) {
     glm::vec2 planarShotDirection(shotDirection.x, shotDirection.z);
     float planarLength = glm::length(planarShotDirection);
     if (planarLength > 1e-5f) {
-        velocity_ -= (planarShotDirection / planarLength) * kHullRecoilImpulseSpeed * kickScale;
+        velocity_ -= (planarShotDirection / planarLength) * kHullRecoilImpulseSpeed;
     }
 }
 
