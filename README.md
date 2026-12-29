@@ -362,8 +362,8 @@ Every game gets a new map. Each is a new `Application`, so nothing is left over 
 the window, settings and score carry over in a `GameSession`. If a seed makes no playable map,
 another is tried, unless it was given with `--seed`.
 
-Matches won and lost against each level, and between two players, are kept in `score.txt` beside the settings (see
-[Settings](#settings)) and shown when a match starts and ends. Delete it to start again.
+Matches won and lost against each level, and between two players, are counted from when the game
+is opened, and shown when a match starts and ends.
 
 To compare levels, `--match-trial N` plays N matches of the computer against itself as fast
 as it can and prints the results; `--player-ai LEVEL` and `--ai-difficulty LEVEL` choose the

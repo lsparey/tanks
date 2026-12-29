@@ -74,13 +74,6 @@ int main() {
         score.against(MatchScore::kTwoPlayer)->lost = 3;
         require(score.summary(MatchScore::kTwoPlayer) == "PLAYER 1: 0    PLAYER 2: 3", "Two players have their own score");
         require(!score.against("") && score.summary("").empty(), "An unnamed level keeps no score");
-        const auto scoreFile = folder / "score.txt";
-        require(SavedSettings::saveText(scoreFile, score.write()), "The score saves");
-        const MatchScore loaded = MatchScore::read(SavedSettings::loadText(scoreFile));
-        require(loaded.write() == score.write(), "And loads");
-        require(MatchScore::read("MEDIUM 3\nHARD -1 2\nnonsense\nEASY 1 2\r\n").write() == "EASY 1 2\nMEDIUM 0 0\nHARD 0 0\nTWO-PLAYER 0 0\n",
-                "Damaged lines count for nothing");
-        require(MatchScore::file(true) != SavedSettings::file(true) || MatchScore::file(true).empty(), "It has its own file");
 
         std::filesystem::remove_all(folder);
         require(SavedSettings::file(true) != SavedSettings::file(false) || SavedSettings::file(true).empty(),

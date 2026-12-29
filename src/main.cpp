@@ -265,7 +265,6 @@ int main(int argc, char** argv) {
                 }
             }
             app->useGraphics(graphics, saved, settingsFile);
-            if (remember) app->keepScore(MatchScore::file(isPackagedGame()));
             app->setShadowPreview(shadowPreview,freezeWind);
             app->setDrivePreview(drivePreview);
             app->setMatchPreview(matchPreview);

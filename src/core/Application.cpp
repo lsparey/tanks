@@ -293,7 +293,6 @@ Application::Application(GameSession& session, std::optional<ScreenshotRequest> 
     startFullScreen_ = fullScreen;
     windowedPlace_ = session.windowedPlace;
     inputDevice_ = session.inputDevice;
-    score_ = session.score;
     try {
         initialize(originalTankModel, animateTracks, weaponPreview, terrainAttempts);
     } catch (const std::exception& e) {
@@ -3395,20 +3394,13 @@ void Application::updateTrackMarks(float deltaTime) {
     }
 }
 
-void Application::keepScore(std::filesystem::path file) {
-    scoreFile_ = std::move(file);
-    score_ = MatchScore::read(SavedSettings::loadText(scoreFile_));
-}
-
 void Application::countMatch() {
     // Once a match, and only ones somebody played.
     if (matchCounted_ || matchPreview_) return;
     matchCounted_ = true;
-    MatchScore::Tally* tally = score_.against(twoPlayer_ ? MatchScore::kTwoPlayer : aiDifficulty_[1].name);
+    MatchScore::Tally* tally = session_.score.against(twoPlayer_ ? MatchScore::kTwoPlayer : aiDifficulty_[1].name);
     if (!tally) return;
     ++(matchState_.winner() == CombatantId::Player ? tally->won : tally->lost);
-    if (!scoreFile_.empty() && !SavedSettings::saveText(scoreFile_, score_.write()))
-        std::cerr << "Could not save the score to " << scoreFile_ << "\n";
 }
 
 void Application::reportHit(CombatantId on, const ArmourHit::Hit& hit) {
@@ -3457,7 +3449,6 @@ void Application::playAnother(bool changeSettings) {
     if (matchState_.isGameOver()) next.firstMover = firstMover_ == CombatantId::Player ? CombatantId::Opponent : CombatantId::Player;
     session_.windowedPlace = windowedPlace_;
     session_.inputDevice = inputDevice_;
-    session_.score = score_;
     session_.playOn = true;
 }
 
@@ -5716,7 +5707,7 @@ void Application::drawFrame() {
             frameCounter_ - matchStartFrame_ < kMatchBannerFrames;
         hudState.showMatchOverBanner = matchState_.isGameOver();
         hudState.matchOverText = turnLabelStorage;
-        scoreTextStorage = score_.summary(twoPlayer_ ? MatchScore::kTwoPlayer : aiDifficulty_[1].name);
+        scoreTextStorage = session_.score.summary(twoPlayer_ ? MatchScore::kTwoPlayer : aiDifficulty_[1].name);
         constexpr float kHitTextSeconds = 4.0f;
         const bool curtain = twoPlayer_ && handOver_.covered();
         const bool toldNow = curtain ? lastHit_.on == viewer() && lastHit_.hit.damage > 0.0f : lastHit_.age < kHitTextSeconds;

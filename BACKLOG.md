@@ -17,7 +17,7 @@ is the record of what was done.
 
 **Works today.** A complete 1v1 turn-based duel (fuel, shot power, splash damage,
 front, side and rear armour, track damage, hiding, six crate power-ups, three AI
-levels, two players at one screen, a saved score, replayable matches, menus, HUD),
+levels, two players at one screen, a score for the session, replayable matches, menus, HUD),
 plus free roam. An eroded terrain generator with lakes, material fields and
 playable spawns. PBR shading, linear HDR, TAA with upsampling, ray-traced or
 mapped shadows, and an experimental one-bounce GI module. The Debug build is clean

@@ -125,8 +125,6 @@ public:
     void useGraphics(const PauseMenu::Graphics& start, const PauseMenu::Graphics& saved, std::filesystem::path savedTo);
     PauseMenu::Graphics chosenGraphics() const;
     const PauseMenu::Graphics& savedGraphics() const { return savedGraphics_; }
-    // Carries on counting from the score in this file. Without one, only this run counts.
-    void keepScore(std::filesystem::path file);
     // The GI pipeline variants only do anything in the ray-traced tree
     // shadow mode (basic.frag gates on both), so don't pay for them elsewhere.
     bool giPipelineActive() const { return bouncedLight_ > 0 && treeShadowMode_ == 0 && shadowsEnabled_; }
@@ -600,8 +598,6 @@ private:
     // The latest hit on either tank, for the display.
     struct LastHit { CombatantId on = CombatantId::Player; ArmourHit::Hit hit; float age = 1e3f; } lastHit_;
     void reportHit(CombatantId on, const ArmourHit::Hit& hit);
-    MatchScore score_;
-    std::filesystem::path scoreFile_;
     bool matchCounted_ = false;
     void countMatch();
     // Seconds of continued driving still allowed for whoever just fired
