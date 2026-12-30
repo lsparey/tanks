@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <optional>
 #include <span>
 
@@ -59,6 +60,9 @@ float scoreSpot(const Spot& spot, const Difficulty& difficulty, bool targetSeen)
 // How good it is to fetch a crate first, on the same scale. Afterwards it can fire from there,
 // or if it still has fuel, go on to somewhere about as good as the best spot it knows.
 float scoreCrate(PowerUpType crate, float scoreThere, float bestSpot, float drive, float fuelAfterwards);
+
+// What to take after holding its ground: something to hit a hidden target with, then to hit harder.
+PowerUpType chooseSupply(const std::array<int, kPowerUpTypeCount>& held, bool hasMortar, bool targetSeen);
 
 // The flatter of the two elevations, in radians, at which a shell at this speed passes through
 // a point `distance` away and `rise` above the muzzle. Nothing if it cannot reach.

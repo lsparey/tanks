@@ -74,12 +74,15 @@ public:
         float fuelRemaining = kDefaultFuelCapacity;
         float fuelCapacity = kDefaultFuelCapacity;
         int shellsRemaining = 1;
-        int shellsPerTurn = 1; // fixed at 1; ExtraShell instead tops up shellsRemaining for one turn
+        int shellsPerTurn = 1; // fixed at 1; an ExtraShell used makes one shot free
         // Power-up state -- see PowerUpType and MatchState::collectPowerUp/
         // armPowerUp/consumeArmedPowerUp.
         std::array<int, kPowerUpTypeCount> powerUps{};
         std::array<bool, kPowerUpTypeCount> armed{};  // for the next shot, any number together
         bool isArmed(PowerUpType type) const { return armed[static_cast<size_t>(type)]; }
+        bool firedThisTurn = false;
+        bool spottedThisTurn = false;         // by the other side, at any moment of it
+        bool resupply = false;                // held ground: to choose a power-up when its turn comes
         bool mortarThisTurn = false;          // a mortar crate has been used, and lasts until the turn ends
         float damageMultiplier = 1.0f;        // this shot only; reset every consumeArmedPowerUp call
         float splashRadiusMultiplier = 1.0f;  // this shot only
@@ -128,17 +131,26 @@ public:
     // ExtraShell), otherwise ends the turn.
     void notifyProjectilesSettled();
 
+    // Ends the active combatant's turn without using what is left of it; Phase::Turn only.
+    // Having neither fired nor been seen, wherever it drove, it holds ground, and starts its
+    // next turn by choosing a power-up of any type.
+    void endTurnEarly();
+    void spotted();                            // the other side can see the active one
+    bool mayHoldGround() const;                // if it ended its turn now
+    bool mayResupply(CombatantId id) const;    // it is this one's turn, and it has yet to choose
+    void resupply(PowerUpType type);           // the active combatant's choice
+
     // Adds one `type` to the active combatant's holdings. MoreFuel/
     // TighterAccuracy apply immediately and permanently instead (see
     // PowerUpType) -- MoreFuel to both fuelCapacity and the current
     // fuelRemaining, so the crate is usable in the turn it's picked up;
-    // ExtraShell applies immediately too (+1 shellsRemaining, lapsing at
-    // the turn boundary). Only IncreasedDamage/LargerSplash
+    // IncreasedDamage/LargerSplash/ExtraShell
     // accumulate in powerUps[] until armed, and Mortar until fired.
     void collectPowerUp(CombatantId id, PowerUpType type);
 
     // Sets whether the active combatant's next shot uses a `type`, along with any others
-    // armed; no-op if none held. Only meaningful for the two that change a shot.
+    // armed; no-op if none held. ExtraShell makes the shot free,
+    // so that the turn goes on after it.
     void armPowerUp(PowerUpType type, bool on = true);
 
     // A mortar crate lasts a turn: with an extra shell, that is two mortar shots. Whatever is

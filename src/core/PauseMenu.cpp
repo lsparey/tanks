@@ -23,7 +23,8 @@ constexpr ControlLine kControls[] = {
     {"MOUSE", "MOVE THE MORTAR'S AIM", false},
     {"LMB/SPACE", "FIRE", false},
     {"1", "AIM THE MORTAR, OR BACK TO THE GUN", false},
-    {"2 / 3", "MORE DAMAGE / BIGGER BLAST", false},
+    {"2 / 3 / 4", "MORE DAMAGE / BIGGER BLAST / EXTRA SHELL", false},
+    {"HOLD G", "END TURN, OR HOLD GROUND", false},
     {"C", "CYCLE CAMERA", false},
     {"ARROWS", "MOVE FREE CAMERA", true},
     {"SPACE/CTRL", "FREE CAMERA UP / DOWN", true},
@@ -45,6 +46,8 @@ constexpr ControlLine kXboxControls[] = {
     {"PAD LEFT", "AIM THE MORTAR, OR BACK TO THE GUN", false},
     {"PAD UP", "USE MORE DAMAGE", false},
     {"PAD RIGHT", "USE BIGGER BLAST", false},
+    {"PAD DOWN", "USE AN EXTRA SHELL", false},
+    {"B", "HOLD TO END TURN, OR HOLD GROUND", false},
     {"Y", "CYCLE CAMERA", false},
     {"STICKS", "MOVE AND LOOK IN FREE CAMERA", true},
     {"LB/RB", "FREE CAMERA DOWN / UP", true},
@@ -61,6 +64,8 @@ constexpr ControlLine kPlayStationControls[] = {
     {"PAD LEFT", "AIM THE MORTAR, OR BACK TO THE GUN", false},
     {"PAD UP", "USE MORE DAMAGE", false},
     {"PAD RIGHT", "USE BIGGER BLAST", false},
+    {"PAD DOWN", "USE AN EXTRA SHELL", false},
+    {"CIRCLE", "HOLD TO END TURN, OR HOLD GROUND", false},
     {"TRIANGLE", "CYCLE CAMERA", false},
     {"STICKS", "MOVE AND LOOK IN FREE CAMERA", true},
     {"L1/R1", "FREE CAMERA DOWN / UP", true},
@@ -120,11 +125,11 @@ std::string graphicsValue(GraphicsRow row, const Graphics& g) {
 
 struct CrateHelp { PowerUpType type; const char* effect; int slot = 0; };  // on the action bar, from 1
 std::string itemKey(InputDevice device, int slot) {
-    constexpr const char* kWays[] = {"LEFT", "UP", "RIGHT"};
+    constexpr const char* kWays[] = {"LEFT", "UP", "RIGHT", "DOWN"};
     return device == InputDevice::Keyboard ? "PRESS " + std::to_string(slot) : std::string("D-PAD ") + kWays[slot - 1];
 }
 constexpr CrateHelp kCrates[] = {
-    {PowerUpType::ExtraShell, "ONE MORE SHOT THIS TURN. APPLIES ON PICKUP."},
+    {PowerUpType::ExtraShell, "NEXT SHOT DOES NOT USE UP YOUR TURN. YOU CAN HOLD SEVERAL.", 4},
     {PowerUpType::IncreasedDamage, "NEXT SHOT DEALS DOUBLE DAMAGE.", 2},
     {PowerUpType::LargerSplash, "NEXT SHOT HAS A 1.5X BLAST RADIUS.", 3},
     {PowerUpType::Mortar, "FIRE FROM ABOVE FOR ONE TURN. WITH MORE DAMAGE, A DIRECT HIT DESTROYS.", 1},
@@ -134,7 +139,8 @@ constexpr CrateHelp kCrates[] = {
 constexpr const char* kHowToPlay[] = {
     "TURN-BASED DUEL AGAINST ONE OTHER TANK: THE COMPUTER'S OR A SECOND PLAYER'S.",
     "ON YOUR TURN, DRIVE (EVERY METRE AND PIVOT BURNS FUEL), THEN AIM THE GUN.",
-    "YOUR TURN ENDS WHEN YOU HAVE NO SHELLS LEFT.",
+    "YOUR TURN ENDS WHEN YOU HAVE NO SHELLS LEFT, OR WHEN YOU END IT.",
+    "HOLD GROUND: END IT UNSEEN AND WITHOUT FIRING TO CHOOSE A POWER-UP NEXT TURN.",
     "A SIDE HIT TAKES 33% OF A TANK'S HEALTH, THE FRONT 17%, THE REAR 50%, A MORTAR 50%.",
     "A LOW HIT ON THE SIDE DAMAGES THE TRACKS: HALF FUEL NEXT TURN.",
     "NEITHER TANK KNOWS WHERE THE OTHER IS UNLESS IT SEES IT. FIRING GIVES YOU AWAY,",

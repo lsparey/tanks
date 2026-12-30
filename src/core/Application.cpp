@@ -1692,9 +1692,10 @@ void Application::mainLoop() {
             // opponent's turn would be a real, newly-visible fairness break
             // now that the turn is actually rendered instead of
             // instantaneous.
-            bool playerTurnActive = !matchEnabled_ ||
+            const bool choosing = matchEnabled_ && chooseSupply(mover, !cameraTransitioning_ && !handOver_.covered() && !pauseMenuOpen_, deltaTime);
+            bool playerTurnActive = !choosing && (!matchEnabled_ ||
                 (!cameraTransitioning_ && !handOver_.covered() && matchState_.activeCombatant() == mover &&
-                 !matchState_.isGameOver());
+                 !matchState_.isGameOver()));
             if (!treeLodBenchmark_) {
             // Standing-water depth at the hull centre -- wading drag inside
             // Tank::update, wake placement in updateTrackMarks.
@@ -1753,18 +1754,20 @@ void Application::mainLoop() {
             if (!wasOutOfFuel && matchState_.combatant(mover).fuelRemaining <= 0.0f)
                 std::cout << "Fuel exhausted -- firing still available\n";
 
-            // The action bar's second and third slots turn on and off, together or not. The
+            // The action bar's other slots turn on and off, together or not. The
             // first, the mortar, is the view it is aimed from (above). The others apply as
             // soon as they are collected (see MatchState::collectPowerUp).
             struct Slot { PowerUpType type; int key; Gamepad::Button button; };
             constexpr Slot kSlots[] = {{PowerUpType::IncreasedDamage, GLFW_KEY_2, Gamepad::DpadUp},
-                                       {PowerUpType::LargerSplash, GLFW_KEY_3, Gamepad::DpadRight}};
+                                       {PowerUpType::LargerSplash, GLFW_KEY_3, Gamepad::DpadRight},
+                                       {PowerUpType::ExtraShell, GLFW_KEY_4, Gamepad::DpadDown}};
             for (size_t i = 0; i < std::size(kSlots); ++i) {
                 const bool down = glfwGetKey(window_, kSlots[i].key) == GLFW_PRESS;
                 if (((down && !prevItemKeyDown_[i]) || gamepad_.pressed(kSlots[i].button)) && playerTurnActive && !pauseMenuOpen_)
                     matchState_.armPowerUp(kSlots[i].type, !matchState_.combatant(mover).isArmed(kSlots[i].type));
                 prevItemKeyDown_[i] = down;
             }
+            updateEndTurn(matchEnabled_ && playerTurnActive && !pauseMenuOpen_ && matchState_.phase() == Phase::Turn, deltaTime);
         }
 
         bool fireDown = !treeLodBenchmark_ && (glfwGetMouseButton(window_, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS ||
@@ -1828,6 +1831,7 @@ void Application::mainLoop() {
 
         updateSightings(deltaTime);
         lastHit_.age += deltaTime;
+        if (!matchState_.mayResupply(viewer())) heldGroundAge_ += deltaTime;  // the choice hides it
         updateHandOver(wasPaused, deltaTime);
 
         updateMortarView(deltaTime);
@@ -1968,7 +1972,7 @@ bool Application::advanceMatchTrial() {
         for (CombatantId id : {CombatantId::Player, CombatantId::Opponent}) {
             const auto& side = trial_.side[static_cast<size_t>(id)];
             std::cout << (id == CombatantId::Player ? " player" : " opponent") << " shots " << side.shots << " hits " << side.hits
-                      << " damage " << side.damage << " self " << side.selfDamage << " mortars " << side.mortars << " mortarHits " << side.mortarHits
+                      << " damage " << side.damage << " self " << side.selfDamage << " holds " << side.holds << " mortars " << side.mortars << " mortarHits " << side.mortarHits
                       << " mortarDamage " << side.mortarDamage;
         }
         if (!winner) {  // where it had got to, in case a computer player was stuck
@@ -2017,7 +2021,7 @@ float Application::surfaceAt(float x, float z) const {
 
 bool Application::mayAimMortar() const {
     return !matchEnabled_ || (matchState_.activeCombatant() == viewer() && matchState_.phase() == Phase::Turn && matchState_.hasMortar(viewer()) &&
-                                 !cameraTransitioning_ && !handOver_.covered());
+                                 !matchState_.mayResupply(viewer()) && !cameraTransitioning_ && !handOver_.covered());
 }
 
 void Application::openMortarView() {
@@ -3503,6 +3507,56 @@ void Application::letRest(Tank& tank, float deltaTime) {
     tank.update(Tank::Controls{}, deltaTime, *terrain_, obstacles_, boundaryHalfExtent_, 0.0f);
 }
 
+void Application::endTurnNow() {
+    const CombatantId id = matchState_.activeCombatant();
+    if (matchState_.mayHoldGround()) {
+        ++trial_.side[static_cast<size_t>(id)].holds;
+        if (id != viewer()) heldGroundAge_ = 0.0f;
+    }
+    matchState_.endTurnEarly();
+    aiTurnState_[static_cast<size_t>(id)] = {};  // the turn may be back before its next frame
+}
+
+void Application::updateEndTurn(bool allowed, float deltaTime) {
+    const bool down = glfwGetKey(window_, GLFW_KEY_G) == GLFW_PRESS || gamepad_.down(Gamepad::B);
+    // A new press, so that the one that closed the pause menu does not count.
+    if (down && !prevEndTurnDown_ && allowed) endingTurn_ = true, endTurnSeconds_ = 0.0f;
+    prevEndTurnDown_ = down;
+    if (!down || !allowed) endingTurn_ = false;
+    if (!endingTurn_) return;
+    endTurnSeconds_ += deltaTime;
+    if (endTurnSeconds_ < kEndTurnSeconds) return;
+    endingTurn_ = false;
+    endTurnNow();
+}
+
+bool Application::chooseSupply(CombatantId mover, bool ready, float deltaTime) {
+    const auto edge = [&](int key, bool& before) {
+        const bool down = glfwGetKey(window_, key) == GLFW_PRESS, pressed = down && !before;
+        before = down;
+        return pressed;
+    };
+    std::optional<int> chosen;
+    for (int i = 0; i < int(kPowerUpOrder.size()); ++i)
+        if (edge(GLFW_KEY_1 + i, prevSupplyKeyDown_[static_cast<size_t>(i)])) chosen = i;
+    const bool up = edge(GLFW_KEY_UP, prevSupplyUpDown_) || gamepad_.pressed(Gamepad::DpadUp);
+    const bool down = edge(GLFW_KEY_DOWN, prevSupplyDownDown_) || gamepad_.pressed(Gamepad::DpadDown);
+    if ((edge(GLFW_KEY_ENTER, prevSupplyEnterDown_) && !altHeld()) || gamepad_.pressed(Gamepad::A)) chosen = chosen.value_or(supplyFocus_);
+    if (!matchState_.mayResupply(mover)) {
+        supplySeconds_ = 0.0f;
+        supplyFocus_ = 0;
+        return false;
+    }
+    // Not at once, as the press that lifted the curtain is not also a choice.
+    constexpr float kLeastSeconds = 0.3f;
+    if (ready) supplySeconds_ += deltaTime;
+    if (!ready || supplySeconds_ < kLeastSeconds) return true;
+    const int count = int(kPowerUpOrder.size());
+    supplyFocus_ = (supplyFocus_ + (down ? 1 : 0) - (up ? 1 : 0) + count) % count;
+    if (chosen) matchState_.resupply(kPowerUpOrder[static_cast<size_t>(*chosen)]);
+    return true;
+}
+
 void Application::updateHandOver(bool wasPaused, float deltaTime) {
     const bool down = !altHeld() && (glfwGetKey(window_, GLFW_KEY_ENTER) == GLFW_PRESS || glfwGetKey(window_, GLFW_KEY_KP_ENTER) == GLFW_PRESS);
     // The press that closed the pause menu is not also for the curtain. With the computer
@@ -3523,7 +3577,10 @@ void Application::updateHandOver(bool wasPaused, float deltaTime) {
         collected_.reset();
         showHudHelp_ = false;
     }
-    if (wasCovered && !handOver_.covered()) lastHit_ = {};  // the curtain has told them
+    if (wasCovered && !handOver_.covered()) {
+        lastHit_ = {};  // the curtain has told them
+        if (matchState_.combatant(other()).resupply) heldGroundAge_ = 0.0f;
+    }
 }
 
 void Application::playAnother(bool changeSettings) {
@@ -3547,6 +3604,8 @@ void Application::restartMatch() {
     sightings_ = {};
     aiGunnery_ = {};
     lastHit_ = {};
+    heldGroundAge_ = 1e3f;
+    endingTurn_ = false;
     postFireDriveWindow_ = 0.0f;
     projectiles_.clear();
     boxes_.clear();
@@ -5846,6 +5905,7 @@ void Application::drawFrame() {
             hudState.tracksHit = hit.tracks;
             hudState.hitOnPlayer = lastHit_.on == viewer();
         }
+        else if (!curtain && heldGroundAge_ < kHitTextSeconds && !matchState_.isGameOver()) hitTextStorage = nameOf(other()) + " STAYED HIDDEN AND WILL RESUPPLY";
         if (curtain) curtainStorage = nameOf(viewer()) + "'S TURN";
         hudState.playerName = playerNameStorage = nameOf(viewer());
         hudState.opponentName = opponentNameStorage = nameOf(other());
@@ -5853,6 +5913,9 @@ void Application::drawFrame() {
         hudState.mustFire = !matchState_.isGameOver() && matchState_.activeCombatant() == viewer() &&
                             matchState_.phase() == Phase::Turn && mover.fuelRemaining <= 0.0f && mover.shellsRemaining > 0 &&
                             awayCameraTarget_ == AwayCameraTarget::None;
+        if (matchState_.mayResupply(viewer()) && !curtain && awayCameraTarget_ == AwayCameraTarget::None) hudState.supplyFocus = supplyFocus_;
+        else if (matchEnabled_ && matchState_.activeCombatant() == viewer() && matchState_.phase() == Phase::Turn && awayCameraTarget_ == AwayCameraTarget::None && !curtain)
+            hudState.endTurn = CombatHud::State::EndTurn{matchState_.mayHoldGround(), mover.spottedThisTurn && !mover.firedThisTurn, endingTurn_ ? endTurnSeconds_ / kEndTurnSeconds : 0.0f};
         const auto& playerCombatState = matchState_.combatant(viewer());
         hudState.playerCombat = {playerCombatState.alive, playerCombatState.health, MatchState::kMaxHealth,
                                   playerCombatState.fuelRemaining, playerCombatState.fuelCapacity,
@@ -5866,11 +5929,10 @@ void Application::drawFrame() {
         const auto& player = matchState_.combatant(viewer());
         const auto held = [&](PowerUpType type) { return player.powerUps[static_cast<size_t>(type)]; };
         items.push_back({PowerUpType::Mortar, std::max<int>(matchState_.hasMortar(viewer()), held(PowerUpType::Mortar)), cameraMode_ == CameraMode::Mortar});
-        for (PowerUpType type : {PowerUpType::IncreasedDamage, PowerUpType::LargerSplash}) items.push_back({type, held(type), player.isArmed(type)});
+        for (PowerUpType type : {PowerUpType::IncreasedDamage, PowerUpType::LargerSplash, PowerUpType::ExtraShell}) items.push_back({type, held(type), player.isArmed(type)});
         const auto passive = [&](PowerUpType type, float count) {
             if (count > 0.0f) items.push_back({type, static_cast<int>(std::lround(count)), true, true});
         };
-        passive(PowerUpType::ExtraShell, static_cast<float>(player.shellsRemaining - player.shellsPerTurn));
         passive(PowerUpType::TighterAccuracy, player.accuracyBonus / MatchState::kAccuracyPerCrate);
         passive(PowerUpType::MoreFuel, (player.fuelCapacity - MatchState::kDefaultFuelCapacity) / MatchState::kFuelPerCrate);
     } else {

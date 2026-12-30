@@ -27,6 +27,7 @@ void MatchState::recordShotFired() {
     auto& active = combatants_[static_cast<size_t>(active_)];
     if (active.shellsRemaining <= 0) return;
     --active.shellsRemaining;
+    active.firedThisTurn = true;
     phase_ = Phase::Resolving;
 }
 
@@ -52,6 +53,27 @@ void MatchState::notifyProjectilesSettled() {
     else endTurn();
 }
 
+void MatchState::spotted() { combatants_[static_cast<size_t>(active_)].spottedThisTurn = true; }
+
+bool MatchState::mayHoldGround() const {
+    const auto& active = combatant(active_);
+    return phase_ == Phase::Turn && !active.firedThisTurn && !active.spottedThisTurn;
+}
+
+void MatchState::endTurnEarly() {
+    if (phase_ != Phase::Turn) return;
+    combatants_[static_cast<size_t>(active_)].resupply = mayHoldGround();
+    endTurn();
+}
+
+bool MatchState::mayResupply(CombatantId id) const { return phase_ == Phase::Turn && active_ == id && combatant(id).resupply; }
+
+void MatchState::resupply(PowerUpType type) {
+    if (!mayResupply(active_)) return;
+    combatants_[static_cast<size_t>(active_)].resupply = false;
+    collectPowerUp(active_, type);
+}
+
 void MatchState::endTurn() {
     combatants_[static_cast<size_t>(active_)].mortarThisTurn = false;
     combatants_[static_cast<size_t>(active_)].tracksDamaged = false;  // repaired
@@ -59,6 +81,7 @@ void MatchState::endTurn() {
     auto& next = combatants_[static_cast<size_t>(active_)];
     next.fuelRemaining = next.fuelCapacity * (next.tracksDamaged ? 0.5f : 1.0f);
     next.shellsRemaining = next.shellsPerTurn;
+    next.firedThisTurn = next.spottedThisTurn = false;
     phase_ = Phase::Turn;
 }
 
@@ -73,12 +96,6 @@ void MatchState::collectPowerUp(CombatantId id, PowerUpType type) {
             break;
         case PowerUpType::TighterAccuracy:
             c.accuracyBonus += kAccuracyPerCrate;
-            break;
-        case PowerUpType::ExtraShell:
-            // Straight into the tank, like fuel: an extra shot you can take
-            // this turn with no arming step. Unused, it lapses at the turn
-            // boundary when shellsRemaining resets to shellsPerTurn.
-            ++c.shellsRemaining;
             break;
         default:
             ++c.powerUps[static_cast<size_t>(type)];
@@ -116,5 +133,6 @@ void MatchState::consumeArmedPowerUp() {
     };
     if (use(PowerUpType::IncreasedDamage)) active.damageMultiplier = 2.0f;
     if (use(PowerUpType::LargerSplash)) active.splashRadiusMultiplier = 1.5f;
+    if (use(PowerUpType::ExtraShell)) ++active.shellsRemaining;  // the shot about to be fired is free
     active.armed.fill(false);
 }

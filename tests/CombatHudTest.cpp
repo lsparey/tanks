@@ -95,7 +95,7 @@ int main() {
 
     // The action bar: each slot shows whether it is held and lit, on every kind of controls.
     const CombatHud::State::Item everyItem[]={{PowerUpType::Mortar,2,true},{PowerUpType::IncreasedDamage,2,true},{PowerUpType::LargerSplash,12,true},
-        {PowerUpType::ExtraShell,2,true,true},{PowerUpType::TighterAccuracy,3,true,true},{PowerUpType::MoreFuel,4,true,true}};
+        {PowerUpType::ExtraShell,2,true},{PowerUpType::TighterAccuracy,3,true,true},{PowerUpType::MoreFuel,4,true,true}};
     for (auto device : {InputDevice::Keyboard,InputDevice::Xbox}) {
         CombatHud::State bar;
         bar.device=device;
@@ -111,6 +111,32 @@ int main() {
         require(drawn({})<drawn(off) && drawn(off)<drawn(one) && drawn(one)<drawn(both),"Each lit slot stands out, any number together");
         require(drawn(both)<drawn(everyItem),"What applies by itself is shown beside them");
     }
+
+    // Ending the turn early, and choosing a power-up after holding ground.
+    for (auto device : {InputDevice::Keyboard,InputDevice::Xbox,InputDevice::PlayStation})
+        for (auto extent : {glm::vec2(640,480),glm::vec2(1280,720),glm::vec2(720,1280)}) {
+            CombatHud::State turn;
+            turn.device=device;
+            turn.matchActive=turn.opponentPresent=turn.mustFire=true;
+            turn.turnLabel="YOUR TURN";
+            turn.items=everyItem;
+            turn.hitText="OPPONENT STAYED HIDDEN AND WILL RESUPPLY";
+            auto drawn=[&] {
+                hud.begin(); CombatHud::draw(hud,extent,turn);
+                require(hud.missingGlyphs()==0,"Ending a turn uses only letters that exist");
+                for (auto& v : hud.vertices()) require(std::abs(v.position.x)<=1.001f && std::abs(v.position.y)<=1.001f,"And stays on the screen");
+                return hud.vertices().size();
+            };
+            const auto without=drawn();
+            turn.endTurn=CombatHud::State::EndTurn{false,true,0};
+            const auto idle=drawn();
+            turn.endTurn->progress=.5f;
+            require(without<idle && idle<drawn(),"The hint is there, and fills as the button is held");
+            turn.endTurn.reset();
+            turn.mustFire=false;
+            const auto playing=drawn();
+            for (int focus=0;focus<int(kPowerUpOrder.size());++focus) { turn.supplyFocus=focus; require(drawn()>playing,"Every choice can be marked"); }
+        }
 
     // The mortar's sight, at every size of window, with the opponent last seen anywhere.
     {

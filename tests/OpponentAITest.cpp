@@ -98,6 +98,15 @@ int main() {
         const Routes pen({0, 0}, 40, [](glm::vec2, glm::vec2) { return true; }, [](glm::vec2 p) { return glm::length(p) < 5; });
         require(pen.toward({20, 0}, 3, [](glm::vec2, glm::vec2) { return true; }).points.empty(), "No way out is no way out");
     }
+    // What to take after holding ground: the mortar to reach a hidden target, then to hit harder.
+    {
+        std::array<int, kPowerUpTypeCount> held{};
+        require(chooseSupply(held, false, false) == PowerUpType::Mortar, "A hidden target wants the mortar");
+        require(chooseSupply(held, false, true) == PowerUpType::ExtraShell, "One in view, another shot");
+        require(chooseSupply(held, true, false) == PowerUpType::IncreasedDamage, "With a mortar, something to go with it");
+        held[static_cast<size_t>(PowerUpType::IncreasedDamage)] = 1;
+        require(chooseSupply(held, true, false) == PowerUpType::ExtraShell, "With both, another shot");
+    }
     // Names and numbers on the command line.
     {
         for (const Difficulty& level : {kEasy, kMedium, kHard}) {

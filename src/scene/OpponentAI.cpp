@@ -55,7 +55,7 @@ float scoreSpot(const Spot& spot, const Difficulty& difficulty, bool targetSeen)
 float scoreCrate(PowerUpType crate, float scoreThere, float bestSpot, float drive, float fuelAfterwards) {
     float worth = 0.0f;
     switch (crate) {
-        case PowerUpType::ExtraShell: worth = 1.2f; break;
+        case PowerUpType::ExtraShell: worth = 1.0f; break;
         case PowerUpType::IncreasedDamage: worth = 0.8f; break;
         case PowerUpType::LargerSplash: worth = 0.5f; break;
         case PowerUpType::MoreFuel: worth = 0.6f; break;
@@ -66,6 +66,12 @@ float scoreCrate(PowerUpType crate, float scoreThere, float bestSpot, float driv
     constexpr float kEnoughToGoOn = 12.0f;
     const float then = fuelAfterwards >= kEnoughToGoOn ? std::max(scoreThere, 0.85f * bestSpot) : scoreThere;
     return worth + then - 0.012f * drive;
+}
+
+PowerUpType chooseSupply(const std::array<int, kPowerUpTypeCount>& held, bool hasMortar, bool targetSeen) {
+    const auto has = [&](PowerUpType type) { return held[static_cast<size_t>(type)] > 0; };
+    if (!hasMortar) return targetSeen ? PowerUpType::ExtraShell : PowerUpType::Mortar;
+    return has(PowerUpType::IncreasedDamage) ? PowerUpType::ExtraShell : PowerUpType::IncreasedDamage;
 }
 
 std::optional<float> elevationFor(float distance, float rise, float gravity, float speed) {

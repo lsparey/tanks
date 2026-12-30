@@ -70,6 +70,11 @@ struct State {
     // Between two players' turns: whose is next. Nothing else is drawn, and the whole window
     // is covered, so neither sees where the other is. hitText and scoreText go on it.
     std::string_view curtain;
+    // The turn can be ended early: whether that would hold ground, or being seen
+    // is what stops it, and how much of the hold is done.
+    struct EndTurn { bool holdsGround = false, spotted = false; float progress = 0; };
+    std::optional<EndTurn> endTurn;
+    std::optional<int> supplyFocus;  // choosing a power-up after holding ground: the one marked
     bool mustFire = false;  // no fuel left, and the turn lasts until every shell is fired
 
     // Big center-screen banner, distinct from the small persistent

@@ -350,7 +350,7 @@ int main() {
     }
 
     // 15. collectPowerUp: the three inventory types accumulate in powerUps[];
-    // ExtraShell/MoreFuel/TighterAccuracy apply immediately instead, never
+    // MoreFuel/TighterAccuracy apply immediately instead, never
     // touching powerUps[].
     {
         MatchState m;
@@ -405,28 +405,58 @@ int main() {
                 "Consuming with nothing armed changes nothing");
     }
     {
-        // ExtraShell: applied on pickup, no arming step -- an actual second
-        // shot this turn, and it lapses (not banked) at the turn boundary.
+        // ExtraShell: held, any number of them, and each used makes one shot free.
         MatchState m;
-        int shellsBefore = m.combatant(CombatantId::Player).shellsRemaining;
+        for (int i = 0; i < 3; ++i) m.collectPowerUp(CombatantId::Player, PowerUpType::ExtraShell);
+        const auto& player = m.combatant(CombatantId::Player);
+        const auto held = [&] { return player.powerUps[static_cast<size_t>(PowerUpType::ExtraShell)]; };
+        require(held() == 3 && player.shellsRemaining == player.shellsPerTurn, "Extra shells are kept until used");
+        const auto fire = [&](bool free) {
+            if (free) m.armPowerUp(PowerUpType::ExtraShell);
+            m.consumeArmedPowerUp();
+            m.recordShotFired();
+            m.notifyProjectilesSettled();
+        };
+        fire(true);
+        fire(true);
+        require(m.activeCombatant() == CombatantId::Player && m.phase() == Phase::Turn && held() == 1, "The turn goes on after each");
+        fire(false);
+        require(m.activeCombatant() == CombatantId::Opponent && held() == 1, "And ends without one, keeping the rest");
+        m.recordShotFired();
+        m.notifyProjectilesSettled();
+        require(player.shellsRemaining == player.shellsPerTurn, "The next turn starts with the usual shells");
+    }
+    // Ending a turn early, and holding ground.
+    {
+        MatchState m;
+        const auto supplied = [&](CombatantId id) { return m.combatant(id).powerUps[static_cast<size_t>(PowerUpType::Mortar)]; };
+        m.spendFuel(5.0f);
+        require(m.mayHoldGround() && !m.mayResupply(CombatantId::Player), "Driving unseen still holds ground");
+        m.endTurnEarly();
+        require(m.activeCombatant() == CombatantId::Opponent && !m.mayResupply(CombatantId::Player) && !m.mayResupply(CombatantId::Opponent),
+                "The choice waits for its own next turn");
+        m.spotted();
+        require(!m.mayHoldGround(), "Being seen is not holding ground");
+        m.endTurnEarly();
+        require(m.activeCombatant() == CombatantId::Player && m.mayResupply(CombatantId::Player), "Then there is a power-up to choose");
+        m.resupply(PowerUpType::Mortar);
+        m.resupply(PowerUpType::Mortar);
+        require(supplied(CombatantId::Player) == 1 && !m.mayResupply(CombatantId::Player), "Just the one");
         m.collectPowerUp(CombatantId::Player, PowerUpType::ExtraShell);
-        require(m.combatant(CombatantId::Player).shellsRemaining == shellsBefore + 1,
-                "ExtraShell grants one more shell immediately on collection");
-        require(m.combatant(CombatantId::Player).powerUps[static_cast<size_t>(PowerUpType::ExtraShell)] == 0,
-                "ExtraShell is never held in inventory");
         m.armPowerUp(PowerUpType::ExtraShell);
-        require(m.combatant(CombatantId::Player).armed == decltype(MatchState::CombatantState::armed){}, "ExtraShell cannot be armed");
+        m.consumeArmedPowerUp();
         m.recordShotFired();
+        m.endTurnEarly();
+        require(m.activeCombatant() == CombatantId::Player, "Not while a shell is in the air");
         m.notifyProjectilesSettled();
-        require(m.activeCombatant() == CombatantId::Player && m.phase() == Phase::Turn,
-                "Player keeps the turn for the extra shot");
-        m.recordShotFired();
-        m.notifyProjectilesSettled();
-        require(m.activeCombatant() == CombatantId::Opponent, "Turn passes once the extra shot is spent");
-        m.recordShotFired();
-        m.notifyProjectilesSettled();
-        require(m.combatant(CombatantId::Player).shellsRemaining == m.combatant(CombatantId::Player).shellsPerTurn,
-                "An unused extra shell would not carry over: shells reset to shellsPerTurn each turn");
+        require(!m.mayHoldGround(), "Firing is not holding ground");
+        m.endTurnEarly();
+        require(!m.mayResupply(CombatantId::Opponent), "Having been seen, the opponent gets nothing");
+        require(m.mayHoldGround(), "A new turn starts unseen");
+        m.endTurnEarly();
+        require(m.activeCombatant() == CombatantId::Player && !m.mayResupply(CombatantId::Player), "Nor does a turn that fired");
+        m.endTurnEarly();
+        require(m.mayResupply(CombatantId::Opponent), "Either side can hold ground");
     }
     {
         MatchState m;
@@ -481,6 +511,8 @@ int main() {
         m.collectPowerUp(CombatantId::Player, PowerUpType::Mortar);
         m.collectPowerUp(CombatantId::Player, PowerUpType::ExtraShell);
         const auto held = [&] { return m.combatant(CombatantId::Player).powerUps[static_cast<size_t>(PowerUpType::Mortar)]; };
+        m.armPowerUp(PowerUpType::ExtraShell);
+        m.consumeArmedPowerUp();
         for (int shot = 0; shot < 2; ++shot) {
             require(m.hasMortar(CombatantId::Player), "One crate does for every shell in the turn");
             m.useMortar();

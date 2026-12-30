@@ -224,9 +224,9 @@ void actionBar(HudCanvas& c, const State& s) {
             const glm::vec3 color=held ? accent : dim;
             if (s.device==InputDevice::Keyboard) c.text(std::to_string(slot+1),x+5,y+5,small,color);
             else {
-                // The way to press on the D-pad: left, up, right.
-                constexpr glm::vec2 kWays[]={{-1,0},{0,-1},{1,0}};
-                const glm::vec2 way=kWays[std::min(slot,2)], side(-way.y,way.x), at(x+9,y+9);
+                // The way to press on the D-pad: left, up, right, down.
+                constexpr glm::vec2 kWays[]={{-1,0},{0,-1},{1,0},{0,1}};
+                const glm::vec2 way=kWays[std::min(slot,3)], side(-way.y,way.x), at(x+9,y+9);
                 c.hud.addTriangle(c.ndc(at+way*5.f),c.ndc(at-way*3.f-side*5.f),c.ndc(at-way*3.f+side*5.f),color);
             }
             ++slot;
@@ -238,6 +238,25 @@ void actionBar(HudCanvas& c, const State& s) {
     const float half=textWidth(next,small)/2+kPad, top=bottom-kSlot-30;
     c.chip(c.size.x/2-half,top,2*half,24);
     c.centered(next,c.size.x/2,top+7,small,accent);
+}
+
+// After holding ground: any power-up, by its number or from the list.
+void supply(HudCanvas& c, const State& s) {
+    if (!s.supplyFocus) return;
+    constexpr float kWidth=420,kRow=40,kTop=56;
+    const float height=kTop+kRow*kPowerUpOrder.size()+34, x=c.size.x/2-kWidth/2, y=(c.size.y-height)*.38f;
+    c.chip(x,y,kWidth,height,.92f);
+    c.centered("RESUPPLY: CHOOSE ONE",c.size.x/2,y+20,heading,accent);
+    for (size_t i=0;i<kPowerUpOrder.size();++i) {
+        const float row=y+kTop+kRow*i;
+        c.button(x+kPad,row,kWidth-2*kPad,kRow-4,int(i)==*s.supplyFocus,int(i)==*s.supplyFocus);
+        if (s.device==InputDevice::Keyboard) c.text(std::to_string(i+1),x+kPad+12,row+12,body,accent);
+        PowerUpIcon::draw(c,{x+kPad+50,row+(kRow-4)/2},12,kPowerUpOrder[i]);
+        c.text(PowerUpIcon::name(kPowerUpOrder[i]),x+kPad+76,row+6,body,white);
+        c.text(PowerUpIcon::brief(kPowerUpOrder[i]),x+kPad+76,row+22,small,grey);
+    }
+    const ButtonNames& names=buttonNames(s.device);
+    c.centered(s.device==InputDevice::Keyboard ? std::string("PRESS 1 TO 6, OR UP / DOWN AND ENTER") : std::string("D-PAD  MOVE      ")+names.select+"  CHOOSE",c.size.x/2,y+height-22,small,grey);
 }
 
 // What a crate held, on a plate over the tank with its name.
@@ -335,19 +354,32 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
             c.chip(w/2-width/2,kMargin,width,38);
             c.centered(s.turnLabel,w/2,kMargin+11,heading,accent);
         }
-        if (s.mustFire) {
+        float top=kMargin+46;
+        if (s.mustFire && !s.supplyFocus) {
             const int shells=s.playerCombat.shellsRemaining;
-            const std::string what=shells>1 ? "FIRE YOUR "+std::to_string(shells)+" SHELLS TO END YOUR TURN" : "FIRE TO END YOUR TURN";
+            const std::string what=shells>1 ? "FIRE YOUR "+std::to_string(shells)+" SHELLS, OR END YOUR TURN" : "FIRE, OR END YOUR TURN";
             const float key=textWidth(names.fire,body)+10, line=key+textWidth(what,body);
-            const float half=std::max(line,textWidth("OUT OF FUEL",body))/2, top=kMargin+46;
+            const float half=std::max(line,textWidth("OUT OF FUEL",body))/2;
             c.chip(w/2-half-kPad,top,2*(half+kPad),50);
             c.centered("OUT OF FUEL",w/2,top+9,body,warn);
             c.text(names.fire,w/2-line/2,top+29,body,accent);
             c.text(what,w/2-line/2+key,top+29,body,white);
+            top+=58;
         }
-        if (!s.hitText.empty() && !s.showMatchStartBanner && !s.showMatchOverBanner) {
+        if (s.endTurn && !s.showMatchStartBanner && !s.showMatchOverBanner) {
+            const std::string key=std::string("HOLD ")+names.endTurn;
+            const std::string_view what=s.endTurn->holdsGround ? "END TURN UNSEEN: CHOOSE A POWER-UP NEXT TURN"
+                : s.endTurn->spotted ? "END TURN (SPOTTED: NO POWER-UP)" : "END TURN";
+            const float line=textWidth(key,small)+10+textWidth(what,small), x=w/2-line/2-kPad, width=line+2*kPad;
+            c.chip(x,top,width,26);
+            if (s.endTurn->progress>0) c.rect(x,top+23,width*std::min(s.endTurn->progress,1.f),3,accent);
+            c.text(key,x+kPad,top+8,small,accent);
+            c.right(what,x+width-kPad,top+8,small,s.endTurn->holdsGround ? white : grey);
+            top+=34;
+        }
+        if (!s.hitText.empty() && !s.showMatchStartBanner && !s.showMatchOverBanner && !s.supplyFocus) {
             const std::string_view tracks=s.tracksHit ? "TRACKS DAMAGED: HALF FUEL NEXT TURN" : "";
-            const float half=std::max(textWidth(s.hitText,body),textWidth(tracks,small))/2+kPad, top=kMargin+(s.mustFire ? 104 : 46);
+            const float half=std::max(textWidth(s.hitText,body),textWidth(tracks,small))/2+kPad;
             c.chip(w/2-half,top,2*half,tracks.empty() ? 30.f : 48.f);
             c.centered(s.hitText,w/2,top+9,body,s.hitOnPlayer ? warn : white);
             if (!tracks.empty()) c.centered(tracks,w/2,top+30,small,accent);
@@ -367,6 +399,7 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
     mortarSight(c,s);
     actionBar(c,s);
     pickup(c,s);
+    supply(c,s);
 
     // Bottom centre: speed and gun. The sight carries the gun's own readings.
     const bool driving=!s.gunSight;

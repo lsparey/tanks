@@ -550,7 +550,20 @@ private:
     // frameCounter_ this match (re)started on -- drives the brief
     // "MATCH START" HUD banner; see restartMatch().
     uint32_t matchStartFrame_ = 0;
-    std::array<bool, 2> prevItemKeyDown_{};
+    std::array<bool, 3> prevItemKeyDown_{};
+    // Holding a button down ends the turn early, so that a stray press does not.
+    static constexpr float kEndTurnSeconds = 0.8f;
+    bool prevEndTurnDown_ = false, endingTurn_ = false;
+    float endTurnSeconds_ = 0.0f;
+    void updateEndTurn(bool allowed, float deltaTime);
+    void endTurnNow();
+    // After holding ground: which power-up to take. True while the player has yet to choose.
+    bool chooseSupply(CombatantId mover, bool ready, float deltaTime);
+    int supplyFocus_ = 0;
+    float supplySeconds_ = 0.0f;
+    std::array<bool, 6> prevSupplyKeyDown_{};
+    bool prevSupplyUpDown_ = false, prevSupplyDownDown_ = false, prevSupplyEnterDown_ = false;
+    float heldGroundAge_ = 1e3f;  // since the other side held its ground, for the display
     // Power-up type on crate collection, and shot dispersion (see
     // MatchState::dispersionDegrees) -- seeded from worldSeed_ once in
     // initialize() so a fixed seed stays reproducible under --match,
@@ -560,7 +573,7 @@ private:
     std::array<OpponentAI::Difficulty, 2> aiDifficulty_{OpponentAI::kMedium, OpponentAI::kMedium};  // by CombatantId
     // --match-trial: matches between two computer players, as fast as they can be worked out.
     struct MatchTrial {
-        struct Side { int shots = 0, hits = 0, mortars = 0, mortarHits = 0; float damage = 0.0f, mortarDamage = 0.0f, selfDamage = 0.0f; };
+        struct Side { int holds = 0, shots = 0, hits = 0, mortars = 0, mortarHits = 0; float damage = 0.0f, mortarDamage = 0.0f, selfDamage = 0.0f; };
         int matches = 0;  // still to play
         uint32_t steps = 0;
         std::array<Side, 2> side{};
@@ -589,6 +602,7 @@ private:
         size_t judged = 0;                  // how many have been scored
         float bestScore = 0.0f;
         float bestSpot = -1e9f;              // likewise, leaving out crates
+        float bestShot = 0.0f;               // the most any shot from any of them is worth
         glm::vec2 moveTarget{0.0f};         // the best so far, then where it is going
         std::vector<glm::vec2> route;       // what is left of the way there
         std::optional<glm::vec2> fetching;  // the crate it is going for
@@ -607,7 +621,10 @@ private:
     };
     std::array<AiTurnState, 2> aiTurnState_;
     // Kept from turn to turn: a gunner corrects from the last shell's fall.
-    struct AiGunnery { glm::vec3 firedAt{1e6f}; int shots = 0; };
+    struct AiGunnery { glm::vec3 firedAt{1e6f}; int shots = 0; bool held = false; int quietTurns = 0; };
+    // held: its ground, last turn. quietTurns: those running that ended with no shot to take.
+    // After a few it looks further and further afield, or two that had lost each other would never meet.
+    static constexpr int kTurnsToHunt = 2;
     std::array<AiGunnery, 2> aiGunnery_;
     // The latest hit on either tank, for the display.
     struct LastHit { CombatantId on = CombatantId::Player; ArmourHit::Hit hit; float age = 1e3f; } lastHit_;

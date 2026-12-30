@@ -9,7 +9,7 @@
 #include <vector>
 
 int main(int argc,char** argv) {
-    if (argc<2) { std::cerr<<"Usage: hud_preview output.svg [width height] [help] [start|over|menu|controls|graphics|help-page|loading|new-game|sight|on-target|mortar|too-close|free|last-seen|-] [xbox|playstation]\n"; return 1; }
+    if (argc<2) { std::cerr<<"Usage: hud_preview output.svg [width height] [help] [start|over|menu|controls|graphics|help-page|loading|new-game|sight|on-target|mortar|too-close|free|last-seen|supply|hold|end|-] [xbox|playstation]\n"; return 1; }
     float width=argc>2 ? std::stof(argv[2]) : 1280;
     float height=argc>3 ? std::stof(argv[3]) : 720;
     if (width<=0 || height<=0) return 1;
@@ -47,7 +47,7 @@ int main(int argc,char** argv) {
     std::string banner=argc>5 ? argv[5] : "";
     const bool lobbing=banner=="mortar" || banner=="too-close";
     std::vector<CombatHud::State::Item> items{{PowerUpType::Mortar,1,lobbing},{PowerUpType::IncreasedDamage,1,lobbing || banner=="sight"},{PowerUpType::LargerSplash,2,lobbing},
-        {PowerUpType::ExtraShell,1,true,true},{PowerUpType::TighterAccuracy,2,true,true},{PowerUpType::MoreFuel,1,true,true}};
+        {PowerUpType::ExtraShell,1,lobbing},{PowerUpType::TighterAccuracy,2,true,true},{PowerUpType::MoreFuel,1,true,true}};
     if (banner=="last-seen") items={{PowerUpType::Mortar},{PowerUpType::IncreasedDamage},{PowerUpType::LargerSplash,1}};
     if (banner=="start") state.showMatchStartBanner=true;
     if (banner=="over") { state.showMatchOverBanner=true; state.matchOverText="YOU WIN"; }
@@ -70,6 +70,8 @@ int main(int argc,char** argv) {
     const std::string pad=argc>6 ? argv[6] : "";
     const InputDevice device=pad=="xbox" ? InputDevice::Xbox : pad=="playstation" ? InputDevice::PlayStation : InputDevice::Keyboard;
     state.device=device;
+    if (banner=="supply") { state.supplyFocus=1; state.turnLabel="YOUR TURN"; }
+    if (banner=="hold" || banner=="end") { state.endTurn=CombatHud::State::EndTurn{banner=="hold",banner=="end",.4f}; state.turnLabel="YOUR TURN"; state.mustFire=banner=="end"; state.hitText="OPPONENT STAYED HIDDEN AND WILL RESUPPLY"; }
     state.items=items;
     HudGeometry hud;
     if (banner=="loading") {

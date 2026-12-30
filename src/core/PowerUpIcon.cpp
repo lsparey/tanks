@@ -18,6 +18,18 @@ const char* name(PowerUpType type) {
     return "";
 }
 
+const char* brief(PowerUpType type) {
+    switch (type) {
+        case PowerUpType::ExtraShell: return "ONE SHOT THAT DOES NOT END YOUR TURN";
+        case PowerUpType::IncreasedDamage: return "ONE SHOT WITH DOUBLE THE DAMAGE";
+        case PowerUpType::LargerSplash: return "ONE SHOT WITH A WIDER BLAST";
+        case PowerUpType::Mortar: return "FIRE FROM ABOVE FOR ONE TURN";
+        case PowerUpType::TighterAccuracy: return "LESS SCATTER FROM NOW ON";
+        case PowerUpType::MoreFuel: return "20 FUEL NOW, AND A BIGGER TANK";
+    }
+    return "";
+}
+
 // The display draws flat colour only, so the shape is built from cells a pixel or two
 // across, softened at its edge. Solid stretches of a row are one quad.
 void draw(HudCanvas& c, glm::vec2 centre, float radius, PowerUpType type, float alpha) {

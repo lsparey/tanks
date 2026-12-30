@@ -300,7 +300,8 @@ settings, so results stay comparable.
 | `Alt`+`Enter` | Switch between full screen and a window |
 | `F12` | Save a PNG under `screenshots/` |
 | `1` | Aim a mortar, if you hold one, or go back to the gun. The mouse, or `Q` / `E` and `R` / `F`, then moves where it lands |
-| `2` / `3` | Use More Damage / Bigger Blast for the next shot, or not. Any mix works together |
+| `2` / `3` / `4` | Use More Damage / Bigger Blast / an Extra Shell for the next shot, or not. Any mix works together |
+| Hold `G` | End the turn (match). Without having fired or been seen, that holds ground |
 | `N` | After a match: play again on a new map |
 | `M` | After a match: back to the start menu, to change level, players or map |
 | `Esc` | Pause menu: controls, graphics, help, new game and quit |
@@ -315,7 +316,8 @@ on-screen hints name the buttons of whichever was used last.
 | `LT` (`L2`) | Hold to look down the gun; let go to return to driving |
 | `RT` (`R2`) | Fire |
 | D-pad left | Aim a mortar, if you hold one, or go back to the gun. The right stick then moves where it lands |
-| D-pad up / right | Use More Damage / Bigger Blast for the next shot, or not |
+| D-pad up / right / down | Use More Damage / Bigger Blast / an Extra Shell for the next shot, or not |
+| Hold `B` (Circle) | End the turn (match). Without having fired or been seen, that holds ground |
 | `Y` (Triangle) | Cycle the camera |
 | `View` (Share) | Show/hide the in-game controls panel |
 | `Menu` (Options) | Pause menu |
@@ -348,6 +350,11 @@ seconds to move again before the other's turn. The rules are the same for both s
   down steeply, behind hills and hedges, though trees still stop it. It does half a tank's
   health at best wherever it hits, scatters more with distance, and cannot be fired closer than
   18 m. A tank yours cannot see is not shown from above. Tighter accuracy helps both.
+- **Extra shells** are kept until used, any number of them. Each makes one shot free: the turn
+  goes on after it.
+- **Holding ground:** a turn can be ended at any time. One ended without firing or being seen
+  at any moment of it holds ground, and that side starts its next turn by choosing any power-up.
+  The other side is told.
 - **Tracks:** a direct hit low on the side leaves that tank half its fuel next turn.
 - **Sight** (`Sighting`): a side knows where the other is only while its tank has a clear line
   to it. Firing gives a tank's place away, so it pays to move afterwards. While the opponent
@@ -363,7 +370,8 @@ The computer (`OpponentTurn.cpp`, judgement in `OpponentAI`) finds everywhere it
 it, round whatever is in the way (`Routes.h`), and compares those places by the shot from there
 and the distance. It plans a shot around the ground and trees, and corrects its aim while you stay
 put. It fetches a crate first when that is worth the detour, then moves on if it has the fuel. It
-uses a mortar, if it holds one, mostly when it has no line for the gun. Easy aims poorly and
+uses a mortar, if it holds one, mostly when it has no line for the gun. Hidden and with no shot from
+anywhere it can reach, it holds its ground at once, though not twice running. Easy aims poorly and
 ignores cover. Medium and Hard work out where you may have gone, and keep some fuel to hide with
 unless spending it gets them a shot.
 

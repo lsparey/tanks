@@ -68,6 +68,8 @@ void Application::updateSightings(float deltaTime) {
     sightings_[0].update(opponentTank_->position(), opponentTank_->forward(), deltaTime,
                          [&] { return clearLine(player, opponent) || (viewer() == CombatantId::Player && laserRange().onTarget); });
     sightings_[1].update(tank_->position(), tank_->forward(), deltaTime, [&] { return clearLine(opponent, player) || (viewer() == CombatantId::Opponent && laserRange().onTarget); });
+    const auto& watching = sightings_[matchState_.activeCombatant() == CombatantId::Player ? 1 : 0].known();
+    if (watching && watching->inView) matchState_.spotted();
 }
 
 ArmourHit::Hull Application::believedTarget(CombatantId selfId) const {
@@ -109,17 +111,18 @@ bool Application::roomAt(glm::vec2 at, float clearance) const {
 void Application::guessWhereTargetWent(const Tank& self, CombatantId selfId) {
     AiTurnState& turn = aiTurnState_[static_cast<size_t>(selfId)];
     const auto& known = sightings_[static_cast<size_t>(selfId)].known();
-    if (turn.guess || !aiDifficulty_[static_cast<size_t>(selfId)].searches || (known && known->inView)) return;
+    const int hunting = std::max(0, aiGunnery_[static_cast<size_t>(selfId)].quietTurns - kTurnsToHunt + 1);
+    if (turn.guess || (known && known->inView) || (hunting == 0 && !aiDifficulty_[static_cast<size_t>(selfId)].searches)) return;
     const ArmourHit::Hull me = hullOf(self), last = believedTarget(selfId);
-    if (!clearLine(me, last)) return;  // it may well still be there
+    if (hunting == 0 && !clearLine(me, last)) return;  // it may well still be there
     // In plain view and empty: somewhere close by that it could have reached and that
     // cannot be seen from here.
     const glm::vec2 left(last.position.x, last.position.z);
-    std::uniform_real_distribution<float> turnDist(0.0f, kTwoPi), awayDist(5.0f, 16.0f);
+    std::uniform_real_distribution<float> turnDist(0.0f, kTwoPi), awayDist(5.0f, 16.0f + 20.0f * static_cast<float>(hunting));
     for (int i = 0; i < 24; ++i) {
         const float angle = turnDist(powerUpRng_), away = awayDist(powerUpRng_);
         const glm::vec2 at = left + away * glm::vec2(std::sin(angle), std::cos(angle));
-        if (!clearDrive(left, at, last.radius)) continue;
+        if (hunting == 0 ? !clearDrive(left, at, last.radius) : !roomAt(at, last.radius)) continue;
         ArmourHit::Hull there = last;
         there.position = {at.x, terrain_->heightAt(at.x, at.y), at.y};
         if (clearLine(me, there)) continue;
@@ -137,6 +140,7 @@ void Application::beginChoosing(const Tank& self, CombatantId selfId) {
     turn.judged = 0;
     turn.bestScore = -1e9f;
     turn.bestSpot = -1e9f;
+    turn.bestShot = 0.0f;
     const glm::vec2 here(self.position().x, self.position().z);
     turn.moveTarget = here;
     turn.route.clear();
@@ -207,10 +211,10 @@ bool Application::keepChoosing(const Tank& self, CombatantId selfId) {
         float score;
         if (turn.retreating) {
             score = (spot.hidden ? 1.0f : 0.0f) - 0.02f * spot.drive;
-            if (candidate.crate == PowerUpType::ExtraShell) score += 1.5f;
-            else if (candidate.crate) score += 0.5f;
+            if (candidate.crate) score += 0.5f;
         } else {
             spot.shotWorth = planTacticalShot(candidate.at, there.position.y + muzzleUp, muzzleReach, target, selfId, {}).score;
+            turn.bestShot = std::max(turn.bestShot, spot.shotWorth);
             score = OpponentAI::scoreSpot(spot, difficulty, inView) + opinion(powerUpRng_);
             if (candidate.crate)
                 score = OpponentAI::scoreCrate(*candidate.crate, score, turn.bestSpot, spot.drive,
@@ -313,10 +317,24 @@ void Application::driveTankWithAI(Tank& self, const Tank& other, CombatantId sel
     Tank::Controls controls;
     bool aligned = false;
 
-    // Driving over an extra shell on the way to cover gives it another shot to take.
-    if (myTurn && turn.retreating) turn = {};
+    if (matchState_.mayResupply(selfId)) {
+        const auto& known = sightings_[static_cast<size_t>(selfId)].known();
+        matchState_.resupply(OpponentAI::chooseSupply(me.powerUps, matchState_.hasMortar(selfId), known && known->inView));
+    }
+    AiGunnery& gunnery = aiGunnery_[static_cast<size_t>(selfId)];
     if (turn.stage == Stage::Begin) beginChoosing(self, selfId);
     if (turn.stage == Stage::Choose && !keepChoosing(self, selfId)) {
+        // No shot from anywhere, and nobody watching: better to stay hidden and take something
+        // useful. Not twice running, or two could sit it out for ever.
+        constexpr float kNoShot = 0.1f;
+        const auto& known = sightings_[static_cast<size_t>(selfId)].known();
+        if (turn.moves == 0 && turn.bestShot < kNoShot && !turn.fetching && !gunnery.held && gunnery.quietTurns < kTurnsToHunt && !(known && known->inView) &&
+            matchState_.mayHoldGround()) {
+            gunnery.held = true;
+            ++gunnery.quietTurns;
+            endTurnNow();
+            return;
+        }
         turn.stage = Stage::Drive;
         turn.movementSeconds = turn.stationarySeconds = turn.backOffSeconds = 0.0f;
         ++turn.moves;
@@ -360,9 +378,13 @@ void Application::driveTankWithAI(Tank& self, const Tank& other, CombatantId sel
             if (turn.plan.damage <= 0.0f && me.fuelRemaining >= kFuelToRelocate && turn.moves < kMostMoves) {
                 turn.stage = Stage::Begin;  // no shot from here after all
                 turn.partsPlanned = 0;
+            } else if (turn.plan.damage <= 0.0f) {
+                gunnery.held = false;
+                ++gunnery.quietTurns;
+                endTurnNow();  // firing at nothing would only say where it is
+                return;
             } else {
-                if (turn.plan.damage > 0.0f)
-                    for (PowerUpType held : {PowerUpType::IncreasedDamage, PowerUpType::LargerSplash}) matchState_.armPowerUp(held);
+                for (PowerUpType held : {PowerUpType::IncreasedDamage, PowerUpType::LargerSplash, PowerUpType::ExtraShell}) matchState_.armPowerUp(held);
                 // Rolled once a shot, or the gun would never settle.
                 const float spread = spreadFor(selfId);
                 std::uniform_real_distribution<float> error(-spread, spread);
@@ -404,7 +426,8 @@ void Application::driveTankWithAI(Tank& self, const Tank& other, CombatantId sel
             return;
         }
     }
-    AiGunnery& gunnery = aiGunnery_[static_cast<size_t>(selfId)];
+    gunnery.held = false;
+    gunnery.quietTurns = 0;
     const glm::vec3 at = believedTarget(selfId).position;
     gunnery.shots = glm::distance(gunnery.firedAt, at) < 4.0f ? gunnery.shots + 1 : 1;
     gunnery.firedAt = at;
