@@ -1,6 +1,7 @@
 #include <random>
 #include <memory>
 #include <cstdlib>
+#include <cstdio>
 #include <cstring>
 #include <charconv>
 #include <iostream>
@@ -45,6 +46,7 @@ int main(int argc, char** argv) {
         std::optional<int> treeShadowMode, rayQuality, bouncedLight;
         std::optional<float> renderScale;
         bool shadowPreview = false, freezeWind = false, drivePreview = false;
+        std::optional<TankDirt> tankDirt;
         std::optional<Application::TreeLodMode> treeLodMode;
         bool treeLodBenchmark = false;
         std::optional<uint32_t> seed;
@@ -88,6 +90,12 @@ int main(int argc, char** argv) {
             }
             if (std::strcmp(argv[i], "--shadow-preview") == 0) shadowPreview = true;
             if (std::strcmp(argv[i], "--freeze-wind") == 0) freezeWind = true;
+            if (std::strcmp(argv[i], "--tank-dirt") == 0) {
+                TankDirt& d = tankDirt.emplace();
+                auto share = [](float v) { return v >= 0.0f && v <= 1.0f; };
+                if (++i >= argc || std::sscanf(argv[i], "%f,%f,%f", &d.mud, &d.dust, &d.wet) != 3 || !share(d.mud) || !share(d.dust) || !share(d.wet))
+                    throw std::runtime_error("--tank-dirt requires mud,dust,wet, each from 0 to 1");
+            }
             if (std::strcmp(argv[i], "--drive-preview") == 0) drivePreview = true;
             if (std::strcmp(argv[i], "--tree-shadows") == 0) {
                 if (++i >= argc) throw std::runtime_error("--tree-shadows requires maps or rays");
@@ -266,6 +274,7 @@ int main(int argc, char** argv) {
             }
             app->useGraphics(graphics, saved, settingsFile);
             app->setShadowPreview(shadowPreview,freezeWind);
+            if (tankDirt) app->setTankDirt(*tankDirt);
             app->setDrivePreview(drivePreview);
             app->setMatchPreview(matchPreview);
             app->setMatchTrial(matchTrial, playerDifficulty.value_or(aiDifficulty));

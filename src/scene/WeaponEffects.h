@@ -63,6 +63,7 @@ struct Particle {
 struct Ground {
     glm::vec3 colour{.27f, .20f, .13f};
     float dust = 1;  // 0 wet or thick turf to 1 bare and dry
+    float damp = 0;  // 0 firm to 1 sodden
 };
 Ground groundAt(float rock, float moisture);
 

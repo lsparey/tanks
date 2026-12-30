@@ -690,6 +690,10 @@ A tank in water leaves a wake (`WaterWake`): `basic.frag` draws the bow wave, th
 spreading arms and the churned strip from the path the tank took. Crates fall apart
 into planks when driven into (`CrateCollapse`), and explode when shot.
 
+Tanks get dirty (`TankDirt`). Mud from the tracks builds up as they drive, fastest on
+damp ground and when turning hard, and bare ground leaves dust. Wading washes the lower
+hull and leaves it wet for a while. `--tank-dirt mud,dust,wet`, each 0 to 1, starts with some.
+
 A destroyed tank (`TankWreck`) slumps, its ammunition throws the turret off its
 ring a moment later, and it burns until the next match, charring itself and the
 ground around it. The same poses go to the ray-traced scene, for its shadow.

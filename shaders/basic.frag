@@ -306,6 +306,23 @@ float heightMix(float a, float b, float amount, float softness) {
 }
 
 #include "ground_cover.glsl"
+
+// Value noise through a solid, for what covers one from every side. Its own hash:
+// hash21 runs in streaks, which shows on a coat of one colour.
+float hash31(vec3 p) {
+    p = fract(p * 0.1031);
+    p += dot(p, p.zyx + 31.32);
+    return fract((p.x + p.y) * p.z);
+}
+float solidNoise(vec3 p) {
+    vec3 i = floor(p), f = p - i;
+    f = f * f * (3.0 - 2.0 * f);
+    vec4 low = vec4(hash31(i), hash31(i + vec3(1, 0, 0)), hash31(i + vec3(0, 1, 0)), hash31(i + vec3(1, 1, 0)));
+    vec4 high = vec4(hash31(i + vec3(0, 0, 1)), hash31(i + vec3(1, 0, 1)), hash31(i + vec3(0, 1, 1)), hash31(i + vec3(1, 1, 1)));
+    vec4 n = mix(low, high, f.z);
+    vec2 row = mix(n.xz, n.yw, f.x);
+    return mix(row.x, row.y, f.y);
+}
 #include "fields.glsl"
 
 // Slope of a lake's wind ripples at a point (xy), and how much ripple is too
@@ -1511,6 +1528,53 @@ void main() {
         metalness = mix(metalness, 0.0, clamp(tankDust + tankSoot, 0.0, 1.0));
         metalness *= 1.0 - caked;
         roughness = clamp(mix(tankRoughness, 0.85, caked * 0.6), 0.24, 0.96);
+        // What it has driven through (see TankDirt): reflectivity is mud, bumpStrength dust and
+        // waveStrength water, none of which a tank otherwise uses. In metres of the model,
+        // whose deck is 0.85 up.
+        if (kSurface == kSurfaceTank && !barrel && pc.reflectivity + pc.bumpStrength + pc.waveStrength > 0.0) {
+            float mud = pc.reflectivity, up = fragModelPos.y - pc.tankSurface.x;
+            bool wheel = pc.isInstanced > 0.5 && !tracks;
+            vec3 at = fragModelPos + 40.0;
+            float broad = solidNoise(at * 2.6), lumps = solidNoise(at * 8.0);
+            float fine = mix(solidNoise(at * 27.0), 0.5, smoothstep(0.02, 0.06, pixelSize));
+            // The tracks fling it up the back, and over the guards on either side.
+            float thrown = 1.05 * smoothstep(-1.2, -2.3, fragModelPos.z) + 0.18 * smoothstep(0.55, 0.85, abs(fragModelPos.x));
+            float reach = mix(0.06, 0.66 + thrown, pow(mud, 0.55)) - up - 0.40 * upward * mud;  // less lands on top
+            // Wheels turn under the pattern, so they are coated evenly.
+            float ragged = wheel ? 0.0 : (broad - 0.5) * 0.50 + (lumps - 0.5) * 0.34 + (fine - 0.5) * 0.16;
+            float cover = smoothstep(-0.06, 0.10, reach + ragged * smoothstep(0.0, 0.25, mud)) * smoothstep(0.0, 0.12, mud);
+            // Flecks land higher than the coat does.
+            float fleck = mix(solidNoise(at * 21.0 + 7.0), 0.0, smoothstep(0.015, 0.045, pixelSize));
+            if (!wheel) cover = max(cover, smoothstep(0.0, 0.08, fleck - 0.96 + 0.26 * mud * (1.0 - smoothstep(0.0, 0.8, -reach))) * 0.9);
+            if (tracks) cover *= 0.80 - 0.45 * wear.a;  // the ground rubs the faces clean
+
+            // A thin veil of dust everywhere, thickest where it settles.
+            float veil = pc.bumpStrength * (0.16 + 0.44 * upward + 0.22 * (1.0 - smoothstep(0.3, 1.1, up))) * mix(0.55, 1.0, broad * 0.6 + wear.z * 0.4);
+            albedo = mix(albedo, vec3(0.215, 0.178, 0.122), veil);
+            roughness = mix(roughness, 0.95, veil);
+            metalness *= 1.0 - veil;
+
+            // Dry it is pale and crumbly, wet dark and slick.
+            float soaked = pc.waveStrength * (1.0 - smoothstep(0.35, 0.60, up - 0.45 * pc.waveStrength + (broad - 0.5) * 0.2));
+            float damp = clamp(max(soaked, 0.5 * smoothstep(0.0, 0.4, reach)), 0.0, 1.0);
+            // It dries from its thin edges and high spots inwards.
+            float crust = (1.0 - damp) * smoothstep(0.42, 0.78, broad * 0.45 + lumps * 0.35 + fine * 0.20 + 0.25 * (1.0 - cover));
+            vec3 earth = mix(vec3(0.046, 0.029, 0.015), vec3(0.175, 0.128, 0.078), crust) * mix(0.70, 1.25, lumps * 0.5 + fine * 0.5);
+            albedo *= 1.0 - 0.38 * soaked;
+            roughness = mix(roughness, 0.24, soaked * 0.75);
+            albedo = mix(albedo, earth, cover);
+            roughness = mix(roughness, mix(0.95, 0.42, soaked), cover);
+            metalness *= 1.0 - cover;
+            tankWear *= 1.0 - cover;
+            // It has some thickness.
+            float thick = cover * (0.55 + 0.45 * lumps + 0.35 * fine) * 0.035;
+            vec3 a = cross(py, flatNormal), b = cross(flatNormal, px);
+            float area = dot(px, a);
+            if (abs(area) > 1e-12) {
+                vec3 slope = (a * dFdx(thick) + b * dFdy(thick)) / area;
+                mapGradient = mapGradient * (1.0 - 0.8 * cover) + slope * min(0.8, 0.6 * inversesqrt(max(dot(slope, slope), 1e-8)));
+            }
+        }
         // A destroyed tank (see TankWreck): heightBlend, which a tank does not
         // otherwise use, is how burnt it is.
         if (kSurface == kSurfaceTank && pc.heightBlend > 0.0) {

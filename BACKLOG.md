@@ -21,7 +21,7 @@ levels, two players at one screen, a score for the session, replayable matches, 
 plus free roam. An eroded terrain generator with lakes, material fields and
 playable spawns. PBR shading, linear HDR, TAA with upsampling, ray-traced or
 mapped shadows, and an experimental one-bounce GI module. The Debug build is clean
-and all 52 tests pass. Land and hazy hills continue past the play area
+and all 53 tests pass. Land and hazy hills continue past the play area
 (`TerrainSurround`; drawn only, with no collision or ray tracing). The ground blends
 turf, meadow, mud, soil, gravel and rock by height (`GroundMaterials`), from pictures
 in `assets/ground` made by an image model and prepared by `prepare_ground_textures`. Within
@@ -114,7 +114,6 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 
 | ID | Item | Size | Tier | Source |
 | --- | --- | --- | --- | --- |
-| R6 | Tank dirt and mud that build up from the ground driven over. | M | Base | carried |
 | R8 | Wheels that follow the ground, visually only, with track sag and wheelspin as extras. No handling change. | M | Base | carried |
 | R12 | Ray-traced tree shadows that sway with the trees, and a check for grain in motion. | M | High | carried |
 | R13 | **Finish bounced light.** It is in the Graphics menu now: ON (one bounce, 23.6 ms in a match on the A370M) and FULL (two bounces and twice the rays, 50 ms there; meant for Luke's RTX 5080, and not yet tried on it). Left: textured hits other than grass, a proper denoiser, hedges, bushes and grass in the ray-traced scene. | L | High | carried |
@@ -224,6 +223,9 @@ cost no longer lands on the others. Never give a trace its own ray query object.
   metal) in the second texture of their material set. Anything else drawn as a prop
   must be given `noSurfaceTexture_`, or its colours are read as slopes. The tank's
   roughness is relative and its last channel is worn paint (`TankWearMaps`).
+- **Mud, dust and water on the tanks** (`TankDirt`) are three amounts per tank, passed in push constants a tank does not
+  otherwise use. All patterns are fixed to the hull (`solidNoise` in `basic.frag`), and turrets stay mostly clean so the two
+  camouflages can be told apart. `--tank-dirt mud,dust,wet` (each 0 to 1) shows any amount without driving.
 - **Wind** has one source, `src/scene/Wind.h`: trees, smoke and dust read it, and `kCloudDrift` and `sway` in
   `grass.vert` must keep blowing the same way.
 - **Hit marks** stay on trunks and boulders until 16 newer ones replace them. Shells burst at the edge of a crown, so only

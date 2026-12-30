@@ -60,6 +60,7 @@
 #include "MatchScore.h"
 #include "../scene/ArmourHit.h"
 #include "../scene/Sighting.h"
+#include "../scene/TankDirt.h"
 #include "../scene/TankWreck.h"
 #include "../scene/ChaseCamera.h"
 #include "../scene/LeafVolume.h"
@@ -144,6 +145,7 @@ public:
         trial_.matches = matches;
         aiDifficulty_[static_cast<size_t>(CombatantId::Player)] = player;
     }
+    void setTankDirt(TankDirt dirt) { startingDirt_ = dirt; dirt_.fill(dirt); }
     void setShadowPreview(bool enabled, bool freezeWind) {
         shadowPreview_ = enabled; freezeWind_ = freezeWind;
     }
@@ -491,6 +493,8 @@ private:
     std::vector<WaterRipple> waterRipples_;
     std::array<WaterWake, 2> wakes_;  // player, opponent
     std::array<TankWreck, 2> wrecks_;
+    std::array<TankDirt, 2> dirt_;
+    TankDirt startingDirt_;  // to look at some without driving through it
     ChaseCamera chaseCamera_;
     int chaseView_ = -1;  // what it last followed; a different view starts afresh
     std::vector<LeafVolume> leafVolumes_;  // by tree variant

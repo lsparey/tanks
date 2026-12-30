@@ -3375,6 +3375,7 @@ void Application::updateTrackMarks(float deltaTime) {
                          tank->hullWidth() * 0.5f, tank->hullLength() * 0.5f);
     }
     Hedgerows::update(hedges_, deltaTime);
+    for (TankDirt& dirt : dirt_) dirt.dry(deltaTime);
     constexpr float kTrackMarkSpacing = 0.34f;
     constexpr float kDustSpacing = 0.72f;
     constexpr size_t kMaxTrackMarks = 512;
@@ -3413,6 +3414,13 @@ void Application::updateTrackMarks(float deltaTime) {
         float dustIntensity =
             speedAmount * (0.45f + accelerationAmount * 0.30f + slipAmount * 0.28f +
                            turnAmount * 0.28f);
+
+        {
+            const WeaponEffects::Ground ground = groundAt(current);
+            const auto level = waterLevelAt(current.x, current.z);
+            dirt_[trailIndex / 2].drive({ground.damp, ground.dust, level ? std::max(0.0f, *level - current.y) : 0.0f},
+                                        segmentLength * contactAmount, std::max(slipAmount, turnAmount));
+        }
 
         auto emitAtSpacing = [&](float& carriedDistance, float spacing, auto&& emit) {
             float traversed = 0.0f;
@@ -3608,6 +3616,7 @@ void Application::restartMatch() {
     if (hasOpponent_) opponentTank_->placeAt(opponentSpawnPosition_, opponentSpawnForward_, *terrain_);
     aiTurnState_ = {};
     matchCounted_ = false;
+    dirt_.fill(startingDirt_);
     sightings_ = {};
     aiGunnery_ = {};
     for (CombatantId id : {CombatantId::Player, CombatantId::Opponent}) forgetALittle(id);
@@ -5502,6 +5511,13 @@ void Application::drawFrame() {
         const glm::mat4 hullPose = wreck.hullPose(place), turretPose = wreck.turretPose(place);
         const bool still = wreck.wrecked() && !wreck.moving();
         const float specularStrength = 1.0f;
+        // Likewise read as such only by the tank's pipeline (see TankDirt).
+        const auto dirty = [&](Pipeline::PushConstants& pc) {
+            const TankDirt& dirt = dirt_[static_cast<size_t>(tankIndex)];
+            pc.reflectivity = dirt.mud;
+            pc.bumpStrength = dirt.dust;
+            pc.waveStrength = dirt.wet;
+        };
         for (const auto& part : tank.drawParts()) {
             VkDescriptorSet materialSet = part.surface == Tank::Surface::Armour ? armourMaterialSet : metalMaterialSet_;
             vkCmdBindDescriptorSets(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_->layout(),
@@ -5509,10 +5525,10 @@ void Application::drawFrame() {
             Pipeline::PushConstants tankPc{};
             tankPc.model = (part.poseGroup == Tank::PoseGroup::Hull ? hullPose : turretPose) * part.worldMatrix;
             tankPc.heightBlend = wreck.burnt(); // read as such only by the tank's pipeline
+            dirty(tankPc);
             tankPc.specularStrength = specularStrength;
             tankPc.materialType = static_cast<float>(part.surface);
             tankPc.tankSurface = tank.surfaceBounds();
-            tankPc.reflectivity = 0.0f;
             tankPc.isDynamicObject = still ? 0.0f
                 : 1.0f + static_cast<float>(part.poseGroup) + 3.0f * static_cast<float>(tankIndex);
             vkCmdPushConstants(frame.commandBuffer, pipeline_->layout(),
@@ -5529,6 +5545,7 @@ void Application::drawFrame() {
             pc.model = tank.worldToHull() * glm::inverse(hullPose); // instanced tank shading recovers hull-space dust coordinates
             pc.isInstanced = 1;
             pc.heightBlend = wreck.burnt();
+            dirty(pc);
             pc.isDynamicObject = still ? 0.0f : 1.0f + 3.0f * static_cast<float>(tankIndex);
             pc.materialType = static_cast<float>(part.surface);
             pc.specularStrength = specularStrength;

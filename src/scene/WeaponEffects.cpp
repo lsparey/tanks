@@ -59,6 +59,7 @@ Ground groundAt(float rock, float moisture) {
     Ground ground;
     ground.colour = glm::mix(ground.colour, glm::vec3(.40f, .38f, .33f), bare) * (1 - .45f * wet);
     ground.dust = glm::mix(.4f, 1.0f, bare) * (1 - .8f * wet);
+    ground.damp = wet * (1 - bare);
     return ground;
 }
 
