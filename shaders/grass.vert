@@ -143,15 +143,15 @@ void main() {
     float tuftHeight = 0.78, tuftRoll = 0.5, tuftHue = 0.5, rim = 0.0;
     bool tuft = flower == 0 && random01(state) < mix(0.45, 0.86, sward.tufted);
     if (tuft) {
-        vec2 cell = floor(xz / kTuftSize);
-        tuftRoll = hash21(cell + 13.7);
-        tuftHue = hash21(cell + 57.1);
-        float big = hash21(cell + 91.3);
+        ivec2 cell = ivec2(floor(xz / kTuftSize));
+        tuftRoll = hash21(cell + 137);
+        tuftHue = hash21(cell + 571);
+        float big = hash21(cell + 913);
         vec2 middle = (cell + 0.5) * kTuftSize, from = (xz - middle) / (0.5 * kTuftSize);
         // A square of blades becomes a round tuft.
         from *= max(abs(from.x), abs(from.y)) / max(length(from), 1e-3);
         rim = min(length(from), 1.0);
-        vec2 centre = middle + (vec2(hash21(cell + 3.1), hash21(cell + 29.9)) - 0.5) * 0.7 * kTuftSize;
+        vec2 centre = middle + (vec2(hash21(cell + 1310), hash21(cell + 2990)) - 0.5) * 0.7 * kTuftSize;
         float spread = mix(0.62, 0.34, sward.tufted) * mix(0.75, 1.35, big) * kTuftSize;
         xz = centre + from * spread;
         outward = from;

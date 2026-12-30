@@ -16,21 +16,11 @@ layout(location = 7) flat in float fragHaze;
 
 layout(location = 0) out vec4 outColor; // premultiplied, so fire can add light
 
-float hash(vec2 p) {
-    vec3 q = fract(vec3(p.xyx) * 0.1031);
-    q += dot(q, q.yzx + 33.33);
-    return fract((q.x + q.y) * q.z);
-}
-float noise(vec2 p) {
-    vec2 cell = floor(p), f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(mix(hash(cell), hash(cell + vec2(1, 0)), f.x),
-               mix(hash(cell + vec2(0, 1)), hash(cell + vec2(1, 1)), f.x), f.y);
-}
+#include "hash.glsl"
 float billow(vec2 p) {
     float sum = 0.0, weight = 0.55;
     for (int i = 0; i < 3; ++i) {
-        sum += noise(p) * weight;
+        sum += valueNoise2D(p) * weight;
         p = mat2(1.6, 1.2, -1.2, 1.6) * p + 7.3;
         weight *= 0.5;
     }
@@ -73,7 +63,7 @@ void main() {
 
     // Rounded, with lumps: thinner towards the sun means more light gets in.
     const vec3 normal = vec3(fragPoint, sqrt(1.0 - r * r));
-    const float lumps = (noise(at) - noise(at + fragSunDirection.xy * 0.35)) * 0.6 + (cloud - 0.5) * 0.3;
+    const float lumps = (valueNoise2D(at) - valueNoise2D(at + fragSunDirection.xy * 0.35)) * 0.6 + (cloud - 0.5) * 0.3;
     float lit = clamp(0.42 + 0.42 * dot(normal, fragSunDirection) + lumps * 1.5, 0.05, 1.0);
     lit += pow(clamp(-fragSunDirection.z, 0.0, 1.0), 4.0) * (1.0 - alpha) * 0.5; // the sun behind it
     vec3 color = fragColourOpacity.rgb * (fragSun * lit * 0.62 + fragSky * (0.7 + 0.3 * cloud));

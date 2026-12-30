@@ -215,22 +215,6 @@ float heightMix(float a, float b, float amount, float softness) {
 
 #include "ground_cover.glsl"
 
-// Value noise through a solid, for what covers one from every side. Its own hash:
-// hash21 runs in streaks, which shows on a coat of one colour.
-float hash31(vec3 p) {
-    p = fract(p * 0.1031);
-    p += dot(p, p.zyx + 31.32);
-    return fract((p.x + p.y) * p.z);
-}
-float solidNoise(vec3 p) {
-    vec3 i = floor(p), f = p - i;
-    f = f * f * (3.0 - 2.0 * f);
-    vec4 low = vec4(hash31(i), hash31(i + vec3(1, 0, 0)), hash31(i + vec3(0, 1, 0)), hash31(i + vec3(1, 1, 0)));
-    vec4 high = vec4(hash31(i + vec3(0, 0, 1)), hash31(i + vec3(1, 0, 1)), hash31(i + vec3(0, 1, 1)), hash31(i + vec3(1, 1, 1)));
-    vec4 n = mix(low, high, f.z);
-    vec2 row = mix(n.xz, n.yw, f.x);
-    return mix(row.x, row.y, f.y);
-}
 #include "fields.glsl"
 
 // Slope of a lake's wind ripples at a point (xy), and how much ripple is too

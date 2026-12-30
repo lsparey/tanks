@@ -46,6 +46,6 @@ void main() {
         outLight = vec4(skyAmbientTint(normal) * frame.ambientColor.w, 1.0);
         return;
     }
-    const vec2 start = vec2(hash21(gl_FragCoord.xy), hash21(gl_FragCoord.yx + vec2(113.0, 47.0)));
+    const vec2 start = vec2(hash21(ivec2(gl_FragCoord.xy)), hash21(ivec2(gl_FragCoord.yx) + ivec2(113, 47)));
     outLight = vec4(traceIndirect(from + normal * 0.02, normal, start, pc.pass * kSamples, kSamples), 1.0);
 }
