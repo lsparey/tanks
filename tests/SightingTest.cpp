@@ -39,4 +39,17 @@ int main() {
     Sighting unseen;
     unseen.reveal({5, 0, 0}, {1, 0, 0});
     require(unseen.known() && !unseen.known()->inView, "Even if it was never seen");
+
+    // The mark lasts into the other side's turn and no longer, however long the shot took.
+    require(unseen.marked() && !Sighting{}.marked(), "Firing marks the place");
+    for (int i = 0; i < 60; ++i) unseen.fadeMark(false, 1);
+    require(unseen.marked(), "It waits for the turn that can use it");
+    unseen.fadeMark(true, Sighting::kMarkSeconds - 1);
+    require(unseen.marked(), "And stays for some of it");
+    unseen.fadeMark(true, 2);
+    require(!unseen.marked() && unseen.known(), "Then it is gone");
+    unseen.reveal({5, 0, 0}, {1, 0, 0});
+    unseen.fadeMark(true, 1);
+    unseen.fadeMark(false, 1);
+    require(!unseen.marked(), "It does not outlast that turn");
 }

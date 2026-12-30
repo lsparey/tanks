@@ -42,6 +42,7 @@ bool Application::selectTerrain(GameSetup& setup) {
     bool mouseWasDown = glfwGetMouseButton(window_, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
     std::array<bool, GLFW_KEY_LAST + 1> keys{};
     for (int i = GLFW_KEY_SPACE; i <= GLFW_KEY_LAST; ++i) keys[i] = glfwGetKey(window_, i) == GLFW_PRESS;
+    gamepadDevice_.setOwned({-1, -1});  // anyone may use the menu
     updateGamepad(0.0f);
     auto key = [&](int code) { return glfwGetKey(window_, code) == GLFW_PRESS && !keys[code]; };
     glfwSetCharCallback(window_, [](GLFWwindow* window, unsigned int c) {
@@ -119,6 +120,13 @@ bool Application::selectTerrain(GameSetup& setup) {
         auto parsed = std::from_chars(seed.data(), seed.data() + seed.size(), parsedSeed);
         bool validSeed = parsed.ec == std::errc{} && parsed.ptr == seed.data() + seed.size();
         if (activated == ItemQuit) { glfwSetWindowShouldClose(window_, GLFW_TRUE); break; }
+        if (activated == ItemStart && validSeed && game == ItemTwoPlayer && !chooseControllers(gamepad_.pressed(Gamepad::A))) {
+            // Back here. What was pressed there is not also for this menu.
+            for (int i = GLFW_KEY_SPACE; i <= GLFW_KEY_LAST; ++i) keys[i] = glfwGetKey(window_, i) == GLFW_PRESS;
+            lastPoll = glfwGetTime();
+            mouseWasDown = true;
+            continue;
+        }
         if (activated == ItemStart && validSeed) {
             setup.valleyTerrain = selected != 0;
             setup.terrainResolution = modes[selected].erosion;
@@ -147,5 +155,62 @@ bool Application::selectTerrain(GameSetup& setup) {
         glfwWaitEventsTimeout(1.0 / 30.0);
     }
     glfwSetCharCallback(window_, nullptr);
+    return false;
+}
+
+bool Application::chooseControllers(bool startedWithController) {
+    gamepadDevice_.setOwned({-1, -1});
+    if (gamepadDevice_.connected() < 2) return true;  // they share what there is
+    ControllerJoin join;
+    if (startedWithController) join.joined[0] = gamepadDevice_.slot();
+    std::array<bool, GamepadPicker::kSlots> selectWasDown{}, select{};
+    for (int i = 0; i < GamepadPicker::kSlots; ++i) selectWasDown[i] = gamepadDevice_.down(i, Gamepad::A);
+    bool enterWasDown = true, escapeWasDown = true;
+    double lastPoll = glfwGetTime();
+    float joinedSeconds = 0.0f;
+    while (!glfwWindowShouldClose(window_)) {
+        glfwPollEvents();
+        applyFullScreenRequest();
+        const double pollTime = glfwGetTime();
+        const float elapsed = static_cast<float>(pollTime - lastPoll);
+        updateGamepad(elapsed);
+        lastPoll = pollTime;
+        const bool enter = !altHeld() && (glfwGetKey(window_, GLFW_KEY_ENTER) == GLFW_PRESS || glfwGetKey(window_, GLFW_KEY_KP_ENTER) == GLFW_PRESS);
+        const bool escape = glfwGetKey(window_, GLFW_KEY_ESCAPE) == GLFW_PRESS;
+        if ((escape && !escapeWasDown) || gamepad_.pressed(Gamepad::B)) return false;
+        if ((enter && !enterWasDown) || gamepad_.pressed(Gamepad::X)) return true;  // sharing after all
+        enterWasDown = enter;
+        escapeWasDown = escape;
+        const bool focused = glfwGetWindowAttrib(window_, GLFW_FOCUSED);
+        for (int i = 0; i < GamepadPicker::kSlots; ++i) {
+            const bool down = gamepadDevice_.down(i, Gamepad::A);
+            select[i] = focused && down && !selectWasDown[i];
+            selectWasDown[i] = down;
+        }
+        join.update(gamepadDevice_.pads(), select);
+        // Long enough to see that both are in.
+        constexpr float kShowSeconds = 0.7f;
+        joinedSeconds = join.complete() ? joinedSeconds + elapsed : 0.0f;
+        if (joinedSeconds > kShowSeconds) {
+            gamepadDevice_.setOwned(join.joined);
+            return true;
+        }
+        int fbWidth, fbHeight;
+        glfwGetFramebufferSize(window_, &fbWidth, &fbHeight);
+        if (!fbWidth || !fbHeight) { glfwWaitEventsTimeout(.05); continue; }
+        if (framebufferResized_) {
+            recreateSwapchainDependentResources();
+            framebufferResized_ = false;
+        }
+        TerrainMenuScreen::Join state;
+        state.device = inputDevice_;
+        for (size_t i = 0; i < 2; ++i)
+            if (join.joined[i] >= 0) state.joined[i] = GamepadDevice::isPlayStation(join.joined[i]) ? InputDevice::PlayStation : InputDevice::Xbox;
+        presentOverlay([&] {
+            auto extent = swapchain_->extent();
+            TerrainMenuScreen::drawJoin(*hud_, {extent.width, extent.height}, state);
+        });
+        glfwWaitEventsTimeout(1.0 / 30.0);
+    }
     return false;
 }

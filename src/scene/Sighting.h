@@ -23,11 +23,25 @@ public:
         if (known_ && known_->inView) known_->position = position, known_->forward = forward;
     }
     // Firing gives a tank away, seen or not. It may have moved on since.
-    void reveal(glm::vec3 position, glm::vec3 forward) { known_ = Known{position, forward, known_ && known_->inView}; }
+    void reveal(glm::vec3 position, glm::vec3 forward) {
+        known_ = Known{position, forward, known_ && known_->inView};
+        markSeconds_ = kMarkSeconds;
+        looking_ = false;
+    }
+    // Where it fired from stays marked for a while, counted in the looking side's own turn so
+    // that it can be used, and gone by the end of it.
+    void fadeMark(bool ownTurn, float dt) {
+        if (ownTurn) markSeconds_ -= dt;
+        else if (looking_) markSeconds_ = 0;
+        looking_ = ownTurn;
+    }
+    bool marked() const { return known_ && markSeconds_ > 0; }
+    static constexpr float kMarkSeconds = 8.0f;
     const std::optional<Known>& known() const { return known_; }
 
 private:
     static constexpr float kInterval = 0.1f;
-    float untilLook_ = 0;
+    float untilLook_ = 0, markSeconds_ = 0;
+    bool looking_ = false;
     std::optional<Known> known_;
 };

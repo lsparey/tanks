@@ -133,7 +133,6 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 | G10 | Full suspension, jumping and rollover. | L | carried |
 | G11 | Real-time multiplayer. | L | carried |
 | G12 | Ruins, landmarks and more prop families, placed for navigation and cover. | M | carried |
-| G13 | **A controller each for two players**, only when two are connected. A setup screen where the second player presses A (cross) to join; otherwise they share, as now. `GamepadDevice` reads only one at a time today. | S | new |
 
 ## Engineering
 

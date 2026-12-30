@@ -69,15 +69,17 @@ void Application::updateSightings(float deltaTime) {
                          [&] { return clearLine(player, opponent) || (viewer() == CombatantId::Player && laserRange().onTarget); });
     sightings_[1].update(tank_->position(), tank_->forward(), deltaTime, [&] { return clearLine(opponent, player) || (viewer() == CombatantId::Opponent && laserRange().onTarget); });
     for (CombatantId id : {CombatantId::Player, CombatantId::Opponent})
+        sightings_[static_cast<size_t>(id)].fadeMark(id == matchState_.activeCombatant() && viewReady(id), deltaTime);
+    for (CombatantId id : {CombatantId::Player, CombatantId::Opponent})
         if (const auto& known = sightings_[static_cast<size_t>(id)].known(); known && known->inView) forgetALittle(id);
     const auto& watching = sightings_[matchState_.activeCombatant() == CombatantId::Player ? 1 : 0].known();
     if (watching && watching->inView) matchState_.spotted();
 }
 
-void Application::forgetALittle(CombatantId id) {
+void Application::forgetALittle(CombatantId id, float most) {
     std::uniform_real_distribution<float> turn(0.0f, kTwoPi), share(0.0f, 1.0f);
     const float angle = turn(powerUpRng_);
-    memoryError_[static_cast<size_t>(id)] = std::sqrt(share(powerUpRng_)) * glm::vec2(std::sin(angle), std::cos(angle));
+    memoryError_[static_cast<size_t>(id)] = most * std::sqrt(share(powerUpRng_)) * glm::vec2(std::sin(angle), std::cos(angle));
 }
 
 float Application::rememberedWithin(CombatantId id) const {

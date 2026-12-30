@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <optional>
 #include <string>
 
 #include <glm/glm.hpp>
@@ -38,4 +39,11 @@ struct State {
     InputDevice device = InputDevice::Keyboard;
 };
 void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& state);
+
+// Two players saying which controller is whose.
+struct Join {
+    std::array<std::optional<InputDevice>, 2> joined;
+    InputDevice device = InputDevice::Keyboard;
+};
+void drawJoin(HudGeometry& hud, glm::vec2 viewportPixels, const Join& state);
 }

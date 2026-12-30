@@ -245,7 +245,7 @@ int main() {
     hud.addQuad({0,0},{.1,.1},{1,1,1});
     require(hud.vertices().front().color.a==1,"Existing menu quads remain opaque");
 
-    // The opponent is on the map only once seen, and only while in view.
+    // The opponent is on the map only once seen, and only an outline where it fired from.
     {
         CombatHud::State seen;
         seen.boundaryHalfExtent=100;
@@ -259,6 +259,8 @@ int main() {
         const auto unknown=count();
         seen.opponent=Sighting::Known{{100,0,-100},{1,0,0},true};
         require(count()==unknown+3,"In view, the opponent is a solid arrow");
+        seen.opponent->inView=false;
+        require(count()>unknown+3,"Where it fired from is an outline");
     }
 
     // A power-up just collected: every kind, wherever it is, at every size of window.
@@ -430,6 +432,17 @@ int main() {
     }
 
     // Start menu: every state fits the window, and its choices do not overlap.
+    for (auto extent : {glm::vec2(640,480),glm::vec2(1280,720),glm::vec2(720,1280)})
+        for (auto device : {InputDevice::Keyboard,InputDevice::Xbox,InputDevice::PlayStation})
+            for (int joined=0;joined<3;++joined) {
+                TerrainMenuScreen::Join join;
+                join.device=device;
+                for (int i=0;i<joined;++i) join.joined[size_t(i)]=device==InputDevice::Keyboard ? InputDevice::Xbox : device;
+                hud.begin();
+                TerrainMenuScreen::drawJoin(hud,extent,join);
+                require(hud.missingGlyphs()==0,"Joining uses only letters that exist");
+                for (auto& v : hud.vertices()) require(std::abs(v.position.x)<=1.001f && std::abs(v.position.y)<=1.001f,"Joining stays on the screen");
+            }
     const auto& items=TerrainMenuScreen::controls();
     for (size_t i=0;i<items.size();++i)
         for (size_t j=0;j<i;++j)

@@ -96,4 +96,24 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
     else if (s.seedValid) c.text("TAB OR ARROWS  MOVE      ENTER  SELECT      ESC  QUIT", kLeft, 728, small, grey);
     else c.text("ENTER A SEED FROM 0 TO 4294967295", kLeft, 728, small, warn);
 }
+
+void drawJoin(HudGeometry& hud, glm::vec2 viewportPixels, const Join& s) {
+    if (viewportPixels.x <= 0 || viewportPixels.y <= 0) return;
+    HudCanvas c(hud, viewportPixels, {kWidth, kHeight});
+    c.text("TWO PLAYERS", kLeft, 240, heading, white);
+    c.text("PRESS A OR CROSS ON YOUR OWN CONTROLLER", kLeft, 280, small, grey);
+    for (int i = 0; i < 2; ++i) {
+        const float y = 308 + 72.f * i;
+        const auto& device = s.joined[static_cast<size_t>(i)];
+        const bool next = !device && (i == 0 || s.joined[0]);
+        c.button(kLeft, y, kFull, 64, device.has_value(), next);
+        c.text(i == 0 ? "PLAYER 1" : "PLAYER 2", kLeft + 18, y + 16, body, device ? accent : next ? white : dim);
+        c.text(!device ? "PRESS TO JOIN" : *device == InputDevice::PlayStation ? "PLAYSTATION CONTROLLER" : "XBOX CONTROLLER",
+               kLeft + 18, y + 38, small, device || next ? grey : dim);
+        if (device) c.right("READY", kLeft + kFull - 18, y + 26, body, accent);
+    }
+    const bool keys = s.device == InputDevice::Keyboard;
+    const char* share = keys ? "ENTER" : s.device == InputDevice::PlayStation ? "SQUARE" : "X";
+    c.text(std::string(share) + "  SHARE THE CONTROLS INSTEAD      " + (keys ? "ESC" : buttonNames(s.device).back) + "  BACK", kLeft, 470, small, grey);
+}
 }

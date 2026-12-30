@@ -296,6 +296,7 @@ Application::Application(GameSession& session, std::optional<ScreenshotRequest> 
     startFullScreen_ = fullScreen;
     windowedPlace_ = session.windowedPlace;
     inputDevice_ = session.inputDevice;
+    gamepadDevice_.setOwned(session.controllers);
     try {
         initialize(originalTankModel, animateTracks, weaponPreview, terrainAttempts);
     } catch (const std::exception& e) {
@@ -1994,8 +1995,14 @@ bool Application::advanceMatchTrial() {
 }
 
 void Application::updateGamepad(float deltaTime) {
-    gamepad_.update(gamepadDevice_.read(window_), deltaTime);
-    if (gamepad_.inUse()) {
+    // With a controller each, only that of the player whose view it is counts, until the match is over.
+    std::optional<int> player;
+    if (twoPlayer_ && !matchState_.isGameOver()) player = static_cast<int>(viewer());
+    const Gamepad::Raw raw = gamepadDevice_.read(window_, player);
+    const bool passedOn = gamepadDevice_.passedOn();
+    if (passedOn) gamepad_.expectHeld();
+    gamepad_.update(raw, deltaTime);
+    if (gamepad_.inUse() || passedOn) {
         inputDevice_ = gamepadDevice_.isPlayStation() ? InputDevice::PlayStation : InputDevice::Xbox;
         return;
     }
@@ -3590,6 +3597,7 @@ void Application::playAnother(bool changeSettings) {
     if (matchState_.isGameOver()) next.firstMover = firstMover_ == CombatantId::Player ? CombatantId::Opponent : CombatantId::Player;
     session_.windowedPlace = windowedPlace_;
     session_.inputDevice = inputDevice_;
+    session_.controllers = gamepadDevice_.owned();
     session_.playOn = true;
 }
 
@@ -4064,7 +4072,8 @@ void Application::fireProjectile(Tank& firingTank, CombatantId firer, std::optio
         // The time a mortar shell takes to come down is not at the expense of getting away.
         postFireDriveWindow_ = kPostFireDriveWindowSeconds + (mortarAt ? Mortar::flightSeconds(mouth, *mortarAt) : 0.0f);
         sightings_[firer == CombatantId::Player ? 1 : 0].reveal(firingTank.position(), firingTank.forward());
-        forgetALittle(firer == CombatantId::Player ? CombatantId::Opponent : CombatantId::Player);
+        constexpr float kPlainToSee = 0.3f;
+        forgetALittle(firer == CombatantId::Player ? CombatantId::Opponent : CombatantId::Player, kPlainToSee);
     }
 }
 
@@ -5844,9 +5853,9 @@ void Application::drawFrame() {
         hudState.gunLowest = Tank::kMinimumGunElevation;
         hudState.gunHighest = Tank::kMaximumGunElevation;
     }
-    // Where it was last seen is for the player to remember.
+    // Firing marks where from, for a while. Where it was last seen is for the player to remember.
     if (matchEnabled_)
-        if (const auto& known = sightings_[static_cast<size_t>(viewer())].known(); known && known->inView) hudState.opponent = known;
+        if (const auto& known = sightings_[static_cast<size_t>(viewer())].known(); known && (known->inView || sightings_[static_cast<size_t>(viewer())].marked())) hudState.opponent = known;
     if (powerUpSize > 0.0f)
         hudState.pickup = CombatHud::State::Pickup{collected_->type,
             unjitteredProj * ubo.view * glm::vec4(collected_->position - glm::vec3(0, powerUpSize * 1.25f, 0), 1.0f),
@@ -5917,8 +5926,8 @@ void Application::drawFrame() {
                                                                  mover.resuppliedThisTurn && !mover.firedThisTurn, endingTurn_ ? endTurnSeconds_ / kEndTurnSeconds : 0.0f};
         const auto& playerCombatState = matchState_.combatant(viewer());
         if (hasOpponent_ && !matchState_.isGameOver()) {
-            const auto& theirs = sightings_[static_cast<size_t>(other())].known();
-            hudState.playerSeen = theirs && theirs->inView;
+            const Sighting& theirs = sightings_[static_cast<size_t>(other())];
+            hudState.playerSeen = theirs.marked() || (theirs.known() && theirs.known()->inView);
         }
         hudState.playerCombat = {playerCombatState.alive, playerCombatState.health, MatchState::kMaxHealth,
                                   playerCombatState.fuelRemaining, playerCombatState.fuelCapacity,

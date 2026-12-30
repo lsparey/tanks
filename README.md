@@ -357,13 +357,16 @@ seconds to move again before the other's turn. The rules are the same for both s
   That turn cannot earn another. The other side is told.
 - **Tracks:** a direct hit low on the side leaves that tank half its fuel next turn.
 - **Sight** (`Sighting`): a side knows where the other is only while its tank has a clear line
-  to it. Firing gives a tank's place away, so it pays to move afterwards. While the opponent
+  to it. Firing marks the place on the other side's map for the first few seconds
+  of its next turn, so it pays to move afterwards. While the opponent
   is out of sight in its turn, the camera stays with your tank. Where it was last seen is
   for you to remember: neither the map nor the mortar view marks it, and the computer's memory
   is a few metres out too. An eye at the top of the screen says whether you are spotted or hidden.
 
 **Two players** (on the start menu, or `--two-player` with `--no-menu`) take turns at one
-screen, sharing the keyboard and controller or using one each. A moment after a shot lands
+screen, sharing the keyboard and controller or using one each. With two
+controllers connected, starting from the menu asks each player to press `A` (cross) on theirs; from then on
+each works only in its owner's turn. A moment after a shot lands
 the view goes straight to the other player's tank (`HandOver`) and their turn starts, saying
 whether they were hit. They take it in turns to go first. Both tanks leave tracks, so either
 can be followed.

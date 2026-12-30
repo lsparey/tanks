@@ -317,6 +317,8 @@ private:
     CombatantId other() const { return viewer() == CombatantId::Player ? CombatantId::Opponent : CombatantId::Player; }
     Tank& viewersTank() const { return tankOf(viewer()); }
     bool computerDrives(CombatantId id) const { return matchPreview_ || (!twoPlayer_ && id == CombatantId::Opponent); }
+    // Whether the turn's owner is looking yet: the last player's view lingers on the shot.
+    bool viewReady(CombatantId id) const { return !twoPlayer_ || viewer() == id; }
     void updateHandOver(float deltaTime);
     void letRest(Tank& tank, float deltaTime);
     std::string nameOf(CombatantId id) const;
@@ -372,6 +374,9 @@ private:
     std::unique_ptr<InputManager> input_;
     KeyRamp traverseRamp_, elevateRamp_;  // the player's aiming keys
     GamepadDevice gamepadDevice_;
+    // The start menu's last question, with two players and at least two controllers: whose
+    // is whose. False to go back to the menu.
+    bool chooseControllers(bool startedWithController);
     Gamepad gamepad_;
     InputDevice inputDevice_ = InputDevice::Keyboard;  // names the buttons in hints
     std::unique_ptr<AudioEngine> audio_;
@@ -627,7 +632,7 @@ private:
     // How far out each side's memory of a tank gone from view is, as a person's would be: a
     // direction, and up to 1 of rememberedWithin().
     std::array<glm::vec2, 2> memoryError_{};
-    void forgetALittle(CombatantId id);
+    void forgetALittle(CombatantId id, float most = 1.0f);
     float rememberedWithin(CombatantId id) const;
     std::array<AiGunnery, 2> aiGunnery_;
     // The latest hit on either tank, for the display.

@@ -30,6 +30,8 @@ public:
 
     // Call exactly once per frame.
     void update(const Raw& raw, float deltaTime);
+    // The next update is from another controller: whatever is held on it counts for nothing until let go.
+    void expectHeld() { expectHeld_ = true; }
 
     bool down(Button button) const { return down_[button]; }
     bool pressed(Button button) const { return down_[button] && !wasDown_[button]; }
@@ -43,9 +45,9 @@ public:
     bool disconnected() const { return wasConnected_ && !connected_; }  // this frame
 
 private:
-    std::array<bool, ButtonCount> down_{}, wasDown_{};
+    std::array<bool, ButtonCount> down_{}, wasDown_{}, ignored_{};
     std::array<bool, DirectionCount> held_{}, steps_{};
     std::array<float, DirectionCount> untilRepeat_{};
     glm::vec2 left_{0.0f}, right_{0.0f};
-    bool connected_ = false, wasConnected_ = false, inUse_ = false;
+    bool connected_ = false, wasConnected_ = false, inUse_ = false, expectHeld_ = false;
 };

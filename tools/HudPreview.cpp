@@ -9,7 +9,7 @@
 #include <vector>
 
 int main(int argc,char** argv) {
-    if (argc<2) { std::cerr<<"Usage: hud_preview output.svg [width height] [help] [start|over|menu|controls|graphics|help-page|loading|new-game|sight|on-target|mortar|too-close|free|out-of-sight|supply|hold|end|-] [xbox|playstation]\n"; return 1; }
+    if (argc<2) { std::cerr<<"Usage: hud_preview output.svg [width height] [help] [start|over|menu|controls|graphics|help-page|loading|new-game|join|sight|on-target|mortar|too-close|free|out-of-sight|supply|hold|end|-] [xbox|playstation]\n"; return 1; }
     float width=argc>2 ? std::stof(argv[2]) : 1280;
     float height=argc>3 ? std::stof(argv[3]) : 720;
     if (width<=0 || height<=0) return 1;
@@ -82,6 +82,12 @@ int main(int argc,char** argv) {
         loading.update(LoadingScreen::Stage::Terrain,.43f,"SIMULATING RAIN WEARING THE LAND AWAY",.9);
         loading.update(LoadingScreen::Stage::Terrain,.43f,"SIMULATING RAIN WEARING THE LAND AWAY",5.2);
         loading.draw(hud,{width,height});
+    } else if (banner=="join") {
+        TerrainMenuScreen::Join join;
+        join.device=device;
+        join.joined[0]=InputDevice::Xbox;
+        hud.begin();
+        TerrainMenuScreen::drawJoin(hud,{width,height},join);
     } else if (banner=="new-game") {
         TerrainMenuScreen::State start;
         start.seed="7331";

@@ -1,4 +1,5 @@
 #include "scene/Gamepad.h"
+#include "scene/GamepadPicker.h"
 #include "scene/KeyRamp.h"
 #include "scene/Steering.h"
 
@@ -119,4 +120,86 @@ int main() {
     require(hullTurn(0, 1, 0) == 1 && hullTurn(0, 1, -2) == 1, "With no throttle it pivots as usual");
     require(hullTurn(-1, 1, 5) == 1, "Braking from forward does not swap it");
     require(hullTurn(-.2f, 1, 0) == 1 && hullTurn(-.7f, .7f, 0) == -.7f, "A stick pushed sideways still pivots");
+
+    // Changing hands: what the other player already holds is not a press, but the next one is.
+    {
+        Gamepad shared;
+        Gamepad::Raw held;
+        held.connected = true;
+        shared.update(held, kFrame);
+        held.buttons[Gamepad::A] = held.buttons[Gamepad::DpadUp] = true;
+        held.axes[5] = 1;
+        shared.expectHeld();
+        shared.update(held, kFrame);
+        for (int i = 0; i < 90; ++i) {
+            require(!shared.down(Gamepad::A) && !shared.down(Gamepad::Fire) && !shared.step(Gamepad::Up),
+                    "What is already held does nothing");
+            shared.update(held, kFrame);
+        }
+        held.axes[5] = -1;
+        shared.update(held, kFrame);
+        held.axes[5] = 1;
+        shared.update(held, kFrame);
+        require(shared.pressed(Gamepad::Fire) && !shared.down(Gamepad::A), "Pulled again, the trigger fires; the rest wait to be let go");
+    }
+
+    // One controller, or several shared: whichever was pressed last.
+    {
+        GamepadPicker picker;
+        GamepadPicker::Pads pads;
+        require(picker.pick(pads, 0) == -1, "None");
+        pads[3].present = pads[5].present = true;
+        require(picker.pick(pads, 0) == 3 && picker.pick(pads, 1) == 3, "The first will do for both players");
+        pads[5].pressed = true;
+        require(picker.pick(pads, {}) == 5 && !picker.passedOn(), "Pressing the other one takes over");
+        pads[3].pressed = true;
+        require(picker.pick(pads, {}) == 5, "But not while the first is still held");
+        pads[5] = {};
+        require(picker.pick(pads, {}) == -1 && picker.pick(pads, {}) == 3, "Its loss is noticed before another takes over");
+    }
+
+    // A controller each.
+    {
+        GamepadPicker picker;
+        picker.owned = {2, 4};
+        GamepadPicker::Pads pads;
+        pads[2].present = pads[4].present = pads[4].pressed = true;
+        require(picker.pick(pads, 0) == 2, "Only the player whose turn it is");
+        require(picker.pick(pads, 1) == 4 && picker.passedOn(), "Then the other's");
+        require(picker.pick(pads, 1) == 4 && !picker.passedOn(), "It is passed on once");
+        require(picker.pick(pads, {}) == 4, "Either may press when nobody's turn it is");
+        pads[4] = {};
+        require(picker.pick(pads, 1) == -1, "Losing it is noticed");
+        require(picker.pick(pads, 1) == 2, "The other can stand in");
+        pads[2].pressed = true;
+        require(picker.pick(pads, 1) == 2 && picker.owned[1] == 4, "Without becoming theirs");
+        pads[7].present = pads[7].pressed = true;
+        require(picker.pick(pads, 1) == 7 && picker.owned == GamepadPicker::Owned{2, 7}, "One plugged in and pressed is");
+        require(picker.pick(pads, 0) == 2 && picker.pick(pads, 1) == 7, "And from then on");
+        // Lost during the other player's turn.
+        picker.pick(pads, 0);
+        pads[7] = {};
+        require(picker.pick(pads, 0) == 2 && picker.pick(pads, 1) == -1, "It is missed when its turn comes");
+        for (int turn = 0; turn < 3; ++turn)
+            require(picker.pick(pads, 1) == 2 && picker.pick(pads, 0) == 2, "But only once, not every turn");
+    }
+
+    // Joining.
+    {
+        ControllerJoin join;
+        GamepadPicker::Pads pads;
+        std::array<bool, GamepadPicker::kSlots> select{};
+        pads[1].present = pads[6].present = true;
+        select[6] = true;
+        join.update(pads, select);
+        join.update(pads, select);
+        require(join.joined == GamepadPicker::Owned{6, -1} && !join.complete(), "One controller cannot be both players'");
+        select = {};
+        select[1] = true;
+        join.update(pads, select);
+        require(join.complete() && join.joined[1] == 1, "The second to press is player 2");
+        pads[6] = {};
+        join.update(pads, {});
+        require(join.joined == GamepadPicker::Owned{-1, 1}, "Unplugged, it leaves");
+    }
 }

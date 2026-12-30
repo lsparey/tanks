@@ -5,6 +5,7 @@
 
 #include <glm/glm.hpp>
 
+#include "../scene/GamepadPicker.h"
 #include "../scene/MacroTerrain.h"
 #include "../scene/MatchState.h"
 #include "../scene/OpponentAI.h"
@@ -35,6 +36,7 @@ struct GameSession {
     GLFWwindow* window = nullptr;
     glm::ivec4 windowedPlace{0};
     InputDevice inputDevice = InputDevice::Keyboard;
+    GamepadPicker::Owned controllers{-1, -1};  // whose is whose, with two players and two of them
     MatchScore score;
 
     GameSession() = default;

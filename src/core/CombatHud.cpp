@@ -301,7 +301,8 @@ float map(HudCanvas& c, const State& s) {
     auto solid=[&](const std::vector<glm::vec2>& p,glm::vec3 color) { c.hud.addTriangle(c.ndc(p[0]),c.ndc(p[1]),c.ndc(p[2]),color); };
     if (s.opponent) {
         const auto shape=arrow(s.opponent->position,s.opponent->forward);
-        solid(shape,warn);
+        if (s.opponent->inView) solid(shape,warn);
+        else c.path(shape,true,1.6f,warn);
     }
     const glm::vec2 player=point(s.position);
     const glm::vec2 end=glm::clamp(player+mapDirection(s.aimDirection)*18.f,{x+1,y+1},{x+kSize-1,y+kSize-1});

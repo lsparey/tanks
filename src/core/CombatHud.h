@@ -16,7 +16,7 @@ struct State {
     float speed = 0, turretYaw = 0, gunElevation = 0;
     float boundaryHalfExtent = 1, fps = 0, gpuMs = 0;
     std::span<const Box> targets;
-    std::optional<Sighting::Known> opponent;  // on the map, only while it is in view
+    std::optional<Sighting::Known> opponent;  // on the map: solid in view, an outline where it just fired from
     // The action bar, in order: what can be turned on or off, each with its own key, then
     // what applies by itself. One with a count of 0 keeps its place, dimmed.
     struct Item { PowerUpType type; int count = 0; bool active = false, passive = false; };
