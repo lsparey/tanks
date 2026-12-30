@@ -203,6 +203,8 @@ private:
     void updateGroundPose(const Terrain& terrain);
     void updateSuspensionPose(const Terrain& terrain, float deltaTime,
                               float longitudinalAcceleration, float lateralAcceleration);
+    // The road wheels follow the ground under each. Only for show, like the rest of the render pose.
+    void updateWheels(const Terrain& terrain, float deltaTime);
     void updateGunRecoil(float deltaTime);
     glm::mat4 hullWorldMatrix() const;
     glm::mat4 turretWorldMatrix() const;

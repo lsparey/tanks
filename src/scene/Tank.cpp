@@ -137,6 +137,8 @@ void Tank::load(VulkanContext& ctx, CommandContext& commands, const std::string&
     // off the camouflage material while following turret traversal.
     ModelLoader::Part turretGroup, barrelGroup, trackGroup, turretDetailGroup;
     if (animateTracks) runningGear_ = RunningGear::extract(result);
+    constexpr float kTrackSlack = 0.035f;
+    runningGear_.phases.slack = kTrackSlack;
 
     for (auto& part : result.parts) {
         ModelLoader::Part* group = nullptr;
@@ -623,6 +625,27 @@ void Tank::updateSuspensionPose(const Terrain& terrain, float deltaTime,
     };
     leftTrackContactAmount_ = contactAmount(-1.0f);
     rightTrackContactAmount_ = contactAmount(1.0f);
+    updateWheels(terrain, deltaTime);
+}
+
+void Tank::updateWheels(const Terrain& terrain, float deltaTime) {
+    if (!runningGear_.enabled()) return;
+    const glm::mat4 hull = hullWorldMatrix();
+    // Quick enough to stay on the ground, slow enough not to jump at every crease in it.
+    constexpr float kResponse = 22.0f;
+    const float follow = deltaTime > 0.0f ? 1.0f - std::exp(-kResponse * deltaTime) : 1.0f;
+    std::array<size_t, 2> next{};
+    for (const auto& wheel : runningGear_.batches[1].placements) {
+        // The highest ground under its tread carries it.
+        float gap = -1.0f;
+        for (float along : {-0.12f, 0.0f, 0.12f}) {
+            const glm::vec3 foot = glm::vec3(hull * glm::vec4(wheel.centre.x, 0.0f, wheel.centre.z + along, 1.0f));
+            gap = std::max(gap, terrain.heightAt(foot.x, foot.z) - foot.y);
+        }
+        float& lift = runningGear_.phases.lift[wheel.side][next[wheel.side]++];
+        const float target = glm::clamp(gap * visualUp_.y, -RunningGear::Rig::kTravel, RunningGear::Rig::kTravel);
+        lift += (target - lift) * follow;
+    }
 }
 
 glm::vec3 Tank::leftTrackGroundPosition() const {
@@ -687,7 +710,7 @@ std::vector<Tank::DrawPart> Tank::drawParts() const {
     std::vector<DrawPart> parts;
     parts.push_back({hullMesh_.get(), hullWorldMatrix(), hullBLAS_->deviceAddress(),
                      Surface::Armour, PoseGroup::Hull});
-    // Belt backing and fixed dark hull fittings remain rigid. The named
+    // Fixed dark hull fittings remain rigid. The named
     // moving shoes/wheels were extracted into instanced batches at load time.
     if (trackMesh_) {
         parts.push_back({trackMesh_.get(), hullWorldMatrix(), trackBLAS_->deviceAddress(),

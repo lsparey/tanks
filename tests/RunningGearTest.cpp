@@ -13,7 +13,7 @@ bool close(glm::mat4 a,glm::mat4 b,float tolerance=1e-4f) {
         if (std::abs(a[i][j]-b[i][j])>tolerance) return false;
     return true;
 }
-void checkTrackClearance(const ModelLoader::Result& model,const RunningGear::Rig& rig) {
+void checkTrackClearance(const ModelLoader::Result& model,const RunningGear::Rig& rig,const RunningGear::Rig::Phases& at={}) {
     struct Bounds { glm::vec3 low{1000},high{-1000}; };
     std::map<std::string,Bounds> bounds;
     std::map<float,float> hullUnderside; // longitudinal station -> lowest hull vertex
@@ -30,7 +30,7 @@ void checkTrackClearance(const ModelLoader::Result& model,const RunningGear::Rig
     // intersections, and retain the same path used by animated raster/RT.
     for (unsigned side=0;side<2;++side) {
         std::string prefix=side ? "right_" : "left_";
-        const auto& path=rig.paths[side];
+        const auto path=rig.shaped(side,at);
         for (int step=0;step<2048;++step) {
             auto frame=path.frame(step*path.perimeter/2048,rig.trackX[side]);
             Bounds shoe;
@@ -68,7 +68,7 @@ int main() {
     auto rig=RunningGear::extract(model);
     checkTrackClearance(model,rig);
     require(rig.batches.size()==5,"Five instanced gear draws");
-    require(rig.movingNames.size()==176,"128 shoes plus 48 wheel components removed from static meshes");
+    require(rig.movingNames.size()==178,"128 shoes, 48 wheel components and 2 belts removed from static meshes");
     auto initial=rig.transforms(glm::mat4(1));
     size_t count=0;
     for (const auto& batch : initial) count+=batch.size();
@@ -80,7 +80,8 @@ int main() {
         const ModelLoader::Part* authored=nullptr;
         for (const auto& part : model.parts) if (part.meshName==name) authored=&part;
         require(authored!=nullptr,"Authored shoe exists");
-        for (const auto& v : rig.batches[0].mesh.vertices) {
+        for (size_t k=0;k<rig.batches[0].authored;++k) {
+            const auto& v=rig.batches[0].mesh.vertices[k];
             auto p=glm::vec3(initial[0][side*64+i]*glm::vec4(v.position,1));
             float nearest=1000;
             for (const auto& a : authored->vertices) nearest=std::min(nearest,glm::length(p-a.position));
@@ -96,6 +97,39 @@ int main() {
             auto m=path.frame(i*path.perimeter/100,0);
             require(std::abs(glm::determinant(glm::mat3(m))-1)<1e-4f,"Shoe frames are proper rotations");
         }
+    }
+    // Wheels over rough ground, up to the limits of their travel.
+    for (int pattern=0;pattern<64;++pattern) {
+        RunningGear::Rig::Phases rough;
+        rough.slack=.035f;
+        for (int w=0;w<6;++w) rough.lift[0][w]=rough.lift[1][w]=((pattern>>w)&1 ? 1.f : -1.f)*RunningGear::Rig::kTravel;
+        checkTrackClearance(model,rig,rough);
+        const auto path=rig.shaped(1,rough);
+        require(std::abs(path.perimeter/rig.paths[1].perimeter-1)<.03,"Even then the track hardly stretches");
+        auto placed=rig.transforms(glm::mat4(1),rough);
+        for (size_t w=0;w<6;++w) {
+            const auto& home=rig.batches[1].placements[6+w];
+            const glm::vec3 centre(placed[1][6+w][3]);
+            require(std::abs(centre.y-home.centre.y-rough.lift[1][w])<1e-5f && close(placed[1][6+w],placed[2][6+w]),"Tyre and disc rise together");
+            float under=1000,over=1000;
+            for (size_t i=0;i<path.points.size();++i) for (int k=0;k<4;++k) {
+                const glm::vec2 p=glm::mix(path.points[i],path.points[(i+1)%path.points.size()],k*.25f);
+                const float away=glm::length(p-glm::vec2(centre.z,centre.y))-home.radius;
+                (p.y<centre.y ? under : over)=std::min(p.y<centre.y ? under : over,away);
+            }
+            require(under>.015f && under<.05f,"The belt stays under every wheel");
+            require(over>.04f,"And its top clears them");
+        }
+        for (size_t w=0;w<4;++w) require(close(placed[3][w],initial[3][w]),"Idlers and sprockets stay put");
+    }
+    {
+        RunningGear::Rig::Phases bump,level;
+        bump.slack=level.slack=.035f;
+        bump.lift[1][2]=.03f;
+        require(std::abs(rig.shaped(1,bump).perimeter-rig.paths[1].perimeter-(rig.shaped(1,level).perimeter-rig.paths[1].perimeter))<.002,
+                "The top run gives up what a bump takes");
+        auto from=rig.transforms(glm::mat4(1),level),to=rig.transforms(glm::mat4(1),bump);
+        require(from[0][0]==to[0][0] && from[1][0]==to[1][0],"One track does not move the other");
     }
     // On the long lower run, forward drive moves a shoe backward relative
     // to the hull; rotating wheel contact points have the same sign.

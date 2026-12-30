@@ -15,6 +15,7 @@ struct Path {
     double perimeter = 0;
     glm::mat4 frame(double distance, float x) const;
 };
+Path closedPath(std::vector<glm::vec2> points);
 Path beltPath(const ModelLoader::Part& belt);
 double wrap(double value, double period);
 double signedTravel(double longitudinalTravel, double yawTravel, double localX);
@@ -29,6 +30,7 @@ struct Batch {
     ModelLoader::Part mesh;
     std::vector<Placement> placements;
     bool shoes = false;
+    size_t authored = 0; // of a shoe's vertices; the rest are the length of belt it carries
 };
 struct Rig {
     std::array<Path,2> paths;
@@ -37,10 +39,19 @@ struct Rig {
     std::set<std::string> movingNames;
     // Separate bounded phases preserve both wheel angle and shoe distance
     // without accumulating large float translations in long sessions.
-    struct Phases { std::array<double,2> belt{}, road{}, end{}; };
+    struct Phases {
+        std::array<double,2> belt{}, road{}, end{};
+        // How far the ground has pushed each road wheel up from where it was modelled, or
+        // let it down, front to back.
+        std::array<std::array<float,6>,2> lift{};
+        float slack = 0; // sag of the top run while the wheels are level
+    };
+    static constexpr float kTravel = .09f; // either way
     Phases phases;
     bool enabled() const { return !batches.empty(); }
     void advance(double longitudinalTravel, double yawTravel);
+    // The track as it runs under the wheels where they are, taking up slack along the top.
+    Path shaped(unsigned side, const Phases& at) const;
     std::vector<std::vector<glm::mat4>> transforms(const glm::mat4& hull) const { return transforms(hull, phases); }
     std::vector<std::vector<glm::mat4>> transforms(const glm::mat4& hull, const Phases& at) const;
 };
