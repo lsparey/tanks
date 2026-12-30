@@ -1270,6 +1270,8 @@ void Application::cleanup() noexcept {
     for (auto& meshes : treeReflectionBLAS_) meshes.clear();
     treeLeafBLAS_.clear();
     treeLeafShadowBLAS_.clear();
+    shrubBLAS_.clear();
+    hedgeBLAS_.clear();
     treeBarkBLAS_.clear();
     rockBLAS_.clear();
     cragBLAS_.reset();
@@ -3814,6 +3816,14 @@ void Application::buildAccelerationStructures() {
             treeReflectionBLAS_[lod].push_back(std::make_unique<AccelerationStructure>(
                 AccelerationStructure::buildBLAS(*context_, *commands_, *mesh)));
 
+    auto plants = [&](const std::vector<std::unique_ptr<Mesh>>& meshes, int lod, int variants, auto& into) {
+        for (int i = 0; i < variants; ++i)
+            into.push_back(std::make_unique<AccelerationStructure>(
+                AccelerationStructure::buildBLAS(*context_, *commands_, *meshes[lod * variants + i])));
+    };
+    plants(shrubMeshes_, 1, PlantGeometry::kShrubVariants, shrubBLAS_);
+    plants(hedgeMeshes_, 2, PlantGeometry::kHedgeVariants, hedgeBLAS_);
+
     auto initialInstances = gatherRayTracingInstances();
     sceneAS_ =
         std::make_unique<SceneAccelerationStructure>(*context_, *commands_, initialInstances);
@@ -4023,6 +4033,13 @@ std::vector<AccelerationStructure::Instance> Application::gatherRayTracingInstan
     }
     for (const auto& shell : projectiles_) {
         instances.push_back({shellBLAS_->deviceAddress(), shell.worldMatrix()});
+    }
+    // Last, so that too many of them would never leave out a tank.
+    if (shadowsEnabled_ && treeShadowMode_ == 0) {
+        for (const auto& shrub : shrubs_)
+            instances.push_back({shrubBLAS_[shrub.meshVariant]->deviceAddress(), shrub.worldMatrix(), RayInstance::kPlantMask, RayInstance::kFoliage});
+        for (const auto& hedge : hedges_)
+            instances.push_back({hedgeBLAS_[hedge.meshVariant]->deviceAddress(), hedge.worldMatrix(), RayInstance::kPlantMask, RayInstance::kFoliage});
     }
     // Impact-flash effects, explosion debris, and track marks are
     // deliberately excluded -- short-lived-to-moderately-lived and numerous

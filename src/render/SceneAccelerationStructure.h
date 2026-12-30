@@ -29,8 +29,9 @@ public:
     // sized at construction) rather than risk silently dropping instances
     // under AccelerationStructure::recordRebuildTLAS's clamp-to-capacity.
     // Original 384 scene slots plus 160 animated tank instances and headroom.
-    // Additional reflection-only tree instances coexist with shadow/AO proxies.
-    static constexpr uint32_t kMaxInstances = 864;
+    // Additional reflection-only tree instances coexist with shadow/AO proxies, and
+    // ray-traced tree shadows add bushes and hedges.
+    static constexpr uint32_t kMaxInstances = 1280;
 
     SceneAccelerationStructure(VulkanContext& ctx, CommandContext& commands,
                                 const std::vector<AccelerationStructure::Instance>& initialInstances);

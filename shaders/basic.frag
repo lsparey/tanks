@@ -427,7 +427,7 @@ const float kFoliageTransmission = 0.05;
 // is large. Accumulating the linear fraction and shaping it once, after the
 // temporal blend in main(), removes the bias entirely.
 vec2 traceSoftShadow(vec3 origin, vec3 lightDir, float tMax, float noiseSeed,
-                     int sampleCount, int edgeExtraSamples, int leafSampleCount) {
+                     int sampleCount, int edgeExtraSamples, int leafSampleCount, uint mask) {
     vec3 t, b;
     buildBasis(lightDir, t, b);
 
@@ -438,7 +438,7 @@ vec2 traceSoftShadow(vec3 origin, vec3 lightDir, float tMax, float noiseSeed,
         float angle = u1 * 6.2831853;
         float radius = frame.atmosphere.w * sqrt(u2);
         vec3 direction = normalize(lightDir + radius * (cos(angle) * t + sin(angle) * b));
-        sum += traceShadow(origin, direction, tMax, frame.treeShadowParams.x > .5 ? 0x01u : 0x07u);
+        sum += traceShadow(origin, direction, tMax, mask);
     }
     float solidVisibility = sum / float(sampleCount);
     if (solidVisibility > 0.001 && solidVisibility < 0.999) {
@@ -449,7 +449,7 @@ vec2 traceSoftShadow(vec3 origin, vec3 lightDir, float tMax, float noiseSeed,
             float angle = u1 * 6.2831853;
             float radius = frame.atmosphere.w * sqrt(u2);
             vec3 direction = normalize(lightDir + radius * (cos(angle) * t + sin(angle) * b));
-            sum += traceShadow(origin, direction, tMax, frame.treeShadowParams.x > .5 ? 0x01u : 0x07u);
+            sum += traceShadow(origin, direction, tMax, mask);
         }
         solidVisibility = sum / float(totalSamples);
     }
@@ -1414,10 +1414,10 @@ void main() {
                     : currentViewDist < 18.0 ? 4 : 2;
     // Grass covers much of the view in slivers too thin to show a noisy pixel,
     // so one shadow and one contact ray each are enough: 1.4 ms less than the
-    // ground's own budget in a match view. The ray-traced mode keeps it all.
-    if (thinPlant && !rayQuality) {
-        shadowSamples = 1;
-        shadowEdgeSamples = 0;
+    // ground's own budget in a match view. The ray-traced mode takes a few more at an edge.
+    if (thinPlant) {
+        shadowSamples = rayQuality ? 2 : 1;
+        shadowEdgeSamples = rayQuality ? 2 : 0;
         aoSamples = min(aoSamples, 1);
     }
     bool shadowsEnabled = frame.windTime.z > 0.5;
@@ -1450,19 +1450,29 @@ void main() {
     // policy. The y term stays a linear occluded-ray fraction all the way
     // through the temporal blend and only becomes a transmission at the very
     // end, via foliageTransmission -- see that function's comment.
-    // With mapped tree shadows, rays look only for solid things. A tank is one, and
-    // the ray-traced mode's rays look for leaves as well.
+    // With mapped tree shadows, rays look only for solid things. A tank is one.
     bool sunRay = true, contactRay = true;
-    if (kSurface != kSurfaceTank && !foliageRaysSkipped && !rayQuality) {
+    uint sunMask = 0x01u;
+    float treeShade = 1.0;
+    // Leaves take the maps' shade whatever the mode: rays leaving one meet its own bush.
+    const bool leavesMapped = kSurface == kSurfaceTreeFoliage || kSurface == kSurfacePlant;
+    if (rayQuality && shadowsEnabled && !leavesMapped) {
+        treeShade = treeShadeNearby(fragRayWorldPos);
+        if (treeShade < 1.0) sunMask = 0x27u;
+    }
+    if (kSurface != kSurfaceTank && !foliageRaysSkipped) {
         solidsInReach(rayOrigin, toLight, sunRay, contactRay);
         // Plants and trunks may touch branches well above the ground, which the map
         // does not record. Water shows nothing of so slight a shade.
         contactRay = (contactRay || !(isTerrain || kSurface == kSurfaceGrass)) && !isWater;
     }
+    // In the ray-traced mode the shadow maps say where trees may matter; rays settle the edges.
+    if (treeShade <= 0.0) sunRay = false;
+    else if (treeShade < 1.0) sunRay = true;
     vec2 rawShadowFoliage = shadowsEnabled && sunRay && !foliageRaysSkipped
         ? traceSoftShadow(rayOrigin, toLight, kShadowTMax, noiseSeed, shadowSamples, shadowEdgeSamples,
-                          leafSamples)
-        : vec2(1.0, 0.0);
+                          leafSamples, sunMask)
+        : vec2(treeShade <= 0.0 ? 0.0 : 1.0, 0.0);
     float rawSolid = rawShadowFoliage.x;
     float rawFoliage = rawShadowFoliage.y;
     // A different derived seed so AO's samples aren't identical to shadow's.
@@ -1789,7 +1799,7 @@ void main() {
     // foliageTransmission's comment for why the order matters.
     float foliageFactor = foliageTransmission(foliageOcclusion);
     // Current-frame mapped visibility never enters screen-space history.
-    if (frame.treeShadowParams.x > .5 || kSurface == kSurfaceTreeFoliage)
+    if (frame.treeShadowParams.x > .5 || leavesMapped)
         foliageFactor = shadowsEnabled ? mappedTreeShadow(fragWorldPos, normal, toLight) : 1.0;
     if (frame.treeShadowParams.w < .5) aoFactor = 1.0;
     float shadowFactor = solidFactor * foliageFactor;

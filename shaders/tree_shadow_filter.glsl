@@ -80,3 +80,28 @@ float mappedTreeShadow(vec3 world, vec3 normal, vec3 toLight) {
     }
     return 1.0;
 }
+
+// Whether the trees shade a spot at all, for rays to skip what the maps already settle: 0 all of
+// it, 1 none of it, and in between where an edge or gap may be and only rays will do. Looks
+// around by as much as leaves sway, which the ray-traced ones do not, and the sun's own width.
+float treeShadeNearby(vec3 world) {
+    float reach = 0.35 + 12.0 * tan(frame.atmosphere.w);
+    for (int cascade=0; cascade<3; ++cascade) {
+        float texelWorld = frame.treeShadowWidths[cascade] / frame.treeShadowParams.y;
+        // Coarse enough that twelve gathers leave few holes between them.
+        if (texelWorld * 12.0 < reach && cascade < 2) continue;
+        vec3 clip = (frame.treeShadowMatrices[cascade] * vec4(world,1)).xyz;
+        if (max(abs(clip.x),abs(clip.y)) + 2.0 * reach / frame.treeShadowWidths[cascade] >= 1.0 || clip.z <= 0.0 || clip.z >= 1.0) continue;
+        // Clear of the surface's own bark, and of ground that slopes across the reach.
+        float receiver = clip.z - 0.25 / frame.treeShadowWidths.w;
+        vec2 uv = clip.xy * 0.5 + 0.5;
+        float lit = 0.0;
+        for (int i=0; i<12; ++i) {
+            float angle = float(i) * 2.39996323;
+            vec2 offset = vec2(cos(angle),sin(angle)) * sqrt(float(i)/11.0) * reach / frame.treeShadowWidths[cascade];
+            lit += dot(step(vec4(receiver), textureGather(treeShadowMap, vec3(uv + offset, cascade), 0)), vec4(0.25));
+        }
+        return lit / 12.0;
+    }
+    return 0.5;  // beyond the maps
+}

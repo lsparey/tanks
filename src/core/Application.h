@@ -492,6 +492,7 @@ private:
     std::vector<std::unique_ptr<Mesh>> treeLeafShadowMeshes_;
     std::array<std::vector<std::unique_ptr<Mesh>>,2> treeReflectionMeshes_;
     std::vector<std::unique_ptr<Mesh>> hedgeMeshes_;  // likewise
+    std::vector<std::unique_ptr<AccelerationStructure>> shrubBLAS_, hedgeBLAS_;  // by variant, as the nearest shadow map draws them
     std::vector<std::unique_ptr<Mesh>> shrubMeshes_;  // by level of detail, then variant
     std::vector<std::unique_ptr<Mesh>> reedMeshes_;
     std::vector<std::unique_ptr<Mesh>> lilyMeshes_;
