@@ -37,6 +37,7 @@
 #include "../render/ParticlePass.h"
 #include "../render/Backdrop.h"
 #include "../render/Dlss.h"
+#include "../render/Fsr.h"
 #include "../render/TaaBlendPass.h"
 #include "../render/Texture.h"
 #include "../render/TonemapPass.h"
@@ -126,8 +127,9 @@ public:
     // per-pixel (ray queries above all) scales with it while the HUD stays
     // native. RESOLUTION in the pause menu; --render-scale on the CLI.
     void setRenderScale(float scale);
-    // One of Dlss::Mode, in place of the render scale and TAA where the card can. --dlss.
-    void setDlss(int mode);
+    // One of Dlss::Mode and one of Fsr::Mode, in place of the render scale and TAA where the card
+    // can. DLSS comes first where both could be used. --dlss and --fsr.
+    void setUpscaling(int dlss, int fsr);
     // 0 off, 1 one bounce, 2 full: two bounces and twice the rays. Either needs shadows on.
     void setBouncedLight(int level);
     // Starts with `start`: the saved choices, changed by any command-line options. Later
@@ -275,7 +277,10 @@ private:
     PauseMenu::State pauseMenu_;
     bool prevEscapeKeyDown_ = false;
     bool prevMenuEnterDown_ = false, prevMenuUpDown_ = false, prevMenuDownDown_ = false;
-    bool prevMenuMouseDown_ = false;
+    bool prevMenuMouseDown_ = false, prevMenuLeftDown_ = false, prevMenuRightDown_ = false;
+    PauseMenu::Graphics volumes_;  // only the three volumes of it
+    void useVolumes();
+    void changeVolume(int PauseMenu::Graphics::*volume, int percent);
     // Reads the controller, once per frame, here and in the start menu's own loop.
     void updateGamepad(float deltaTime);
     void openPauseMenu();
@@ -756,10 +761,11 @@ private:
     std::unique_ptr<ParticlePass> particlePass_;
     std::unique_ptr<TaaBlendPass> taaBlendPass_;
     std::unique_ptr<Dlss> dlss_;
+    std::unique_ptr<Fsr> fsr_;
     std::unique_ptr<Backdrop> backdrop_;  // until the game itself is drawn
-    int dlssMode_ = Dlss::Off;  // what was chosen; dlss_->running() is whether it is in use
-    uint32_t dlssFrames_ = 0;
-    glm::vec3 dlssAhead_{0.0f};
+    int dlssMode_ = Dlss::Off, fsrMode_ = Fsr::Off;  // what was chosen; running() is whether it is in use
+    uint32_t upscaledFrames_ = 0;
+    glm::vec3 upscaledAhead_{0.0f};
     bool dlssFailed_ = false;
     bool taaEnabled_ = true;
     // Both ping-pong slots need one real write before either holds a
@@ -925,7 +931,7 @@ private:
     // The internal-resolution scene targets and the full-resolution TAA
     // history, plus every descriptor that points at them.
     void recreateRenderTargets();
-    void chooseDlss();
+    void chooseUpscaler();
     std::string nextScreenshotPath();
     // Presents one frame of 2D drawing outside the main loop: the terrain menu
     // or the loading screen.

@@ -179,7 +179,7 @@ float interleavedGradientNoise(vec2 pixel) {
     return fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
 }
 
-// Reads a texture as if pixels were smaller, when DLSS is to make a larger picture from several
+// Reads a texture as if pixels were smaller, when an upscaler is to make a larger picture from several
 // frames (prevCameraPos.w below 0); otherwise plainly. For what is laid on surfaces, not for maps.
 #define textureFine(tex, uv, dx, dy) textureGrad(tex, uv, (dx) * (1.0 + frame.prevCameraPos.w), (dy) * (1.0 + frame.prevCameraPos.w))
 float fineBias() { return frame.prevCameraPos.w == 0.0 ? 0.0 : log2(1.0 + frame.prevCameraPos.w); }

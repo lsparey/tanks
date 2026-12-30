@@ -38,6 +38,10 @@ public:
     void setEnabled(bool enabled);
     bool enabled() const { return enabled_; }
 
+    // From 0 to 1, each. The master volume is on top of the other two. All start at 1.
+    enum Volume { kMaster = 0, kEngine, kEffects, kVolumeCount };
+    void setVolume(Volume which, float volume);
+
     // Drives one tank's looping engine sound. intensity is 0 (stationary idle)
     // to 1 (full speed or a hard pivot turn); it is smoothed internally against
     // deltaTime so the engine audibly spools up and down rather than
@@ -78,6 +82,9 @@ private:
                              uint32_t frameCount);
     void startVoice(const std::vector<float>& clip, float gain, Place place, float pitch = 1.0f);
     bool ensureDevice();
+
+    float level(Volume which) const { return volumes_[which].load(std::memory_order_relaxed); }
+    std::array<std::atomic<float>, kVolumeCount> volumes_{1.0f, 1.0f, 1.0f};  // as multiplied
 
     // The engine sound is two independently gained/pitched loop layers
     // rather than one clip, because the CV12's audible signature is two

@@ -9,7 +9,7 @@
 #include <vector>
 
 int main(int argc,char** argv) {
-    if (argc<2) { std::cerr<<"Usage: hud_preview output.svg [width height] [help] [start|over|menu|controls|graphics|help-page|credits|dlss|splash|loading|new-game|join|sight|on-target|mortar|too-close|free|out-of-sight|supply|hold|end|-] [xbox|playstation]\n"; return 1; }
+    if (argc<2) { std::cerr<<"Usage: hud_preview output.svg [width height] [help] [start|over|menu|controls|graphics|help-page|sound|credits|dlss|fsr|splash|loading|new-game|join|sight|on-target|mortar|too-close|free|out-of-sight|supply|hold|end|-] [xbox|playstation]\n"; return 1; }
     float width=argc>2 ? std::stof(argv[2]) : 1280;
     float height=argc>3 ? std::stof(argv[3]) : 720;
     if (width<=0 || height<=0) return 1;
@@ -108,8 +108,10 @@ int main(int argc,char** argv) {
     if (banner=="menu") menu.page=PauseMenu::Page::Root;
     else if (banner=="controls") menu.page=PauseMenu::Page::Controls;
     else if (banner=="graphics") menu.page=PauseMenu::Page::Graphics;
+    else if (banner=="sound") { menu.page=PauseMenu::Page::Sound; menu.graphics.masterVolume=70; menu.graphics.engineVolume=40; }
     else if (banner=="credits") menu.page=PauseMenu::Page::Credits;
     else if (banner=="dlss") { menu.page=PauseMenu::Page::Graphics; menu.graphics.dlss=2; menu.graphics.dlssModes=0x7e; }
+    else if (banner=="fsr") { menu.page=PauseMenu::Page::Graphics; menu.graphics.fsr=1; menu.graphics.fsrModes=0x3e; menu.graphics.dlssModes=0x7e; }
     else if (banner=="help-page") menu.page=PauseMenu::Page::Help;
     else showMenu=false;
     if (showMenu) PauseMenu::draw(hud,{width,height},menu);

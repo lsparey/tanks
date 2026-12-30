@@ -44,6 +44,25 @@ int main() {
     const float both = loudness(audio, {true, 1, 0}, {true, 1, 10});
     require(both > 1.1f * fast && both < 1.7f * fast, "Two engines sound like two");
 
+    // The volumes: each turns down its own part, and the master everything.
+    {
+        AudioEngine mixer(true);
+        const float full = loudness(mixer, {true, 1, 0}, off);
+        mixer.setVolume(AudioEngine::kEffects, 0);
+        require(std::abs(loudness(mixer, {true, 1, 0}, off) - full) < .1f * full, "The effects volume leaves the engine alone");
+        mixer.setVolume(AudioEngine::kMaster, .5f);
+        const float half = loudness(mixer, {true, 1, 0}, off);
+        require(half > .2f * full && half < .3f * full, "The master volume turns the engine down");
+        mixer.setVolume(AudioEngine::kEngine, 0);
+        require(loudness(mixer, {true, 1, 0}, off) == 0, "The engine can be turned off");
+        mixer.setVolume(AudioEngine::kMaster, 1);
+        mixer.playShot({});
+        require(loudness(mixer, {true, 1, 0}, off) == 0, "and so can the effects");
+        mixer.setVolume(AudioEngine::kEffects, 1);
+        mixer.playShot({});
+        require(loudness(mixer, {true, 1, 0}, off) > .01f, "A gun is heard without the engine");
+    }
+
     // One-shots: each is heard, stays valid, and ends in silence.
     using Surface = AudioEngine::Surface;
     struct Heard { float left = 0, right = 0; int starts = -1; };

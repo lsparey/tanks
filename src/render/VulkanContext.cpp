@@ -364,6 +364,8 @@ void VulkanContext::createLogicalDevice() {
     multiDrawIndirect_ = supported.multiDrawIndirect && supported.drawIndirectFirstInstance;
     features2.features.multiDrawIndirect = multiDrawIndirect_;
     features2.features.drawIndirectFirstInstance = multiDrawIndirect_;
+    storageImageFormats_ = supported.shaderStorageImageExtendedFormats;
+    features2.features.shaderStorageImageExtendedFormats = storageImageFormats_;
     VkPhysicalDeviceProperties properties{};
     vkGetPhysicalDeviceProperties(physicalDevice_, &properties);
     maxIndirectDrawCount_ = properties.limits.maxDrawIndirectCount;

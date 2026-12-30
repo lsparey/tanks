@@ -64,6 +64,12 @@ SettingsProfile::SettingsProfile(const PauseMenu::Graphics& usual) {
             with("most, DLSS performance", most, [](G& g) { g.dlss = 4; });
             with("most, DLSS ultra performance", most, [](G& g) { g.dlss = 5; });
         }
+        if (usual.fsrModes) {
+            with("FSR quality", usual, [](G& g) { g.fsr = 1; });
+            with("most, FSR native", most, [](G& g) { g.fsr = 5; });
+            with("most, FSR quality", most, [](G& g) { g.fsr = 1; });
+            with("most, FSR performance", most, [](G& g) { g.fsr = 3; });
+        }
         // The same as the first; if they differ, something else was going on.
         with("usual again", usual, [](G&) {});
     }

@@ -6,7 +6,7 @@
 
 #include "PauseMenu.h"
 
-// The Graphics page's choices, kept between runs in a small text file of
+// The Graphics and Sound pages' choices, kept between runs in a small text file of
 // "name value" lines. Anything missing or not understood keeps its default, so
 // files from older and newer versions both load.
 namespace SavedSettings {

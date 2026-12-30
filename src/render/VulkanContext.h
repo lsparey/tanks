@@ -29,6 +29,8 @@ public:
     uint32_t presentQueueFamily() const { return presentQueueFamily_; }
     VkSampleCountFlagBits msaaSamples() const { return msaaSamples_; }
     bool multiDrawIndirect() const { return multiDrawIndirect_; }
+    // Compute shaders may write images of any of the usual formats, which FSR does.
+    bool storageImageFormats() const { return storageImageFormats_; }
     uint32_t maxIndirectDrawCount() const { return maxIndirectDrawCount_; }
 
 private:
@@ -52,5 +54,6 @@ private:
     uint32_t presentQueueFamily_ = 0;
     VkSampleCountFlagBits msaaSamples_ = VK_SAMPLE_COUNT_1_BIT;
     bool multiDrawIndirect_ = false;
+    bool storageImageFormats_ = false;
     uint32_t maxIndirectDrawCount_ = 1;
 };

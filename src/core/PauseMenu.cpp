@@ -48,7 +48,7 @@ constexpr ControlLine kXboxControls[] = {
     {"PAD UP", "USE MORE DAMAGE", false},
     {"PAD RIGHT", "USE BIGGER BLAST", false},
     {"PAD DOWN", "USE AN EXTRA SHELL", false},
-    {"B", "HOLD TO END TURN, OR HOLD GROUND", false},
+    {"B", "LEAVE THE MORTAR VIEW. HOLD: END TURN, OR HOLD GROUND", false},
     {"Y", "CYCLE CAMERA", false},
     {"STICKS", "MOVE AND LOOK IN FREE CAMERA", true},
     {"LB/RB", "FREE CAMERA DOWN / UP", true},
@@ -66,7 +66,7 @@ constexpr ControlLine kPlayStationControls[] = {
     {"PAD UP", "USE MORE DAMAGE", false},
     {"PAD RIGHT", "USE BIGGER BLAST", false},
     {"PAD DOWN", "USE AN EXTRA SHELL", false},
-    {"CIRCLE", "HOLD TO END TURN, OR HOLD GROUND", false},
+    {"CIRCLE", "LEAVE THE MORTAR VIEW. HOLD: END TURN, OR HOLD GROUND", false},
     {"TRIANGLE", "CYCLE CAMERA", false},
     {"STICKS", "MOVE AND LOOK IN FREE CAMERA", true},
     {"L1/R1", "FREE CAMERA DOWN / UP", true},
@@ -79,7 +79,8 @@ constexpr ControlLine kPlayStationControls[] = {
 struct RootOption { const char* title; const char* description; };
 constexpr RootOption kRootOptions[] = {
     {"CONTROLS", "WHAT EACH KEY OR BUTTON DOES"},
-    {"GRAPHICS", "SHADOWS, DETAIL, REFLECTIONS AND SOUND"},
+    {"GRAPHICS", "DISPLAY, SHADOWS, DETAIL AND REFLECTIONS"},
+    {"SOUND", "HOW LOUD, AND HOW MUCH OF IT IS THE ENGINE"},
     {"HELP", "HOW TO PLAY AND WHAT THE CRATES HOLD"},
     {"CREDITS", "WHO MADE IT, AND LICENCES"},
     {"NEW GAME", "CHANGE THE LEVEL, PLAYERS OR MAP"},
@@ -90,6 +91,7 @@ const char* graphicsLabel(GraphicsRow row) {
     switch (row) {
         case GraphicsRow::Display: return "DISPLAY";
         case GraphicsRow::Dlss: return "NVIDIA DLSS";
+        case GraphicsRow::Fsr: return "AMD FSR";
         case GraphicsRow::Resolution: return "RENDER RESOLUTION";
         case GraphicsRow::Shadows: return "SHADOWS";
         case GraphicsRow::TreeShadows: return "TREE SHADOWS";
@@ -100,7 +102,6 @@ const char* graphicsLabel(GraphicsRow row) {
         case GraphicsRow::Reflections: return "REFLECTIONS";
         case GraphicsRow::AntiAliasing: return "ANTI-ALIASING";
         case GraphicsRow::Glow: return "GLOW";
-        case GraphicsRow::Sound: return "SOUND";
         case GraphicsRow::Count: break;
     }
     return "";
@@ -110,6 +111,7 @@ std::string graphicsValue(GraphicsRow row, const Graphics& g) {
     switch (row) {
         case GraphicsRow::Display: return g.fullScreen ? "FULL SCREEN" : "WINDOW";
         case GraphicsRow::Dlss: return dlssName(g.dlss);
+        case GraphicsRow::Fsr: return fsrName(g.fsr);
         case GraphicsRow::Resolution: return std::to_string(int(std::lround(g.renderScale * 100))) + "%";
         case GraphicsRow::Shadows: return onOff(g.shadows);
         case GraphicsRow::TreeShadows:
@@ -121,11 +123,23 @@ std::string graphicsValue(GraphicsRow row, const Graphics& g) {
         case GraphicsRow::Reflections: return onOff(g.reflections);
         case GraphicsRow::AntiAliasing: return g.antiAliasing ? "TAA ON" : "OFF";
         case GraphicsRow::Glow: return onOff(g.glow);
-        case GraphicsRow::Sound: return onOff(g.sound);
         case GraphicsRow::Count: break;
     }
     return "";
 }
+
+const char* soundLabel(SoundRow row) {
+    switch (row) {
+        case SoundRow::On: return "SOUND";
+        case SoundRow::Master: return "MASTER VOLUME";
+        case SoundRow::Engine: return "ENGINE";
+        case SoundRow::Effects: return "GUNS AND EFFECTS";
+        case SoundRow::Count: break;
+    }
+    return "";
+}
+// The bar of a volume row: from its left end, and how long.
+constexpr float kBarX = 230, kBarW = 250;
 
 struct CrateHelp { PowerUpType type; const char* effect; int slot = 0; };  // on the action bar, from 1
 std::string itemKey(InputDevice device, int slot) {
@@ -153,14 +167,15 @@ constexpr const char* kHowToPlay[] = {
     "DRIVE OVER A CRATE TO COLLECT THE POWER-UP ITS STENCIL SHOWS:",
 };
 
-// DLSS sets the resolution and does the smoothing itself, so those go while it is on.
+// These set the resolution and do the smoothing themselves, so those rows go while one is on.
 std::vector<GraphicsRow> graphicsRows(const Graphics& g) {
-    const bool dlss = g.dlssModes && g.dlss;
+    const bool upscaled = (g.dlssModes && g.dlss) || (g.fsrModes && g.fsr);
     std::vector<GraphicsRow> rows;
     for (int i = 0; i < int(GraphicsRow::Count); ++i) {
         const auto row = GraphicsRow(i);
         if (row == GraphicsRow::Dlss && !g.dlssModes) continue;
-        if (dlss && (row == GraphicsRow::Resolution || row == GraphicsRow::AntiAliasing)) continue;
+        if (row == GraphicsRow::Fsr && !g.fsrModes) continue;
+        if (upscaled && (row == GraphicsRow::Resolution || row == GraphicsRow::AntiAliasing)) continue;
         rows.push_back(row);
     }
     return rows;
@@ -195,6 +210,7 @@ Frame frame(glm::vec2 canvas, const State& s) {
         case Page::Root: contentH = std::size(kRootOptions) * (kButtonH + kButtonGap) - kButtonGap; break;
         case Page::Controls: contentH = visibleControlCount(s) * kLineH + kButtonGap + kButtonH; break;
         case Page::Graphics: contentH = rows.size() * (kRowH + kRowGap) - kRowGap + kButtonGap + kButtonH; break;
+        case Page::Sound: contentH = int(SoundRow::Count) * (kRowH + kRowGap) - kRowGap + kButtonGap + kButtonH; break;
         case Page::Credits:
             contentH = kCreditsTopH + Credits::libraries().size() * kLineH + (s.about.dlss ? kDlssCreditH : 0) + 2 * (kButtonGap + kButtonH);
             break;
@@ -218,6 +234,11 @@ Frame frame(glm::vec2 canvas, const State& s) {
                 f.buttons.push_back({{bx, f.contentY + i * (kRowH + kRowGap), bw, kRowH}, ItemGraphicsRow + int(rows[i])});
             back(f.contentY + rows.size() * (kRowH + kRowGap) - kRowGap + kButtonGap);
             break;
+        case Page::Sound:
+            for (int i = 0; i < int(SoundRow::Count); ++i)
+                f.buttons.push_back({{bx, f.contentY + i * (kRowH + kRowGap), bw, kRowH}, ItemSoundRow + i});
+            back(f.contentY + int(SoundRow::Count) * (kRowH + kRowGap) - kRowGap + kButtonGap);
+            break;
         case Page::Credits: {
             const float y = f.contentY + contentH - 2 * kButtonH - kButtonGap;
             f.buttons.push_back({{bx, y, bw, kButtonH}, ItemLicences});
@@ -236,6 +257,7 @@ const char* pageTitle(Page page) {
         case Page::Root: return "PAUSED";
         case Page::Controls: return "CONTROLS";
         case Page::Graphics: return "GRAPHICS";
+        case Page::Sound: return "SOUND";
         case Page::Help: return "HELP";
         case Page::Credits: return "CREDITS";
     }
@@ -244,8 +266,28 @@ const char* pageTitle(Page page) {
 
 }  // namespace
 
+int Graphics::*volumeOf(SoundRow row) {
+    switch (row) {
+        case SoundRow::Master: return &Graphics::masterVolume;
+        case SoundRow::Engine: return &Graphics::engineVolume;
+        case SoundRow::Effects: return &Graphics::effectsVolume;
+        case SoundRow::On: case SoundRow::Count: break;
+    }
+    return nullptr;
+}
+
+int volumeAt(const Rect& row, float x) {
+    const float along = std::clamp((x - row.x - kBarX) / kBarW, 0.0f, 1.0f);
+    return int(std::lround(along * 100 / kVolumeStep)) * kVolumeStep;
+}
+
 const char* dlssName(int mode) {
     constexpr const char* kNames[] = {"OFF", "AUTO", "QUALITY", "BALANCED", "PERFORMANCE", "ULTRA PERFORMANCE", "DLAA"};
+    return mode >= 0 && mode < int(std::size(kNames)) ? kNames[mode] : "";
+}
+
+const char* fsrName(int mode) {
+    constexpr const char* kNames[] = {"OFF", "QUALITY", "BALANCED", "PERFORMANCE", "ULTRA PERFORMANCE", "NATIVE AA"};
     return mode >= 0 && mode < int(std::size(kNames)) ? kNames[mode] : "";
 }
 
@@ -305,6 +347,22 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
                 if (row == GraphicsRow::Display) c.text("ALT+ENTER", r.x + r.w - 190, r.y + 11, small, grey);
             }
             break;
+        case Page::Sound:
+            for (size_t i = 0; i + 1 < f.buttons.size(); ++i) {
+                const auto row = SoundRow(f.buttons[i].item - ItemSoundRow);
+                const Rect& r = f.buttons[i].rect;
+                const auto volume = volumeOf(row);
+                const glm::vec3 ink = s.graphics.sound || !volume ? white : grey;
+                c.text(soundLabel(row), r.x + 18, r.y + 9, body, ink);
+                if (volume) {
+                    const int percent = s.graphics.*volume;
+                    c.rect(r.x + kBarX, r.y + kRowH / 2 - 2, kBarW, 4, grey, .45f);
+                    c.rect(r.x + kBarX, r.y + kRowH / 2 - 2, kBarW * percent / 100, 4, ink);
+                    c.rect(r.x + kBarX + kBarW * percent / 100 - 3, r.y + 7, 6, kRowH - 14, int(i) == s.focus && s.graphics.sound ? accent : ink);
+                    c.right(std::to_string(percent) + "%", r.x + r.w - 18, r.y + 9, body, ink);
+                } else c.right(s.graphics.sound ? "ON" : "OFF", r.x + r.w - 18, r.y + 9, body, s.graphics.sound ? white : grey);
+            }
+            break;
         case Page::Credits: {
             std::string version = s.about.version;
             for (char& letter : version) letter = char(std::toupper(static_cast<unsigned char>(letter)));
@@ -347,7 +405,7 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
     const Rect& back = f.buttons.back().rect;
     if (s.page != Page::Root) c.centered("BACK", back.x + back.w / 2, back.y + 18, body, white);
     const std::string hint = std::string(names.back) + (s.page == Page::Root ? "  RESUME      " : "  BACK      ") +
-                             names.move + "  MOVE      " + names.select + "  SELECT";
+                             names.move + "  MOVE      " + (s.page == Page::Sound ? "LEFT / RIGHT  VOLUME      " : "") + names.select + "  SELECT";
     c.text(hint, f.panel.x + kPad, f.panel.y + f.panel.h - kFooterH + 8, small, grey);
 }
 }

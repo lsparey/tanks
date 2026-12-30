@@ -36,6 +36,10 @@ constexpr Level kLevels[] = {
     {"bounced-light", &Graphics::bouncedLight, 2},
     {"ray-quality", &Graphics::rayQuality, 2},
     {"dlss", &Graphics::dlss, 6},
+    {"fsr", &Graphics::fsr, 5},
+    {"master-volume", &Graphics::masterVolume, 100},
+    {"engine-volume", &Graphics::engineVolume, 100},
+    {"effects-volume", &Graphics::effectsVolume, 100},
 };
 constexpr const char* kResolution = "render-resolution";  // percent
 

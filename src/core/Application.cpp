@@ -352,6 +352,7 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     swapchain_ = std::make_unique<Swapchain>(*context_, window_);
     commands_ = std::make_unique<CommandContext>(*context_);
     dlss_ = std::make_unique<Dlss>(*context_);
+    fsr_ = std::make_unique<Fsr>(*context_);
     // Everything the 3D scene pass writes lives at the internal render
     // resolution (see Swapchain::renderExtent and renderScale_); only the
     // TAA history -- which upsamples into it -- and what follows run at the
@@ -1335,6 +1336,7 @@ void Application::cleanup() noexcept {
     groundLight_.reset();
     particlePass_.reset();
     dlss_.reset();
+    fsr_.reset();
     backdrop_.reset();
     taaBlendPass_.reset();
     taaHistory_.reset();
@@ -1583,13 +1585,14 @@ void Application::beginSettingsProfile(std::filesystem::path report) {
     std::ostringstream about;
     about << "Tanks settings profile, version " TANKS_REVISION ", seed " << worldSeed_ << '\n' << card.properties.deviceName << ", " << driver.driverName << ' '
           << driver.driverInfo << "\nScreen " << swapchain_->extent().width << 'x' << swapchain_->extent().height;
-    about << "\nDLSS: " << dlss_->status();
+    about << "\nDLSS: " << dlss_->status() << "\nFSR: " << fsr_->status();
 #ifndef NDEBUG
     about << "\nDEBUG BUILD: far slower than the real game";
 #endif
     settingsReportAbout_ = about.str();
     PauseMenu::Graphics usual;
     usual.dlssModes = dlss_->modes(swapchain_->extent());
+    usual.fsrModes = fsr_->modes(swapchain_->extent());
     settingsProfile_.emplace(usual);
     showSettingsProfileStep();
 }
@@ -1731,6 +1734,12 @@ void Application::mainLoop() {
                 else if (mayAimMortar()) openMortarView();
             }
             prevMortarKeyDown_ = mortarKeyDown;
+            // B leaves the mortar's view, and that press goes no further: it neither came from
+            // closing the menu nor starts ending the turn.
+            if (cameraMode_ == CameraMode::Mortar && !back && gamepad_.pressed(Gamepad::B)) {
+                changeView(CameraMode::HullFollow);
+                prevEndTurnDown_ = true;
+            }
             // Held, the left trigger looks down the gun; let go, it is back to driving.
             if (gamepad_.pressed(Gamepad::Aim) && cameraMode_ == CameraMode::HullFollow) {
                 aimHeld_ = true;
@@ -2250,6 +2259,20 @@ void Application::updatePauseMenu() {
     int count = int(buttons.size());
     if ((up && !prevMenuUpDown_) || gamepad_.step(Gamepad::Up)) pauseMenu_.focus = (pauseMenu_.focus + count - 1) % count;
     if ((down && !prevMenuDownDown_) || gamepad_.step(Gamepad::Down)) pauseMenu_.focus = (pauseMenu_.focus + 1) % count;
+    // Left and right turn a volume down and up; a click on its bar sets it.
+    const bool left = glfwGetKey(window_, GLFW_KEY_LEFT) == GLFW_PRESS, right = glfwGetKey(window_, GLFW_KEY_RIGHT) == GLFW_PRESS;
+    const int turned = ((right && !prevMenuRightDown_) || gamepad_.step(Gamepad::Right)) - ((left && !prevMenuLeftDown_) || gamepad_.step(Gamepad::Left));
+    prevMenuLeftDown_ = left;
+    prevMenuRightDown_ = right;
+    const auto volumeRow = [&](int button) { return PauseMenu::volumeOf(PauseMenu::SoundRow(buttons[button].item - PauseMenu::ItemSoundRow)); };
+    if (pauseMenu_.page == PauseMenu::Page::Sound) {
+        if (const auto volume = volumeRow(pauseMenu_.focus); volume && turned) changeVolume(volume, volumes_.*volume + turned * PauseMenu::kVolumeStep);
+        if (mouse && pauseMenu_.hovered >= 0)
+            if (const auto volume = volumeRow(pauseMenu_.hovered)) {
+                pauseMenu_.focus = pauseMenu_.hovered;
+                changeVolume(volume, PauseMenu::volumeAt(buttons[pauseMenu_.hovered].rect, cursor.x));
+            }
+    }
     int activated = -1;
     if ((enter && !prevMenuEnterDown_) || gamepad_.pressed(Gamepad::A)) activated = buttons[pauseMenu_.focus].item;
     if (mouse && !prevMenuMouseDown_ && pauseMenu_.hovered >= 0) {
@@ -2268,6 +2291,7 @@ void Application::activatePauseMenuItem(int item) {
     switch (item) {
         case PauseMenu::ItemControls: open(PauseMenu::Page::Controls); return;
         case PauseMenu::ItemGraphics: open(PauseMenu::Page::Graphics); return;
+        case PauseMenu::ItemSound: open(PauseMenu::Page::Sound); return;
         case PauseMenu::ItemHelp: open(PauseMenu::Page::Help); return;
         case PauseMenu::ItemCredits: open(PauseMenu::Page::Credits); return;
         case PauseMenu::ItemLicences:
@@ -2280,13 +2304,27 @@ void Application::activatePauseMenuItem(int item) {
         default: break;
     }
     const PauseMenu::Graphics before = chosenGraphics();
+    if (item >= PauseMenu::ItemSoundRow) {
+        if (PauseMenu::SoundRow(item - PauseMenu::ItemSoundRow) != PauseMenu::SoundRow::On) return;
+        toggleSound();
+        SavedSettings::keepChanges(savedGraphics_, before, chosenGraphics());
+        saveGraphics();
+        return;
+    }
     switch (PauseMenu::GraphicsRow(item - PauseMenu::ItemGraphicsRow)) {
         case PauseMenu::GraphicsRow::Display: fullScreenRequested_ = true; break;
         case PauseMenu::GraphicsRow::Dlss: {
             const uint32_t modes = dlss_->modes(swapchain_->extent());
             int next = before.dlss;
             do next = (next + 1) % Dlss::ModeCount; while (next != Dlss::Off && !(modes >> next & 1u));
-            setDlss(next);
+            setUpscaling(next, next == Dlss::Off ? before.fsr : int(Fsr::Off));
+            break;
+        }
+        case PauseMenu::GraphicsRow::Fsr: {
+            const uint32_t modes = fsr_->modes(swapchain_->extent());
+            int next = before.fsr;
+            do next = (next + 1) % Fsr::ModeCount; while (next != Fsr::Off && !(modes >> next & 1u));
+            setUpscaling(next == Fsr::Off ? before.dlss : int(Dlss::Off), next);
             break;
         }
         case PauseMenu::GraphicsRow::Resolution: {
@@ -2307,7 +2345,6 @@ void Application::activatePauseMenuItem(int item) {
         case PauseMenu::GraphicsRow::Reflections: toggleReflections(); break;
         case PauseMenu::GraphicsRow::AntiAliasing: toggleAntiAliasing(); break;
         case PauseMenu::GraphicsRow::Glow: glowEnabled_ = !glowEnabled_; break;
-        case PauseMenu::GraphicsRow::Sound: toggleSound(); break;
         case PauseMenu::GraphicsRow::Count: break;
     }
     SavedSettings::keepChanges(savedGraphics_, before, chosenGraphics());
@@ -2318,6 +2355,8 @@ void Application::useGraphics(const PauseMenu::Graphics& start, const PauseMenu:
     savedGraphics_ = saved;
     settingsFile_ = std::move(savedTo);
     applyGraphics(start);
+    volumes_ = start;
+    useVolumes();
     if (start.sound) {
         audio_->setEnabled(true);
         soundEnabled_ = audio_->enabled();
@@ -2331,13 +2370,29 @@ void Application::applyGraphics(const PauseMenu::Graphics& wanted) {
     setTreeShadowMode(wanted.treeShadowMode);
     setRayQuality(wanted.rayQuality);
     if (wanted.renderScale != renderScale_) setRenderScale(wanted.renderScale);
-    if (wanted.dlss != dlssMode_) setDlss(wanted.dlss);
+    if (wanted.dlss != dlssMode_ || wanted.fsr != fsrMode_) setUpscaling(wanted.dlss, wanted.fsr);
     setBouncedLight(wanted.bouncedLight);
     if (wanted.ambientOcclusion != aoEnabled_) toggleAmbientOcclusion();
     if (wanted.fullTreeDetail != (treeLodMode_ == TreeLodMode::Full)) toggleTreeDetail();
     if (wanted.reflections != reflectionRaysEnabled_) toggleReflections();
     if (wanted.antiAliasing != taaEnabled_) toggleAntiAliasing();
     glowEnabled_ = wanted.glow;
+}
+
+void Application::useVolumes() {
+    audio_->setVolume(AudioEngine::kMaster, float(volumes_.masterVolume) / 100);
+    audio_->setVolume(AudioEngine::kEngine, float(volumes_.engineVolume) / 100);
+    audio_->setVolume(AudioEngine::kEffects, float(volumes_.effectsVolume) / 100);
+}
+
+void Application::changeVolume(int PauseMenu::Graphics::*volume, int percent) {
+    percent = std::clamp(percent, 0, 100);
+    if (volumes_.*volume == percent) return;
+    volumes_.*volume = savedGraphics_.*volume = percent;
+    useVolumes();
+    // The engine is running all along, so only the others need something to be heard by.
+    if (volume != &PauseMenu::Graphics::engineVolume) audio_->playPickup();
+    saveGraphics();
 }
 
 void Application::rememberDisplay() {
@@ -2372,8 +2427,13 @@ PauseMenu::Graphics Application::graphicsOptions() const {
     g.antiAliasing = taaEnabled_;
     g.dlss = dlssMode_;
     g.dlssModes = dlss_->modes(swapchain_->extent());
+    g.fsr = fsrMode_;
+    g.fsrModes = fsr_->modes(swapchain_->extent());
     g.glow = glowEnabled_;
     g.sound = soundEnabled_;
+    g.masterVolume = volumes_.masterVolume;
+    g.engineVolume = volumes_.engineVolume;
+    g.effectsVolume = volumes_.effectsVolume;
     return g;
 }
 
@@ -4156,14 +4216,15 @@ std::string Application::nextScreenshotPath() {
 
 void Application::recreateSwapchainDependentResources() {
     swapchain_->recreate();
-    chooseDlss();
+    chooseUpscaler();
     recreateRenderTargets();
 }
 
-void Application::setDlss(int mode) {
-    dlssMode_ = mode;
+void Application::setUpscaling(int dlss, int fsr) {
+    dlssMode_ = dlss;
+    fsrMode_ = fsr;
     vkDeviceWaitIdle(context_->device());
-    chooseDlss();
+    chooseUpscaler();
     recreateRenderTargets();
     shadowHistoryReset_ = true;
     profiler_.clear();
@@ -4171,20 +4232,28 @@ void Application::setDlss(int mode) {
     gpuTimingInitialized_ = false;
     gpuTimestampsReady_.fill(false);
     const VkExtent2D drawn = swapchain_->renderExtent();
-    std::cout << "DLSS " << (dlss_->running() ? PauseMenu::dlssName(mode) : "OFF") << ", drawn at " << drawn.width << 'x' << drawn.height
-              << (mode != Dlss::Off && !dlss_->running() ? " (" + dlss_->status() + ")" : "") << '\n';
+    std::cout << "DLSS " << (dlss_->running() ? PauseMenu::dlssName(dlss) : "OFF") << ", FSR " << (fsr_->running() ? PauseMenu::fsrName(fsr) : "OFF")
+              << ", drawn at " << drawn.width << 'x' << drawn.height;
+    if (dlss != Dlss::Off && !dlss_->running()) std::cout << " (DLSS " << dlss_->status() << ')';
+    if (fsr != Fsr::Off && !fsr_->running() && !dlss_->running()) std::cout << " (FSR " << fsr_->status() << ')';
+    std::cout << '\n';
 }
 
 // Whatever is chosen, it is only used where it can be: anywhere else the usual smoothing does
 // the work, and the choice is kept for a screen or card that can.
-void Application::chooseDlss() {
+void Application::chooseUpscaler() {
     dlss_->stop();
-    dlssFrames_ = 0;
+    fsr_->stop();
+    upscaledFrames_ = 0;
     const VkExtent2D screen = swapchain_->extent();
     VkExtent2D exact{};
     if (dlssMode_ != Dlss::Off && (dlss_->modes(screen) >> dlssMode_ & 1u)) {
         const auto drawn = dlss_->renderExtent(dlssMode_, screen);
         if (drawn && dlss_->start(*commands_, dlssMode_, *drawn, screen)) exact = *drawn;
+    }
+    if (!dlss_->running()) {
+        const auto drawn = fsr_->renderExtent(fsrMode_, screen);
+        if (drawn && fsr_->start(*commands_, *drawn, screen)) exact = *drawn;
     }
     swapchain_->setRenderExtent(exact);
 }
@@ -4217,6 +4286,7 @@ void Application::recreateRenderTargets() {
     taaBlendPass_->updateSourceDescriptor(hdrTarget_->imageView(), hdrTarget_->sampler(),
                                           velocityTarget_->imageView(), velocityTarget_->sampler());
     tonemapPass_->updateVelocityDescriptor(velocityTarget_->imageView(), velocityTarget_->sampler());
+    fsr_->setInputs(hdrTarget_->imageView(), velocityTarget_->imageView(), swapchain_->depthImageView());
     bloomPass_->recreate(swapchain_->extent());
     tonemapPass_->updateGlowDescriptor(bloomPass_->imageView(), bloomPass_->sampler());
     for (size_t i = 0; i < CommandContext::kFramesInFlight; ++i) {
@@ -4226,7 +4296,7 @@ void Application::recreateRenderTargets() {
                                             foliageHistoryBuffer_->imageView(readSlot),
                                             foliageHistoryBuffer_->sampler());
         // Same read/write slot pairing as at startup -- see initialize().
-        const VkImageView smoothed = dlss_->running() ? dlss_->output() : taaHistory_->imageView(i);
+        const VkImageView smoothed = dlss_->running() ? dlss_->output() : fsr_->running() ? fsr_->output() : taaHistory_->imageView(i);
         taaBlendPass_->updateHistoryDescriptor(i, taaHistory_->imageView(readSlot),
                                                taaHistory_->sampler());
         tonemapPass_->updateSourceDescriptor(i, smoothed, taaHistory_->sampler());
@@ -4656,7 +4726,7 @@ void Application::updateProjectilesAndCollisions(float deltaTime) {
 }
 
 void Application::drawFrame() {
-    if (std::exchange(dlssFailed_, false)) setDlss(dlssMode_);  // now unavailable, so this turns it off
+    if (std::exchange(dlssFailed_, false)) setUpscaling(dlssMode_, fsrMode_);  // now unavailable, so this turns it off
     auto& frame = commands_->frame(currentFrame_);
 
     auto phaseStart = FrameProfiler::Clock::now();
@@ -4755,8 +4825,8 @@ void Application::drawFrame() {
     // them when renderScale_ < 1.
     const VkExtent2D sceneExtent = swapchain_->renderExtent();
     // Without TAA nothing averages the offsets out, so the picture would shake.
-    const bool dlss = dlss_->running();
-    const glm::vec2 jitter = dlss          ? haltonJitter(dlssFrames_, Dlss::jitterPhases(sceneExtent, swapchain_->extent())) - glm::vec2(0.5f)
+    const bool upscaled = dlss_->running() || fsr_->running();
+    const glm::vec2 jitter = upscaled      ? haltonJitter(upscaledFrames_, Dlss::jitterPhases(sceneExtent, swapchain_->extent())) - glm::vec2(0.5f)
                              : taaEnabled_ ? haltonJitter(frameCounter_) - glm::vec2(0.5f)
                                            : glm::vec2(0.0f);
     const glm::vec2 jitterNDC = jitter * glm::vec2(2.0f / sceneExtent.width, 2.0f / sceneExtent.height);
@@ -4770,12 +4840,12 @@ void Application::drawFrame() {
     // scrambled, unrelated history-texture pixels there. Self-reproject
     // (this frame onto itself) instead, which is always valid and just
     // reads the neutral 1.0 the history buffer was cleared to.
-    // A jump to somewhere else, which DLSS has to be told of or it blends the two views.
+    // A jump to somewhere else, which an upscaler has to be told of or it blends the two views.
     bool viewCut = firstFrame_ || taaHistoryPrimedFrames_ == 0;
-    if (dlss) {
+    if (upscaled) {
         const glm::vec3 ahead = -glm::vec3(ubo.view[0][2], ubo.view[1][2], ubo.view[2][2]);
-        viewCut |= glm::distance(camera_.position(), prevCameraPos_) > 6.0f || glm::dot(ahead, dlssAhead_) < 0.8f;
-        dlssAhead_ = ahead;
+        viewCut |= glm::distance(camera_.position(), prevCameraPos_) > 6.0f || glm::dot(ahead, upscaledAhead_) < 0.8f;
+        upscaledAhead_ = ahead;
     }
     if (firstFrame_) {
         prevViewProj_ = unjitteredProj * ubo.view;
@@ -4785,8 +4855,8 @@ void Application::drawFrame() {
     }
     ubo.prevViewProj = prevViewProj_;
     ubo.viewProjUnjittered = unjitteredProj * ubo.view;
-    // w: textures are read more finely when DLSS will put the detail together; 0 otherwise.
-    ubo.prevCameraPos = glm::vec4(prevCameraPos_, dlss ? std::exp2(Dlss::textureBias(sceneExtent, swapchain_->extent())) - 1.0f : 0.0f);
+    // w: textures are read more finely when an upscaler will put the detail together; 0 otherwise.
+    ubo.prevCameraPos = glm::vec4(prevCameraPos_, upscaled ? std::exp2(Dlss::textureBias(sceneExtent, swapchain_->extent())) - 1.0f : 0.0f);
     // Unlike prevViewProj/prevCameraPos, no first-frame self-reprojection
     // case here -- Tank's own snapshot is already taken before the first
     // update() call's initial ground/suspension settling, so frame 1 can
@@ -5426,7 +5496,7 @@ void Application::drawFrame() {
     // sampling this slot's history images (write-after-read), and the
     // previous frame's depth writes (write-after-write).
     const VkPipelineStageFlags2 sceneReaders =
-        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | (dlss ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_2_NONE);
+        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | (upscaled ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_2_NONE);
     std::vector<VkImageMemoryBarrier2> toAttachments = {
         imageBarrier(hdrTarget_->image(), VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
                      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, sceneReaders,
@@ -6314,7 +6384,7 @@ void Application::drawFrame() {
     };
     VkDependencyInfo betweenScenesDepInfo{};
     betweenScenesDepInfo.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-    betweenScenesDepInfo.imageMemoryBarrierCount = dlss ? 5 : 6;  // the last is for the pass DLSS replaces
+    betweenScenesDepInfo.imageMemoryBarrierCount = upscaled ? 5 : 6;  // the last is for the pass an upscaler replaces
     betweenScenesDepInfo.pImageMemoryBarriers = betweenScenesBarriers;
     vkCmdPipelineBarrier2(frame.commandBuffer, &betweenScenesDepInfo);
 
@@ -6325,34 +6395,39 @@ void Application::drawFrame() {
     // firstFrame_'s single-frame case elsewhere).
     taaHistoryPrimedFrames_ = std::min(taaHistoryPrimedFrames_ + 1, 2u);
     bool taaHistoryValid = taaHistoryPrimedFrames_ >= 2;
-    if (dlss) {
+    if (upscaled) {
         // Its place, and the same input. The depth is finished with for this frame.
-        VkImageMemoryBarrier2 toDlss = imageBarrier(
+        VkImageMemoryBarrier2 toUpscaler = imageBarrier(
             swapchain_->depthImage(), VK_IMAGE_ASPECT_DEPTH_BIT,
             drawParticles ? VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
             VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
             VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
             VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-        VkDependencyInfo toDlssInfo{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-        toDlssInfo.imageMemoryBarrierCount = 1;
-        toDlssInfo.pImageMemoryBarriers = &toDlss;
-        vkCmdPipelineBarrier2(frame.commandBuffer, &toDlssInfo);
-        Dlss::Input in{};
-        in.colour = hdrTarget_->image();
-        in.colourView = hdrTarget_->imageView();
-        in.colourFormat = hdrTarget_->format();
-        in.motion = velocityTarget_->image();
-        in.motionView = velocityTarget_->imageView();
-        in.motionFormat = velocityTarget_->format();
-        in.depth = swapchain_->depthImage();
-        in.depthView = swapchain_->depthImageView();
-        in.depthFormat = swapchain_->depthFormat();
-        in.jitter = {-jitter.x, jitter.y};
-        in.reset = viewCut;
-        in.milliseconds = static_cast<float>(performanceSample_.ms[FrameProfiler::Frame]);
-        // If it ever fails, this frame is lost and the next is drawn without it.
-        dlssFailed_ = !dlss_->evaluate(frame.commandBuffer, in);
-        ++dlssFrames_;
+        VkDependencyInfo toUpscalerInfo{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        toUpscalerInfo.imageMemoryBarrierCount = 1;
+        toUpscalerInfo.pImageMemoryBarriers = &toUpscaler;
+        vkCmdPipelineBarrier2(frame.commandBuffer, &toUpscalerInfo);
+        const float milliseconds = static_cast<float>(performanceSample_.ms[FrameProfiler::Frame]);
+        const glm::vec2 shift(-jitter.x, jitter.y);
+        if (fsr_->running()) fsr_->evaluate(frame.commandBuffer, {shift, unjitteredProj, viewCut, milliseconds});
+        else {
+            Dlss::Input in{};
+            in.colour = hdrTarget_->image();
+            in.colourView = hdrTarget_->imageView();
+            in.colourFormat = hdrTarget_->format();
+            in.motion = velocityTarget_->image();
+            in.motionView = velocityTarget_->imageView();
+            in.motionFormat = velocityTarget_->format();
+            in.depth = swapchain_->depthImage();
+            in.depthView = swapchain_->depthImageView();
+            in.depthFormat = swapchain_->depthFormat();
+            in.jitter = shift;
+            in.reset = viewCut;
+            in.milliseconds = milliseconds;
+            // If it ever fails, this frame is lost and the next is drawn without it.
+            dlssFailed_ = !dlss_->evaluate(frame.commandBuffer, in);
+        }
+        ++upscaledFrames_;
     } else {
         // No descriptor updates here: which history slot this frame reads is
         // baked into its own per-frame-in-flight descriptor set at startup/

@@ -200,6 +200,7 @@ add_executable(tanks
     src/render/GroundLightPass.cpp
     src/render/TaaBlendPass.cpp
     src/render/Dlss.cpp
+    src/render/Fsr.cpp
     src/render/Backdrop.cpp
     src/render/Texture.cpp
     src/render/SingleTimeCommands.cpp
@@ -289,6 +290,7 @@ install(TARGETS tanks RUNTIME DESTINATION .)
 install(DIRECTORY shaders/ DESTINATION shaders FILES_MATCHING PATTERN "*.spv")
 install(DIRECTORY assets/ DESTINATION assets)
 install(FILES LICENSE.md DESTINATION .)
+install(FILES third_party/fsr3/LICENSE.txt DESTINATION licenses RENAME amd-fsr.txt)
 # The libraries built into the program ask for their licences to go with it.
 foreach(LIBRARY assimp glfw3 glm jhasse-poly2tri kubazip miniaudio minizip polyclipping pugixml rapidjson stb utfcpp zlib)
     install(FILES "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/${LIBRARY}/copyright"

@@ -28,7 +28,11 @@ int main() {
         opposite.antiAliasing = false;
         opposite.glow = false;
         opposite.dlss = 4;
+        opposite.fsr = 5;
         opposite.sound = false;
+        opposite.masterVolume = 70;
+        opposite.engineVolume = 0;
+        opposite.effectsVolume = 40;
 
         // Every row comes back, from either set of defaults.
         for (const Graphics& wanted : {Graphics{}, opposite}) {
@@ -39,7 +43,9 @@ int main() {
                         g.rayQuality == wanted.rayQuality && std::abs(g.renderScale - wanted.renderScale) < 1e-4f &&
                         g.ambientOcclusion == wanted.ambientOcclusion && g.fullTreeDetail == wanted.fullTreeDetail &&
                         g.reflections == wanted.reflections && g.antiAliasing == wanted.antiAliasing &&
-                        g.glow == wanted.glow && g.dlss == wanted.dlss && g.sound == wanted.sound, "Every setting survives being saved");
+                        g.glow == wanted.glow && g.dlss == wanted.dlss && g.fsr == wanted.fsr && g.sound == wanted.sound &&
+                        g.masterVolume == wanted.masterVolume && g.engineVolume == wanted.engineVolume &&
+                        g.effectsVolume == wanted.effectsVolume, "Every setting survives being saved");
             }
         }
 

@@ -14,6 +14,7 @@ std::span<const Library> libraries() {
         {"ASSIMP", "LOADING MODELS", "BSD"},
         {"MINIAUDIO", "SOUND", "PUBLIC DOMAIN"},
         {"STB", "PICTURES", "MIT"},
+        {"AMD FSR 3.1", "LARGER PICTURES FROM FEWER PIXELS", "MIT"},
         {"ZLIB, MINIZIP, KUBA ZIP", "USED BY ASSIMP", "ZLIB AND MIT"},
         {"PUGIXML, RAPIDJSON", "USED BY ASSIMP", "MIT"},
         {"POLY2TRI, CLIPPER, UTF8-CPP", "USED BY ASSIMP", "BSD AND BOOST"},

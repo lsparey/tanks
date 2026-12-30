@@ -45,7 +45,7 @@ std::optional<Application::ScreenshotRequest> parseScreenshotRequest(int argc, c
 int main(int argc, char** argv) {
     try {
         bool profile = false;
-        std::optional<int> treeShadowMode, rayQuality, bouncedLight, dlss;
+        std::optional<int> treeShadowMode, rayQuality, bouncedLight, dlss, fsr;
         std::optional<float> renderScale;
         bool shadowPreview = false, freezeWind = false, drivePreview = false;
         std::optional<TankDirt> tankDirt;
@@ -127,6 +127,23 @@ int main(int argc, char** argv) {
                 const char* wanted = ++i < argc ? argv[i] : "";
                 for (int mode = 0; mode < Dlss::ModeCount; ++mode) if (std::strcmp(wanted, kModes[mode]) == 0) dlss = mode;
                 if (!dlss) throw std::runtime_error("--dlss requires off, auto, quality, balanced, performance, ultra-performance or dlaa");
+                continue;
+            }
+            if (std::strcmp(argv[i], "--fsr") == 0) {
+                constexpr const char* kModes[] = {"off", "quality", "balanced", "performance", "ultra-performance", "native"};
+                const char* wanted = ++i < argc ? argv[i] : "";
+                for (int mode = 0; mode < Fsr::ModeCount; ++mode) if (std::strcmp(wanted, kModes[mode]) == 0) fsr = mode;
+                if (!fsr) throw std::runtime_error("--fsr requires off, quality, balanced, performance, ultra-performance or native");
+                continue;
+            }
+            // Turns round one thing FSR is told, for finding faults.
+            if (std::strcmp(argv[i], "--fsr-try") == 0) {
+                const std::string what = ++i < argc ? argv[i] : "";
+                if (what == "jitter-x") Fsr::trial.jitterSign.x = -1.0f;
+                else if (what == "jitter-y") Fsr::trial.jitterSign.y = -1.0f;
+                else if (what == "motion-x") Fsr::trial.motionSign.x = -1.0f;
+                else if (what == "motion-y") Fsr::trial.motionSign.y = -1.0f;
+                else throw std::runtime_error("--fsr-try requires jitter-x, jitter-y, motion-x or motion-y");
                 continue;
             }
             // For finding out, on a card that can, which way round DLSS wants what it is told.
@@ -247,6 +264,8 @@ int main(int argc, char** argv) {
         if (rayQuality) graphics.rayQuality = *rayQuality;
         if (renderScale) graphics.renderScale = *renderScale;
         if (dlss) graphics.dlss = *dlss;
+        if (fsr) graphics.fsr = *fsr;
+        if (fsr && *fsr != Fsr::Off && !dlss) graphics.dlss = Dlss::Off;
         if (treeLodMode) graphics.fullTreeDetail = *treeLodMode == Application::TreeLodMode::Full;
         // Someone playing a released copy gets the whole screen unless they chose otherwise.
         // Working on the game wants a window every time.

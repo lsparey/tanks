@@ -17,10 +17,11 @@
 // through layout()'s hit rectangles and applies the results (toggling
 // renderer options, quitting) itself.
 namespace PauseMenu {
-enum class Page { Root, Controls, Graphics, Help, Credits };
+enum class Page { Root, Controls, Graphics, Sound, Help, Credits };
 
 // One row of the Graphics page; the order here is the order drawn.
-enum class GraphicsRow { Display, Dlss, Resolution, Shadows, TreeShadows, BouncedLight, RayQuality, AmbientOcclusion, TreeDetail, Reflections, AntiAliasing, Glow, Sound, Count };
+enum class GraphicsRow { Display, Dlss, Fsr, Resolution, Shadows, TreeShadows, BouncedLight, RayQuality, AmbientOcclusion, TreeDetail, Reflections, AntiAliasing, Glow, Count };
+enum class SoundRow { On, Master, Engine, Effects, Count };
 struct Graphics {
     bool fullScreen = false;
     bool shadows = true;
@@ -34,16 +35,24 @@ struct Graphics {
     bool antiAliasing = true;
     int dlss = 0;            // Dlss::Mode; stands in for renderScale and antiAliasing
     uint32_t dlssModes = 0;  // bit n: mode n can be used here. Not a choice, and not saved
+    int fsr = 0;             // Fsr::Mode, likewise. Only one of the two is on at a time
+    uint32_t fsrModes = 0;
     bool glow = true;
     bool sound = true;
+    int masterVolume = 100, engineVolume = 100, effectsVolume = 100;  // percent, in steps of kVolumeStep
 };
+
+inline constexpr int kVolumeStep = 10;
+// Which setting a row of the Sound page is; none for the switch.
+int Graphics::*volumeOf(SoundRow row);
 
 // In the menu's order, which is Dlss::Mode's.
 const char* dlssName(int mode);
+const char* fsrName(int mode);  // and Fsr::Mode's
 
 // Item ids reported by layout(). Graphics rows are ItemGraphicsRow +
-// int(GraphicsRow).
-enum Item : int { ItemControls, ItemGraphics, ItemHelp, ItemCredits, ItemNewGame, ItemQuit, ItemBack, ItemLicences, ItemGraphicsRow };
+// int(GraphicsRow), and Sound rows likewise.
+enum Item : int { ItemControls, ItemGraphics, ItemSound, ItemHelp, ItemCredits, ItemNewGame, ItemQuit, ItemBack, ItemLicences, ItemGraphicsRow, ItemSoundRow = ItemGraphicsRow + int(GraphicsRow::Count) };
 
 struct State {
     Page page = Page::Root;
@@ -70,5 +79,7 @@ std::span<const ControlLine> controlLines(InputDevice device);
 // The current page's buttons in logical pixels (HudStyle::canvasScale) in
 // keyboard-focus order; empty on pages with nothing to activate.
 std::vector<Button> layout(glm::vec2 viewportPixels, const State& state);
+// The volume a click at x sets on a Sound page row's bar, in the same logical pixels.
+int volumeAt(const Rect& row, float x);
 void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& state);
 }

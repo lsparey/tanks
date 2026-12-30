@@ -262,6 +262,15 @@ out\windows\tanks.exe
 gathers the program, compiled shaders and models. The game uses the files beside it
 when they are there, and the source tree otherwise.
 
+### AMD FSR
+
+FSR 3.1 draws fewer pixels and makes a full-size picture of them, on any make of card. It is AMD's,
+open source, and in every build: `third_party/fsr3` holds their shaders and `Fsr.cpp` runs them. The
+AMD FSR row on the Graphics page takes the place of RENDER RESOLUTION and ANTI-ALIASING while it is on.
+`--fsr off|quality|balanced|performance|ultra-performance|native` sets it for one run and `--measure`
+times it. `--fsr-try jitter-x`, `jitter-y`, `motion-x` and `motion-y` each turn one thing round, for
+finding out why a picture shakes or smears.
+
 ### With NVIDIA DLSS
 
 DLSS draws fewer pixels and makes a full-size picture of them, on GeForce RTX cards. It is NVIDIA's
@@ -301,7 +310,7 @@ the swapchain and dependent render targets are recreated automatically.
 
 ### Settings
 
-Graphics and sound are set on the pause menu's Graphics page (`Esc`), and only there, apart
+Graphics and sound are set on the pause menu's Graphics and Sound pages (`Esc`), and only there, apart
 from `Alt`+`Enter`. Choices are remembered between runs in a small text file:
 `%LOCALAPPDATA%\Tanks\settings.txt` on Windows and `~/.config/tanks/settings.txt` on Linux.
 Delete it to go back to the defaults. A build folder's game keeps its own
@@ -577,7 +586,9 @@ Click the landform to cycle it; click the seed to replace it, or use
 quits. Invalid seeds disable Start Game.
 See the [menu preview](docs/archive/terrain-menu.png).
 
-Sound is on unless **SOUND** on the pause menu's Graphics page is switched off: a two-layer engine sound modelled on the Challenger 2's CV12 diesel, the 120 mm
+Sound is on unless **SOUND** on the pause menu's Sound page is switched off. That page also sets how loud everything is, and
+the engines and all else apart. There is an engine modelled on the Challenger 2's CV12 diesel (its firing
+and its turbo), the 120 mm
 gun, shells bursting in earth, on trees and boulders or on armour, splashes, crates
 breaking, and power-ups being stowed. In a match the opponent's engine is heard too.
 Sounds come from their own side, and with distance grow quieter, duller and, for all

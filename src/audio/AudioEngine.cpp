@@ -449,6 +449,8 @@ void AudioEngine::mix(float* output, uint32_t frameCount) {
                                 loop.pitch.load(std::memory_order_relaxed)};
         }
 
+    const float master = level(kMaster), engineLevel = level(kEngine), effects = level(kEffects);
+
     std::lock_guard<std::mutex> lock(voiceMutex_);
     for (uint32_t frame = 0; frame < frameCount; ++frame) {
         float sample = 0.0f;
@@ -470,7 +472,7 @@ void AudioEngine::mix(float* output, uint32_t frameCount) {
                 loop.cursor -= static_cast<double>(length);
         }
 
-        float left = sample, right = sample;
+        float left = 0.0f, right = 0.0f;
         for (Voice& voice : voices_) {
             if (!voice.active) continue;
             if (voice.wait > 0) { --voice.wait; continue; }
@@ -486,8 +488,9 @@ void AudioEngine::mix(float* output, uint32_t frameCount) {
 
         // Soft limiter: simultaneous explosions sum past [-1, 1]; tanh
         // rounds that off instead of hard-clipping.
-        output[frame * 2] = std::tanh(left * 0.9f);
-        output[frame * 2 + 1] = std::tanh(right * 0.9f);
+        // The volume comes after it, so that quieter is only quieter.
+        output[frame * 2] = master * std::tanh((left * effects + sample * engineLevel) * 0.9f);
+        output[frame * 2 + 1] = master * std::tanh((right * effects + sample * engineLevel) * 0.9f);
     }
 }
 
@@ -539,6 +542,12 @@ void AudioEngine::setEnabled(bool enabled) {
         }
         enabled_ = false;
     }
+}
+
+void AudioEngine::setVolume(Volume which, float volume) {
+    // Squared, since loudness is heard in proportions: half way sounds about half as loud.
+    volume = std::clamp(volume, 0.0f, 1.0f);
+    volumes_[which].store(volume * volume, std::memory_order_relaxed);
 }
 
 void AudioEngine::updateEngineSound(Engine which, bool running, float intensity, float listenerDistance, float deltaTime) {

@@ -47,6 +47,29 @@ function(compile_shaders TARGET_NAME)
         endif()
     endforeach()
 
+    # AMD's FSR, set up for this game: light rather than colours on a screen, depth that grows with
+    # distance, motion at the drawn size, and none of its own sharpening.
+    set(FSR "${CMAKE_SOURCE_DIR}/third_party/fsr3")
+    file(GLOB_RECURSE FSR_INCLUDES CONFIGURE_DEPENDS "${FSR}/*.h")
+    set(FSR_OPTIONS -DFFX_GPU=1 -DFFX_GLSL=1 -DFFX_SPD_NO_WAVE_OPERATIONS=1)
+    foreach(OPTION HDR_COLOR_INPUT=1 LOW_RESOLUTION_MOTION_VECTORS=1 JITTERED_MOTION_VECTORS=0 INVERTED_DEPTH=0 APPLY_SHARPENING=0
+                   UPSAMPLE_USE_LANCZOS_TYPE=2 REPROJECT_USE_LANCZOS_TYPE=0 UPSAMPLE_SAMPLERS_USE_DATA_HALF=0
+                   ACCUMULATE_SAMPLERS_USE_DATA_HALF=0 REPROJECT_SAMPLERS_USE_DATA_HALF=0 POSTPROCESSLOCKSTATUS_SAMPLERS_USE_DATA_HALF=0)
+        list(APPEND FSR_OPTIONS -DFFX_FSR3UPSCALER_OPTION_${OPTION})
+    endforeach()
+    foreach(PASS prepare_inputs luma_pyramid shading_change_pyramid shading_change prepare_reactivity luma_instability accumulate)
+        set(FSR_OUTPUT "${CMAKE_SOURCE_DIR}/shaders/fsr_${PASS}.comp.spv")
+        set(FSR_INPUT "${FSR}/ffx_fsr3upscaler_${PASS}_pass.glsl")
+        add_custom_command(
+            OUTPUT ${FSR_OUTPUT}
+            COMMAND ${GLSLC_EXECUTABLE} -fshader-stage=compute --target-env=vulkan1.3 -O ${FSR_OPTIONS} -I${FSR} -I${FSR}/fsr3upscaler ${FSR_INPUT} -o ${FSR_OUTPUT}
+            DEPENDS ${FSR_INPUT} ${FSR_INCLUDES}
+            COMMENT "Compiling FSR's ${PASS}"
+            VERBATIM
+        )
+        list(APPEND SHADER_OUTPUTS ${FSR_OUTPUT})
+    endforeach()
+
     add_custom_target(${TARGET_NAME}_shaders DEPENDS ${SHADER_OUTPUTS})
     add_dependencies(${TARGET_NAME} ${TARGET_NAME}_shaders)
 endfunction()

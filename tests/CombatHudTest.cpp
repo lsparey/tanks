@@ -365,7 +365,7 @@ int main() {
     // Pause menu: every page draws complete, finite, in-viewport geometry at
     // the smallest and an oversized viewport, its hit rectangles stay inside
     // the logical canvas, and every button is reachable by focus index.
-    for (auto page : {PauseMenu::Page::Root,PauseMenu::Page::Controls,PauseMenu::Page::Graphics,PauseMenu::Page::Help,PauseMenu::Page::Credits}) {
+    for (auto page : {PauseMenu::Page::Root,PauseMenu::Page::Controls,PauseMenu::Page::Graphics,PauseMenu::Page::Sound,PauseMenu::Page::Help,PauseMenu::Page::Credits}) {
         for (int variant=0;variant<6;++variant) {
             const bool match=variant%2;
             PauseMenu::State menu;
@@ -374,6 +374,7 @@ int main() {
             menu.matchActive=match;
             menu.about={"v12.34.56-123-gabcdef0",!match};
             if (!match) menu.graphics.dlssModes=0x7e;
+            menu.graphics.fsrModes=0x3e;
             for (auto extent : {glm::vec2(640,480),glm::vec2(1280,720),glm::vec2(3440,1440),glm::vec2(3840,2160),glm::vec2(720,1280)}) {
                 auto buttons=PauseMenu::layout(extent,menu);
                 require(!buttons.empty(),"Every pause menu page has something to activate");
@@ -411,6 +412,11 @@ int main() {
         require(has(menu,Row::Dlss) && !has(menu,Row::Resolution) && !has(menu,Row::AntiAliasing),"DLSS replaces what it does itself");
         menu.graphics.dlss=0;
         require(has(menu,Row::Dlss) && has(menu,Row::Resolution) && has(menu,Row::AntiAliasing),"and gives it back when off");
+        menu.graphics.dlssModes=0;
+        menu.graphics.fsr=1;
+        require(!has(menu,Row::Fsr) && has(menu,Row::Resolution),"FSR is not offered where it cannot be used");
+        menu.graphics.fsrModes=0x3e;
+        require(has(menu,Row::Fsr) && !has(menu,Row::Resolution) && !has(menu,Row::AntiAliasing),"FSR replaces the same two");
     }
     for (auto extent : {glm::vec2(640,480),glm::vec2(1280,720),glm::vec2(3840,2160),glm::vec2(720,1280)})
         for (bool dlss : {false,true}) {
@@ -420,6 +426,21 @@ int main() {
             for (auto& v : hud.vertices())
                 require(std::abs(v.position.x)<=1.001f && std::abs(v.position.y)<=1.001f,"The splash screen stays in the window");
         }
+    // A click on a volume's bar means what is drawn there, all the way to both ends.
+    {
+        PauseMenu::State menu;
+        menu.page=PauseMenu::Page::Sound;
+        const auto buttons=PauseMenu::layout({1920,1080},menu);
+        require(buttons.size()==size_t(PauseMenu::SoundRow::Count)+1,"The sound page has a row for each setting");
+        const auto& row=buttons[1].rect;
+        int before=0;
+        for (float x=row.x;x<=row.x+row.w;x+=1) {
+            const int volume=PauseMenu::volumeAt(row,x);
+            require(volume>=before && volume<=100 && volume%PauseMenu::kVolumeStep==0,"Further right is louder");
+            before=volume;
+        }
+        require(PauseMenu::volumeAt(row,row.x)==0 && before==100,"A volume can be turned right down and right up");
+    }
     require(PauseMenu::layout({0,0},PauseMenu::State{}).empty(),"Minimized viewport has no pause menu buttons");
 
     // The menu is drawn over the display into the same buffer, with every panel open.
@@ -434,7 +455,7 @@ int main() {
         full.turnLabel="OPPONENT'S TURN";
         full.matchOverText="OPPONENT WINS";
         full.items=everyItem;
-        for (auto page : {PauseMenu::Page::Root,PauseMenu::Page::Controls,PauseMenu::Page::Graphics,PauseMenu::Page::Help,PauseMenu::Page::Credits}) {
+        for (auto page : {PauseMenu::Page::Root,PauseMenu::Page::Controls,PauseMenu::Page::Graphics,PauseMenu::Page::Sound,PauseMenu::Page::Help,PauseMenu::Page::Credits}) {
             PauseMenu::State menu;
             menu.page=page;
             hud.begin();
