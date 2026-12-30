@@ -451,7 +451,7 @@ int main() {
         for (int focus=0;focus<TerrainMenuScreen::ItemCount;++focus) {
             const bool odd=focus%2;
             hud.begin();
-            TerrainMenuScreen::draw(hud,extent,{odd,TerrainMenuScreen::ItemFreeroam+focus%3,focus%6,focus%3,odd ? "4294967295" : "",true,odd,focus,focus,InputDevice(focus%3)});
+            TerrainMenuScreen::draw(hud,extent,{odd,TerrainMenuScreen::ItemFreeroam+focus%3,focus%6,focus%3,odd ? "4294967295" : "",true,odd,focus,focus,InputDevice(focus%3),focus%4});
             require(hud.missingGlyphs()==0,"The start menu uses only letters that exist");
             for (auto& v : hud.vertices())
                 require(std::abs(v.position.x)<=1.001f && std::abs(v.position.y)<=1.001f,"Start menu stays in viewport");

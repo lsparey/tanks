@@ -164,8 +164,14 @@ vec3 skyGradient(vec3 dir) {
     // the horizon: gameplay cameras mostly see sky at 10-40 degrees
     // elevation, and with the slower curve that band stayed a pale wash
     // instead of the clearly blue sky of the sunny-day reference.
-    return mix(frame.skyHorizon.rgb, frame.skyZenith.rgb,
-               pow(clamp(dir.y, 0.0, 1.0), 0.42));
+    vec3 sky = mix(frame.skyHorizon.rgb, frame.skyZenith.rgb,
+                   pow(clamp(dir.y, 0.0, 1.0), 0.42));
+    // A low sun warms its own side of the sky, most of all near the ground.
+    if (frame.lightDir.w > 0.0) {
+        float near = 0.5 - 0.5 * dot(dir, frame.lightDir.xyz);
+        sky = mix(sky, frame.sunColor.rgb * frame.sunColor.rgb * 0.85, frame.lightDir.w * near * near * near * (1.0 - clamp(dir.y, 0.0, 1.0)));
+    }
+    return sky;
 }
 
 // Directional ambient fill sourced from the same sky gradient the visible
@@ -403,8 +409,7 @@ vec3 environmentLight(vec3 dir, float roughness) {
     vec2 uv = dir.xz / max(dir.y, 0.08) * frame.atmosphere.z - frame.windTime.x * kCloudDrift;
     float density = textureLod(environmentClouds, uv, 1.0 + 5.0 * roughness).a;
     float soft = 0.15 * roughness;
-    const float kMeanCover = 0.20;  // of CloudTextureGenerator at this threshold
-    float cover = mix(smoothstep(frame.cloudColor.w - soft, frame.cloudColor.w + 0.19 + soft, density), kMeanCover, blur) *
+    float cover = mix(smoothstep(frame.cloudColor.w - soft, frame.cloudColor.w + 0.19 + soft, density), frame.skyHorizon.w, blur) *
                   smoothstep(0.08 - blur * 0.4, 0.18 + blur * 0.4, dir.y);
     // Part way to grey, as skyAmbientTint is, or bare steel turns navy blue.
     sky = mix(vec3(dot(sky, vec3(0.299, 0.587, 0.114))) * vec3(1.06, 1.0, 0.94), sky, 0.6);
@@ -506,19 +511,9 @@ const int kShadowSamples = 3;
 // along each shadow boundary), so spending more rays there barely affects
 // overall cost while cleaning up exactly the noisy region.
 const int kShadowEdgeExtraSamples = 5;
-// Angular radius of the sun disc the shadow rays sample, in radians. The
-// real sun subtends about 0.0093 rad across, i.e. a 0.00465 radius, so the
-// old 0.05 was over ten times life size: a tree crown 12m up cast a metre-
-// wide penumbra where the reference photographs show under 15cm, which is
-// why canopy shadows read as soft grey smudges rather than the dappled,
-// clearly-edged shapes in those photos. Now close to life size: with the
-// real LOD1 leaf mesh as the canopy occluder (Application's
-// treeLeafShadowBLAS_) and the spatial history blur below removed, a
-// near-physical cone is what makes the dappling through a crown resolve as
-// individual leaf-sized patches of light rather than a soft wash --
-// matched side by side against the PCSS cascades at 0.006, where the two
-// are hard to tell apart (see out/rt-compare/filter-zoom.png, 20 Sep).
-const float kConeAngle = 0.006;
+// The angular radius of the sun disc the shadow rays sample is frame.atmosphere.w (see
+// Weather), as it is for the shadow maps. On a clear day it is close to life size:
+// the real sun subtends about 0.0093 rad across.
 // Foliage's own cone stays wider than the solid one -- a crown really is a
 // fuzzy, many-gapped occluder, so its penumbra is genuinely broader than the
 // sun's disc alone would give -- but 0.16 (9 degrees) was smearing a whole
@@ -555,7 +550,7 @@ vec2 traceSoftShadow(vec3 origin, vec3 lightDir, float tMax, float noiseSeed,
         float u1 = fract(noiseSeed + float(i) * 0.6180339887);
         float u2 = fract(noiseSeed * 1.618 + float(i) * 0.3819660113);
         float angle = u1 * 6.2831853;
-        float radius = kConeAngle * sqrt(u2);
+        float radius = frame.atmosphere.w * sqrt(u2);
         vec3 direction = normalize(lightDir + radius * (cos(angle) * t + sin(angle) * b));
         sum += traceShadow(origin, direction, tMax, frame.treeShadowParams.x > .5 ? 0x01u : 0x07u);
     }
@@ -566,7 +561,7 @@ vec2 traceSoftShadow(vec3 origin, vec3 lightDir, float tMax, float noiseSeed,
             float u1 = fract(noiseSeed + float(i) * 0.6180339887);
             float u2 = fract(noiseSeed * 1.618 + float(i) * 0.3819660113);
             float angle = u1 * 6.2831853;
-            float radius = kConeAngle * sqrt(u2);
+            float radius = frame.atmosphere.w * sqrt(u2);
             vec3 direction = normalize(lightDir + radius * (cos(angle) * t + sin(angle) * b));
             sum += traceShadow(origin, direction, tMax, frame.treeShadowParams.x > .5 ? 0x01u : 0x07u);
         }
@@ -693,7 +688,7 @@ void solidsInReach(vec3 from, vec3 toLight, out bool sun, out bool contact) {
         vec3 to = frame.movingSolids[i].xyz - from;
         float radius = frame.movingSolids[i].w, along = dot(to, toLight), away = dot(to, to);
         // The sun is a disc, so its shadows widen with distance.
-        float wide = radius + max(along, 0.0) * kConeAngle;
+        float wide = radius + max(along, 0.0) * frame.atmosphere.w;
         sun = sun || (along > -radius && away - along * along < wide * wide);
         contact = contact || away < (radius + kAORadius) * (radius + kAORadius);
     }

@@ -114,7 +114,7 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 | ID | Item | Size | Tier | Source |
 | --- | --- | --- | --- | --- |
 | R8 | **Wheelspin.** Wheels follow the ground and the track sags and bends with them (`RunningGear`). Left: tracks that slip when the tank struggles for grip, visually only. | S | Base | carried |
-| R16 | Time of day, weather and volumetric fog. | L | High | carried |
+| R16 | **Rain**, and shafts of light in mist. Clear, evening, overcast and mist are done (`Weather`). | M | High | carried |
 
 ## Gameplay and audio
 
@@ -228,7 +228,11 @@ cost no longer lands on the others. Never give a trace its own ray query object.
   show them in life, and they cost about half a millisecond.
 - **The land beyond the map is in the ray-traced scene for reflections only** (`kReflectionMask`). Water looks as far as
   800 m for it; shadow, ambient and bounce rays must never hit it.
-- **What Luke wants next in graphics (December 2026): light, then weather** (light is done; R16 is next). The rest of the terrain and
+- **Weather is chosen before a game and does not change in it**, as the countryside's shade and `SolidReach` are made once
+  for one place of the sun. Overcast is a very wide sun overhead, not just more fill, or trees go flat. Grass stays green
+  in the evening: the warmth is in the sky round the sun (`lightDir.w`), not in the whole sky.
+- **What Luke wants next in graphics (December 2026): faster ray tracing**, on an RTX 5080 at 4K with everything on, where
+  they see about 80 FPS, including DLSS and the like (P15). Light and weather are done. The rest of the terrain and
   graphics lists matters little to them.
 - **Wheel travel is only for show** (`Tank::updateWheels`): it reads the ground and never feeds back into handling. The
   track keeps its length by giving up slack along the top. Each shoe carries its own length of belt. `running_gear_test`

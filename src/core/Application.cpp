@@ -58,8 +58,6 @@
 #include "../scene/TerrainSelection.h"
 
 namespace {
-// The direction sunlight travels. Fixed: Countryside bakes its shade from it.
-const glm::vec3 kSunlight(-0.45f, -0.55f, -0.8f);
 
 
 constexpr uint32_t kWindowWidth = 1280;
@@ -773,7 +771,7 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     surroundBLAS_ = std::make_unique<AccelerationStructure>(AccelerationStructure::buildBLAS(*context_, *commands_, *surroundMesh_));
     surroundWaterMesh_ = WaterGenerator::buildMesh(*context_, *commands_, surround.water);
     auto countrysideStart = std::chrono::steady_clock::now();
-    auto countryside = Countryside::build(surround, terrain_->worldSize() * 0.5f, builtTerrain.seed, kSunlight);
+    auto countryside = Countryside::build(surround, terrain_->worldSize() * 0.5f, builtTerrain.seed, weather().sunlight);
     countrysideMesh_ = std::make_unique<Mesh>(*context_, *commands_, countryside.mesh.vertices, countryside.mesh.indices);
     countrysideBLAS_ = std::make_unique<AccelerationStructure>(AccelerationStructure::buildBLAS(*context_, *commands_, *countrysideMesh_));
     countrysideChunks_ = std::move(countryside.chunks);
@@ -3682,7 +3680,7 @@ void Application::restartMatch() {
 }
 
 void Application::buildSolidReach() {
-    SolidReach reach(terrain_->worldSize() * 0.5f, [this](float x, float z) { return terrain_->heightAt(x, z); }, -kSunlight);
+    SolidReach reach(terrain_->worldSize() * 0.5f, [this](float x, float z) { return terrain_->heightAt(x, z); }, -weather().sunlight);
     for (size_t i = 0; i + 2 < cragTriangles_.size(); i += 3)
         reach.addTriangle(cragTriangles_[i], cragTriangles_[i + 1], cragTriangles_[i + 2]);
     cragTriangles_ = {};
@@ -4609,7 +4607,14 @@ void Application::drawFrame() {
     }
     ubo.windTime = glm::vec4(static_cast<float>(windTime_), prevWindTime_,
                              shadowsEnabled_ ? 1.0f : 0.0f, reflectionRaysEnabled_ ? 1.0f : 0.0f);
-    ubo.lightDir = glm::vec4(glm::normalize(kSunlight), 0.0f);
+    const Weather& sky = weather();
+    ubo.lightDir = glm::vec4(glm::normalize(sky.sunlight), sky.glow);
+    ubo.sunColor = sky.sunColor;
+    ubo.skyZenith = glm::vec4(sky.skyZenith, 0.0f);  // w is set below
+    ubo.skyHorizon = sky.skyHorizon;
+    ubo.ambientColor = sky.ambientColor;
+    ubo.cloudColor = sky.cloudColor;
+    ubo.atmosphere = sky.atmosphere;
     // cameraPos.w rides along as a per-frame varying seed for the shadow
     // jitter in basic.frag -- without it, the jitter is a pure function of
     // gl_FragCoord alone, so a static camera+tank gets the IDENTICAL 3

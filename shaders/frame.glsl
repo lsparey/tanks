@@ -7,7 +7,7 @@ layout(set = 0, binding = 0) uniform FrameUBO {
     mat4 view;
     mat4 proj;
     mat4 prevViewProj;
-    vec4 lightDir;   // direction the light travels, xyz
+    vec4 lightDir;   // direction the light travels, xyz; w: how far the sky round the sun takes its colour
     vec4 cameraPos;
     vec4 prevCameraPos;
     vec4 windTime;
@@ -20,7 +20,7 @@ layout(set = 0, binding = 0) uniform FrameUBO {
     vec4 dynamicLightColorIntensity[MAX_DYNAMIC_LIGHTS];
     vec4 sunColor;
     vec4 skyZenith;  // w: one-bounce indirect lighting enabled (rays mode only)
-    vec4 skyHorizon;
+    vec4 skyHorizon; // w: share of the sky that is cloud
     vec4 ambientColor;
     vec4 cloudColor;
     vec4 atmosphere;

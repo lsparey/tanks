@@ -74,6 +74,7 @@ int main(int argc, char** argv) {
         bool noMenu = false;
         std::optional<bool> fullScreen;
         std::optional<MacroTerrain::Landform> landform;
+        Weather::Kind weather = Weather::Clear;
         uint32_t terrainAttempts = 1;
         std::optional<int> terrainResolution;
         std::optional<int> refinementPasses;
@@ -166,6 +167,10 @@ int main(int argc, char** argv) {
                                     std::strcmp(argv[i], "drained-valley") != 0))
                     throw std::runtime_error("--terrain requires legacy or advanced");
                 valleyTerrain = std::strcmp(argv[i], "legacy") != 0;
+            } else if (std::strcmp(argv[i], "--weather") == 0) {
+                const auto parsed = ++i < argc ? Weather::parse(argv[i]) : std::nullopt;
+                if (!parsed) throw std::runtime_error("--weather requires clear, evening, overcast or mist");
+                weather = *parsed;
             } else if (std::strcmp(argv[i], "--landform") == 0) {
                 if (++i >= argc) throw std::runtime_error("--landform requires a name");
                 landform = MacroTerrain::parseLandform(argv[i]);
@@ -249,6 +254,7 @@ int main(int argc, char** argv) {
             setup.landform = landform.value_or(setup.landform);
             setup.terrainResolution = terrainResolution.value_or(setup.terrainResolution);
             setup.refinementPasses = *refinementPasses;
+            setup.weather = weather;
             setup.match = matchEnabled;
             setup.twoPlayer = twoPlayer;
             setup.difficulty = aiDifficulty;

@@ -33,7 +33,7 @@ bool Application::selectTerrain(GameSetup& setup) {
     int selected = setup.valleyTerrain ? ItemAdvanced : ItemOriginal, focus = ItemStart;
     int form = int(std::find(std::begin(forms), std::end(forms), setup.landform) - std::begin(forms)) % 6;
     int game = !setup.match ? ItemFreeroam : setup.twoPlayer ? ItemTwoPlayer : ItemMatch;
-    int difficultySelected = 1;
+    int difficultySelected = 1, weather = setup.weather;
     for (int i = 0; i < 3; ++i) if (std::string_view(difficulties[i].name) == setup.difficulty.name) difficultySelected = i;
     std::string seed = std::to_string(worldSeed_);
     bool selectSeed = false;
@@ -100,6 +100,7 @@ bool Application::selectTerrain(GameSetup& setup) {
         if (activated == ItemOriginal || activated == ItemAdvanced) selected = activated;
         if (activated == ItemLandform && selected != 0) form = (form + 1) % 6;
         if (activated == ItemRandom) { seed = std::to_string(std::random_device{}()); selectSeed = false; }
+        if (activated >= ItemClear && activated <= ItemMist) weather = activated - ItemClear;
         if (activated >= ItemFreeroam && activated <= ItemTwoPlayer) game = activated;
         if (activated >= ItemEasy && activated <= ItemHard && game == ItemMatch) difficultySelected = activated - ItemEasy;
         if (focus == ItemSeed) {
@@ -133,6 +134,7 @@ bool Application::selectTerrain(GameSetup& setup) {
             setup.refinementPasses = modes[selected].passes;
             setup.landform = forms[form];
             setup.seed = worldSeed_ = parsedSeed;
+            setup.weather = Weather::Kind(weather);
             setup.match = game != ItemFreeroam;
             setup.twoPlayer = game == ItemTwoPlayer;
             setup.difficulty = difficulties[difficultySelected];
@@ -150,7 +152,7 @@ bool Application::selectTerrain(GameSetup& setup) {
             auto extent = swapchain_->extent();
             TerrainMenuScreen::draw(*hud_, {extent.width, extent.height},
                                     {selected != 0, game, form, difficultySelected, seed, selectSeed,
-                                     validSeed, focus, hovered, inputDevice_});
+                                     validSeed, focus, hovered, inputDevice_, weather});
         });
         glfwWaitEventsTimeout(1.0 / 30.0);
     }

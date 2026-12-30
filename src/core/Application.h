@@ -188,6 +188,7 @@ private:
 
     GLFWwindow* window_ = nullptr;
     GameSession& session_;
+    const Weather& weather() const { return Weather::of(session_.setup.weather); }
     bool makingMap_ = false;  // a failure now is this seed's
     uint32_t worldSeed_ = 0;
     std::string referenceView_;

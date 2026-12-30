@@ -559,6 +559,9 @@ Within the advanced generator, `--landform mixed` (the default) chooses hills,
 ridges, plains, basins or a valley from the seed. Add `--landform hills` (or
 `ridges`, `plain`, `basin`, `valley`) to choose a family. Landform, resolution
 and refinement options require the advanced generator.
+WEATHER on the start menu, or `--weather clear` (the default), `evening`, `overcast` or
+`mist`, sets the sky, sun and haze for the whole game, on either terrain
+(`src/scene/Weather.h`). It is only for show: the computer sees as well in mist as in sun.
 Advanced maps retain substantial lakes: at least 100 square metres of water,
 with room for a 6-metre-wide circle. Narrow streams and channel carving are
 disabled, and smaller pond depressions are filled before rebuilding hydrology

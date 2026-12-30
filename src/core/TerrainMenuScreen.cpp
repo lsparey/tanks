@@ -14,6 +14,7 @@ constexpr Choice kChoices[ItemCount] = {
     {"ORIGINAL TERRAIN", "ROLLING HILLS AND A WINDING RIVER. LOADS QUICKLY."},
     {"ADVANCED TERRAIN", "RAIN-WORN HILLS, ROCK FACES AND LAKES. SLOWER TO LOAD."},
     {}, {}, {},
+    {}, {}, {}, {},
     {"FREEROAM", "DRIVE AND EXPLORE. NO OPPONENT AND NO TURNS."},
     {"1V1 MATCH", "TURN-BASED DUEL AGAINST THE COMPUTER."},
     {"TWO PLAYERS", "THE SAME DUEL, TAKING TURNS AT THIS SCREEN."},
@@ -28,9 +29,10 @@ const std::array<Rect, ItemCount>& controls() {
     static const std::array<Rect, ItemCount> rects = {{
         {kLeft, 126, kFull, 50}, {kLeft, 182, kFull, 50},
         {kLeft, 262, 264, 38}, {504, 262, 176, 38}, {688, 262, 104, 38},
-        {kLeft, 366, kFull, 50}, {kLeft, 422, kFull, 50}, {kLeft, 478, kFull, 50},
-        {kLeft, 564, 182, 50}, {421, 564, 182, 50}, {610, 564, 182, 50},
-        {kLeft, 656, 448, 48}, {688, 656, 104, 48},
+        {kLeft, 330, 134, 38}, {374, 330, 134, 38}, {516, 330, 134, 38}, {658, 330, 134, 38},
+        {kLeft, 432, kFull, 50}, {kLeft, 488, kFull, 50}, {kLeft, 544, kFull, 50},
+        {kLeft, 630, 182, 50}, {421, 630, 182, 50}, {610, 630, 182, 50},
+        {kLeft, 722, 448, 48}, {688, 722, 104, 48},
     }};
     return rects;
 }
@@ -62,13 +64,14 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
     c.text("TERRAIN", kLeft, 106, small, grey);
     c.text("LANDFORM", kLeft, 244, small, grey);
     c.text("SEED", 504, 244, small, grey);
-    c.text("GAME", kLeft, 346, small, grey);
-    c.text("OPPONENT", kLeft, 544, small, grey);
+    c.text("WEATHER", kLeft, 312, small, grey);
+    c.text("GAME", kLeft, 412, small, grey);
+    c.text("OPPONENT", kLeft, 610, small, grey);
     for (int i = 0; i < ItemCount; ++i) {
         const Rect& r = controls()[i];
         const bool disabled = (i == ItemLandform && !s.advanced) || (i == ItemStart && !s.seedValid) ||
                               (i >= ItemEasy && i <= ItemHard && s.game != ItemMatch);
-        const bool chosen = i == (s.advanced ? ItemAdvanced : ItemOriginal) || i == s.game ||
+        const bool chosen = i == (s.advanced ? ItemAdvanced : ItemOriginal) || i == s.game || i == ItemClear + s.weather ||
                             (s.game == ItemMatch && i == ItemEasy + s.difficulty);
         const bool lit = !disabled && (s.hovered == i || s.focus == i);
         if (i == ItemStart && !disabled) c.rect(r.x, r.y, r.w, r.h, lit ? accent : accent * .8f);
@@ -88,13 +91,15 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
         c.rect(seed.x + 14, seed.y + 9, textWidth(s.seed, body) + 8, 20, accent, .35f);
     c.text(s.seed.empty() ? "-" : s.seed, seed.x + 18, seed.y + 14, body, white);
     label(ItemRandom, "RANDOM", white);
+    constexpr const char* kWeathers[] = {"CLEAR", "EVENING", "OVERCAST", "MIST"};
+    for (int i = 0; i < 4; ++i) label(ItemClear + i, kWeathers[i], i == s.weather ? accent : white);
     label(ItemStart, "START GAME", s.seedValid ? panel : dim);
     label(ItemQuit, "QUIT", white);
     const ButtonNames& names = buttonNames(s.device);
     if (s.seedValid && s.device != InputDevice::Keyboard)
-        c.text(std::string(names.move) + "  MOVE      " + names.select + "  SELECT", kLeft, 728, small, grey);
-    else if (s.seedValid) c.text("TAB OR ARROWS  MOVE      ENTER  SELECT      ESC  QUIT", kLeft, 728, small, grey);
-    else c.text("ENTER A SEED FROM 0 TO 4294967295", kLeft, 728, small, warn);
+        c.text(std::string(names.move) + "  MOVE      " + names.select + "  SELECT", kLeft, 794, small, grey);
+    else if (s.seedValid) c.text("TAB OR ARROWS  MOVE      ENTER  SELECT      ESC  QUIT", kLeft, 794, small, grey);
+    else c.text("ENTER A SEED FROM 0 TO 4294967295", kLeft, 794, small, warn);
 }
 
 void drawJoin(HudGeometry& hud, glm::vec2 viewportPixels, const Join& s) {

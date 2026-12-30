@@ -9,6 +9,7 @@
 #include "../scene/MacroTerrain.h"
 #include "../scene/MatchState.h"
 #include "../scene/OpponentAI.h"
+#include "../scene/Weather.h"
 #include "InputDevice.h"
 #include "MatchScore.h"
 
@@ -22,6 +23,7 @@ struct GameSetup {
     MacroTerrain::Landform landform = MacroTerrain::Landform::Mixed;
     int terrainResolution = 257;
     int refinementPasses = 0;
+    Weather::Kind weather = Weather::Clear;
     bool match = true;
     bool twoPlayer = false;
     OpponentAI::Difficulty difficulty = OpponentAI::kMedium;

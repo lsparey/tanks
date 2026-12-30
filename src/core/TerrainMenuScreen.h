@@ -12,14 +12,15 @@
 // What the start menu shows, apart from the window and input handling in
 // Application::selectTerrain, so that it can be previewed and tested without Vulkan.
 namespace TerrainMenuScreen {
-inline constexpr float kWidth = 1024, kHeight = 810;
+inline constexpr float kWidth = 1024, kHeight = 876;
 struct Rect {
     float x, y, w, h;
     bool contains(float px, float py) const { return px >= x && px < x + w && py >= y && py < y + h; }
 };
 // Controls in keyboard-focus order.
 enum Item {
-    ItemOriginal, ItemAdvanced, ItemLandform, ItemSeed, ItemRandom, ItemFreeroam, ItemMatch, ItemTwoPlayer,
+    ItemOriginal, ItemAdvanced, ItemLandform, ItemSeed, ItemRandom,
+    ItemClear, ItemEvening, ItemOvercast, ItemMist, ItemFreeroam, ItemMatch, ItemTwoPlayer,
     ItemEasy, ItemMedium, ItemHard, ItemStart, ItemQuit, ItemCount
 };
 const std::array<Rect, ItemCount>& controls();
@@ -37,6 +38,7 @@ struct State {
     bool seedSelected = false, seedValid = true;
     int focus = ItemStart, hovered = -1;
     InputDevice device = InputDevice::Keyboard;
+    int weather = 0;  // a Weather::Kind
 };
 void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& state);
 
