@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <iterator>
 #include <string>
@@ -80,6 +81,7 @@ constexpr RootOption kRootOptions[] = {
     {"CONTROLS", "WHAT EACH KEY OR BUTTON DOES"},
     {"GRAPHICS", "SHADOWS, DETAIL, REFLECTIONS AND SOUND"},
     {"HELP", "HOW TO PLAY AND WHAT THE CRATES HOLD"},
+    {"CREDITS", "WHO MADE IT, AND LICENCES"},
     {"NEW GAME", "CHANGE THE LEVEL, PLAYERS OR MAP"},
     {"QUIT", "EXIT TO DESKTOP"},
 };
@@ -87,6 +89,7 @@ constexpr RootOption kRootOptions[] = {
 const char* graphicsLabel(GraphicsRow row) {
     switch (row) {
         case GraphicsRow::Display: return "DISPLAY";
+        case GraphicsRow::Dlss: return "NVIDIA DLSS";
         case GraphicsRow::Resolution: return "RENDER RESOLUTION";
         case GraphicsRow::Shadows: return "SHADOWS";
         case GraphicsRow::TreeShadows: return "TREE SHADOWS";
@@ -106,6 +109,7 @@ std::string graphicsValue(GraphicsRow row, const Graphics& g) {
     auto onOff = [](bool v) { return std::string(v ? "ON" : "OFF"); };
     switch (row) {
         case GraphicsRow::Display: return g.fullScreen ? "FULL SCREEN" : "WINDOW";
+        case GraphicsRow::Dlss: return dlssName(g.dlss);
         case GraphicsRow::Resolution: return std::to_string(int(std::lround(g.renderScale * 100))) + "%";
         case GraphicsRow::Shadows: return onOff(g.shadows);
         case GraphicsRow::TreeShadows:
@@ -149,12 +153,26 @@ constexpr const char* kHowToPlay[] = {
     "DRIVE OVER A CRATE TO COLLECT THE POWER-UP ITS STENCIL SHOWS:",
 };
 
+// DLSS sets the resolution and does the smoothing itself, so those go while it is on.
+std::vector<GraphicsRow> graphicsRows(const Graphics& g) {
+    const bool dlss = g.dlssModes && g.dlss;
+    std::vector<GraphicsRow> rows;
+    for (int i = 0; i < int(GraphicsRow::Count); ++i) {
+        const auto row = GraphicsRow(i);
+        if (row == GraphicsRow::Dlss && !g.dlssModes) continue;
+        if (dlss && (row == GraphicsRow::Resolution || row == GraphicsRow::AntiAliasing)) continue;
+        rows.push_back(row);
+    }
+    return rows;
+}
+
 // Panel geometry shared by layout() and draw() so hit rectangles and pixels
 // can never disagree.
 constexpr float kPanelW = 620, kPad = 24, kTitleH = 60, kFooterH = 32;
 constexpr float kButtonH = 48, kButtonGap = 10, kRowH = 30, kRowGap = 4, kLineH = 18;
 // Help is the tallest page; these and the panel sitting a little above the middle
 // keep it clear of the readings along the bottom of the minimum 700-high canvas.
+constexpr float kCreditsTopH = 92, kDlssCreditH = 62;
 constexpr float kIconBox = 30, kCrateRowH = 36;
 
 struct Frame {
@@ -172,10 +190,14 @@ size_t visibleControlCount(const State& s) {
 Frame frame(glm::vec2 canvas, const State& s) {
     Frame f;
     float contentH = 0;
+    const std::vector<GraphicsRow> rows = graphicsRows(s.graphics);
     switch (s.page) {
         case Page::Root: contentH = std::size(kRootOptions) * (kButtonH + kButtonGap) - kButtonGap; break;
         case Page::Controls: contentH = visibleControlCount(s) * kLineH + kButtonGap + kButtonH; break;
-        case Page::Graphics: contentH = size_t(GraphicsRow::Count) * (kRowH + kRowGap) - kRowGap + kButtonGap + kButtonH; break;
+        case Page::Graphics: contentH = rows.size() * (kRowH + kRowGap) - kRowGap + kButtonGap + kButtonH; break;
+        case Page::Credits:
+            contentH = kCreditsTopH + Credits::libraries().size() * kLineH + (s.about.dlss ? kDlssCreditH : 0) + 2 * (kButtonGap + kButtonH);
+            break;
         case Page::Help: contentH = std::size(kHowToPlay) * kLineH + 10 + std::size(kCrates) * kCrateRowH + kButtonGap + kButtonH; break;
     }
     float panelH = kTitleH + contentH + kPad + kFooterH;
@@ -192,10 +214,16 @@ Frame frame(glm::vec2 canvas, const State& s) {
             back(f.contentY + visibleControlCount(s) * kLineH + kButtonGap);
             break;
         case Page::Graphics:
-            for (int i = 0; i < int(GraphicsRow::Count); ++i)
-                f.buttons.push_back({{bx, f.contentY + i * (kRowH + kRowGap), bw, kRowH}, ItemGraphicsRow + i});
-            back(f.contentY + int(GraphicsRow::Count) * (kRowH + kRowGap) - kRowGap + kButtonGap);
+            for (size_t i = 0; i < rows.size(); ++i)
+                f.buttons.push_back({{bx, f.contentY + i * (kRowH + kRowGap), bw, kRowH}, ItemGraphicsRow + int(rows[i])});
+            back(f.contentY + rows.size() * (kRowH + kRowGap) - kRowGap + kButtonGap);
             break;
+        case Page::Credits: {
+            const float y = f.contentY + contentH - 2 * kButtonH - kButtonGap;
+            f.buttons.push_back({{bx, y, bw, kButtonH}, ItemLicences});
+            back(y + kButtonH + kButtonGap);
+            break;
+        }
         case Page::Help:
             back(f.contentY + std::size(kHowToPlay) * kLineH + 10 + std::size(kCrates) * kCrateRowH + kButtonGap);
             break;
@@ -209,11 +237,17 @@ const char* pageTitle(Page page) {
         case Page::Controls: return "CONTROLS";
         case Page::Graphics: return "GRAPHICS";
         case Page::Help: return "HELP";
+        case Page::Credits: return "CREDITS";
     }
     return "";
 }
 
 }  // namespace
+
+const char* dlssName(int mode) {
+    constexpr const char* kNames[] = {"OFF", "AUTO", "QUALITY", "BALANCED", "PERFORMANCE", "ULTRA PERFORMANCE", "DLAA"};
+    return mode >= 0 && mode < int(std::size(kNames)) ? kNames[mode] : "";
+}
 
 std::span<const ControlLine> controlLines(InputDevice device) {
     switch (device) {
@@ -261,8 +295,8 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
             }
             break;
         case Page::Graphics:
-            for (int i = 0; i < int(GraphicsRow::Count); ++i) {
-                auto row = GraphicsRow(i);
+            for (size_t i = 0; i + 1 < f.buttons.size(); ++i) {
+                const auto row = GraphicsRow(f.buttons[i].item - ItemGraphicsRow);
                 const Rect& r = f.buttons[i].rect;
                 c.text(graphicsLabel(row), r.x + 18, r.y + 9, body, white);
                 std::string value = graphicsValue(row, s.graphics);
@@ -271,6 +305,31 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
                 if (row == GraphicsRow::Display) c.text("ALT+ENTER", r.x + r.w - 190, r.y + 11, small, grey);
             }
             break;
+        case Page::Credits: {
+            std::string version = s.about.version;
+            for (char& letter : version) letter = char(std::toupper(static_cast<unsigned char>(letter)));
+            c.text("TANKS", x, y + 2, body, white);
+            c.text(version, x + 70, y + 4, small, grey);
+            c.text(Credits::kCopyright, x, y + 24, small, white);
+            c.text(Credits::kTerms, x, y + 42, small, white);
+            c.right(Credits::kSource, x + kPanelW - 2 * kPad, y + 42, small, grey);
+            y += kCreditsTopH;
+            c.text("BUILT WITH", x, y - 20, small, accent);
+            for (const auto& library : Credits::libraries()) {
+                c.text(library.name, x, y + 3, small, white);
+                c.text(library.use, x + 220, y + 3, small, grey);
+                c.right(library.licence, x + kPanelW - 2 * kPad, y + 3, small, grey);
+                y += kLineH;
+            }
+            if (s.about.dlss) {
+                c.text(Credits::kDlss, x, y + 12, small, white);
+                c.text("USED UNDER THE NVIDIA RTX SDKS LICENCE.", x, y + 29, small, grey);
+                c.text(Credits::kDlssMarks, x, y + 46, small, grey);
+            }
+            const Rect& r = f.buttons.front().rect;
+            c.centered("OPEN THE LICENCES IN FULL", r.x + r.w / 2, r.y + 18, body, white);
+            break;
+        }
         case Page::Help:
             for (const char* line : kHowToPlay) { c.text(line, x, y + 3, small, white); y += kLineH; }
             y += 10;

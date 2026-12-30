@@ -1,0 +1,73 @@
+# Everything both Windows workflows do: sets the machine up, builds the game, tests it and leaves it,
+# ready to play, in package/tanks.
+name: Build the game on Windows
+description: Builds, tests and packages the game
+inputs:
+  options:
+    description: Extra options for CMake
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Versions
+      shell: pwsh
+      run: |
+        "VCPKG_COMMIT=bf8c3105149b710563c4aaadd33716386ca6213d" >> $env:GITHUB_ENV
+        "VULKAN_VERSION=1.4.370.0" >> $env:GITHUB_ENV
+        "VCPKG_DEFAULT_BINARY_CACHE=$env:GITHUB_WORKSPACE\vcpkg-cache" >> $env:GITHUB_ENV
+
+    - name: Install the Vulkan SDK and runtime
+      shell: pwsh
+      run: |
+        $base = "https://sdk.lunarg.com/sdk/download/$env:VULKAN_VERSION/windows"
+        curl.exe -fsSL --retry 3 -o "$env:RUNNER_TEMP\sdk.exe" "$base/vulkansdk-windows-X64-$env:VULKAN_VERSION.exe"
+        curl.exe -fsSL --retry 3 -o "$env:RUNNER_TEMP\runtime.exe" "$base/VulkanRT-X64-$env:VULKAN_VERSION-Installer.exe"
+        Start-Process -Wait "$env:RUNNER_TEMP\sdk.exe" -ArgumentList "--root C:\VulkanSDK --accept-licenses --default-answer --confirm-command install"
+        Start-Process -Wait "$env:RUNNER_TEMP\runtime.exe" -ArgumentList "/S"
+        if (!(Test-Path C:\VulkanSDK\Bin\glslc.exe)) { throw "The Vulkan SDK did not install" }
+        if (!(Test-Path C:\Windows\System32\vulkan-1.dll)) { throw "The Vulkan runtime did not install" }
+        "VULKAN_SDK=C:\VulkanSDK" >> $env:GITHUB_ENV
+
+    - name: Set up the compiler
+      shell: pwsh
+      run: |
+        $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+        cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" |
+          Where-Object { $_ -match '^(PATH|INCLUDE|LIB|LIBPATH|VCToolsInstallDir|VSCMD_ARG_TGT_ARCH|WindowsSdkDir|WindowsSDKVersion)=' } |
+          Add-Content $env:GITHUB_ENV
+
+    - name: Restore built libraries
+      id: libraries
+      uses: actions/cache/restore@v6
+      with:
+        path: vcpkg-cache
+        key: windows-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json', 'CMakePresets.json') }}
+
+    - name: Configure
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+        git clone --quiet https://github.com/microsoft/vcpkg.git vcpkg
+        git -C vcpkg checkout --quiet $env:VCPKG_COMMIT
+        .\vcpkg\bootstrap-vcpkg.bat -disableMetrics
+        cmake --preset windows ${{ inputs.options }}
+
+    - name: Keep built libraries
+      if: steps.libraries.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: vcpkg-cache
+        key: ${{ steps.libraries.outputs.cache-primary-key }}
+
+    # Carries on after an error, to show all of them at once.
+    - name: Build
+      shell: pwsh
+      run: cmake --build --preset windows -- -k 0
+
+    - name: Test
+      shell: pwsh
+      run: ctest --test-dir out/windows -j 4 --output-on-failure
+
+    - name: Package
+      shell: pwsh
+      run: cmake --install out/windows --prefix package/tanks

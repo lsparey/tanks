@@ -179,14 +179,19 @@ float interleavedGradientNoise(vec2 pixel) {
     return fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
 }
 
+// Reads a texture as if pixels were smaller, when DLSS is to make a larger picture from several
+// frames (prevCameraPos.w below 0); otherwise plainly. For what is laid on surfaces, not for maps.
+#define textureFine(tex, uv, dx, dy) textureGrad(tex, uv, (dx) * (1.0 + frame.prevCameraPos.w), (dy) * (1.0 + frame.prevCameraPos.w))
+float fineBias() { return frame.prevCameraPos.w == 0.0 ? 0.0 : log2(1.0 + frame.prevCameraPos.w); }
+
 // Continuous value noise for terrain/material variation.
 vec4 groundColour(float layer, vec2 uv, vec2 dx, vec2 dy, float scale) {
-    return textureGrad(groundColourTex, vec3(uv * scale, layer), dx * scale, dy * scale);
+    return textureFine(groundColourTex, vec3(uv * scale, layer), dx * scale, dy * scale);
 }
 
 // Height gradient (xy) and roughness (z).
 vec3 groundSurface(float layer, vec2 uv, vec2 dx, vec2 dy, float scale) {
-    vec3 s = textureGrad(groundSurfaceTex, vec3(uv * scale, layer), dx * scale, dy * scale).rgb;
+    vec3 s = textureFine(groundSurfaceTex, vec3(uv * scale, layer), dx * scale, dy * scale).rgb;
     return vec3(s.xy * 2.0 - 1.0, s.z);
 }
 
@@ -768,8 +773,8 @@ void main() {
         vec2 uvDx = dFdx(sampleUV), uvDy = dFdy(sampleUV);
         vec2 footprint = abs(uvDx) + abs(uvDy);
         leafDetail = 1.0 - smoothstep(vec2(0.12, 0.03), vec2(0.5, 0.12), footprint);
-        texSample = leafSheet ? textureLod(materialTex, vec2(0.5), 16.0) : textureGrad(materialTex, sampleUV, uvDx, uvDy);
-    } else if (heightBlend <= 0.5) texSample = texture(materialTex, sampleUV);
+        texSample = leafSheet ? textureLod(materialTex, vec2(0.5), 16.0) : textureFine(materialTex, sampleUV, uvDx, uvDy);
+    } else if (heightBlend <= 0.5) texSample = texture(materialTex, sampleUV, fineBias());
     vec3 texColor = texSample.rgb;
     // Boulders and loose stones (RockGeometry): the ground's rock picture,
     // projected along the world axes so it neither stretches nor shows a seam,
@@ -832,21 +837,21 @@ void main() {
         weight /= weight.x + weight.y + weight.z;
         vec3 bark = vec3(0.0);
         if (weight.x > 0.0) {
-            bark += textureGrad(materialTex, p.zy, px.zy, py.zy).rgb * weight.x;
-            vec3 s = textureGrad(surfaceTex, p.zy, px.zy, py.zy).rgb;
+            bark += textureFine(materialTex, p.zy, px.zy, py.zy).rgb * weight.x;
+            vec3 s = textureFine(surfaceTex, p.zy, px.zy, py.zy).rgb;
             barkGradient.zy += (s.xy * 2.0 - 1.0) * weight.x;
             barkRoughness += s.z * weight.x;
         }
         if (weight.y > 0.0) {
-            bark += textureGrad(materialTex, p.xz, px.xz, py.xz).rgb * weight.y;
-            vec3 s = textureGrad(surfaceTex, p.xz, px.xz, py.xz).rgb;
+            bark += textureFine(materialTex, p.xz, px.xz, py.xz).rgb * weight.y;
+            vec3 s = textureFine(surfaceTex, p.xz, px.xz, py.xz).rgb;
             barkGradient.xz += (s.xy * 2.0 - 1.0) * weight.y;
             barkRoughness += s.z * weight.y;
         }
         if (weight.z > 0.0) {
             vec2 uv = p.xy + vec2(0.37, 0.0);
-            bark += textureGrad(materialTex, uv, px.xy, py.xy).rgb * weight.z;
-            vec3 s = textureGrad(surfaceTex, uv, px.xy, py.xy).rgb;
+            bark += textureFine(materialTex, uv, px.xy, py.xy).rgb * weight.z;
+            vec3 s = textureFine(surfaceTex, uv, px.xy, py.xy).rgb;
             barkGradient.xy += (s.xy * 2.0 - 1.0) * weight.z;
             barkRoughness += s.z * weight.z;
         }
@@ -1102,7 +1107,7 @@ void main() {
     vec3 mapGradient = vec3(0.0);
     bool mapped = false;
     if (kSurface == kSurfaceProp) {
-        vec4 surface = texture(surfaceTex, sampleUV);
+        vec4 surface = texture(surfaceTex, sampleUV, fineBias());
         mapped = surface.a > 0.0;
         if (mapped) {
             mapGradient = surfaceGradient(normalize(fragNormal), sampleUV, surface.xy * 2.0 - 1.0);
@@ -1121,7 +1126,7 @@ void main() {
         // Relief and wear over the paint and steel (see TankWearMaps). Its mips
         // average out whatever is too fine to draw at this distance.
         vec4 wear = vec4(0.5, 0.5, 0.5, 0.0);
-        if (kSurface == kSurfaceTank) wear = texture(surfaceTex, fragUV);
+        if (kSurface == kSurfaceTank) wear = texture(surfaceTex, fragUV, fineBias());
         tankGrain = 1.0 - wear.z;
         vec3 flatNormal = normalize(fragNormal);
         // The hull's own height is y in its model space, so rain runs down it.
@@ -1877,8 +1882,8 @@ void main() {
             vec2 texel = 1.0 / vec2(textureSize(materialTex, 0));
             vec3 lw = vec3(0.299, 0.587, 0.114);
             float h = dot(texColor, lw);
-            float hu = dot(texture(materialTex, sampleUV + vec2(texel.x, 0.0)).rgb, lw);
-            float hv = dot(texture(materialTex, sampleUV + vec2(0.0, texel.y)).rgb, lw);
+            float hu = dot(texture(materialTex, sampleUV + vec2(texel.x, 0.0), fineBias()).rgb, lw);
+            float hv = dot(texture(materialTex, sampleUV + vec2(0.0, texel.y), fineBias()).rgb, lw);
             const float strength = 2.5;
             litNormal = normalize(litNormal - tangent * (hu - h) * strength -
                                   bitangent * (hv - h) * strength);

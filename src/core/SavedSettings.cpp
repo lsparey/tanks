@@ -35,6 +35,7 @@ constexpr Level kLevels[] = {
     {"tree-shadow-maps", &Graphics::treeShadowMode, 1},
     {"bounced-light", &Graphics::bouncedLight, 2},
     {"ray-quality", &Graphics::rayQuality, 2},
+    {"dlss", &Graphics::dlss, 6},
 };
 constexpr const char* kResolution = "render-resolution";  // percent
 

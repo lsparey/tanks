@@ -27,6 +27,7 @@ int main() {
         opposite.reflections = false;
         opposite.antiAliasing = false;
         opposite.glow = false;
+        opposite.dlss = 4;
         opposite.sound = false;
 
         // Every row comes back, from either set of defaults.
@@ -38,7 +39,7 @@ int main() {
                         g.rayQuality == wanted.rayQuality && std::abs(g.renderScale - wanted.renderScale) < 1e-4f &&
                         g.ambientOcclusion == wanted.ambientOcclusion && g.fullTreeDetail == wanted.fullTreeDetail &&
                         g.reflections == wanted.reflections && g.antiAliasing == wanted.antiAliasing &&
-                        g.glow == wanted.glow && g.sound == wanted.sound, "Every setting survives being saved");
+                        g.glow == wanted.glow && g.dlss == wanted.dlss && g.sound == wanted.sound, "Every setting survives being saved");
             }
         }
 

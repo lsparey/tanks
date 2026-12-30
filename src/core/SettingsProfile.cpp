@@ -10,6 +10,10 @@
 #endif
 #include <windows.h>
 #include <shellapi.h>
+#else
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #endif
 
 namespace {
@@ -51,6 +55,15 @@ SettingsProfile::SettingsProfile(const PauseMenu::Graphics& usual) {
         // What upscaling from fewer pixels, as DLSS does, would leave to draw.
         with("most, render resolution 67%", most, [](G& g) { g.renderScale = 0.67f; });
         with("most, render resolution 50%", most, [](G& g) { g.renderScale = 0.5f; });
+        if (usual.dlssModes) {
+            with("DLSS quality", usual, [](G& g) { g.dlss = 2; });
+            with("DLSS performance", usual, [](G& g) { g.dlss = 4; });
+            with("most, DLAA", most, [](G& g) { g.dlss = 6; });
+            with("most, DLSS quality", most, [](G& g) { g.dlss = 2; });
+            with("most, DLSS balanced", most, [](G& g) { g.dlss = 3; });
+            with("most, DLSS performance", most, [](G& g) { g.dlss = 4; });
+            with("most, DLSS ultra performance", most, [](G& g) { g.dlss = 5; });
+        }
         // The same as the first; if they differ, something else was going on.
         with("usual again", usual, [](G&) {});
     }
@@ -106,6 +119,15 @@ void showTextFile(const std::filesystem::path& file) {
 #ifdef _WIN32
     ShellExecuteW(nullptr, L"open", file.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 #else
-    (void)file;  // the terminal it was started from has said where it is
+    const std::string name = file.string();
+    std::string program = "xdg-open";
+    char* arguments[] = {program.data(), const_cast<char*>(name.c_str()), nullptr};
+    // Through a child that ends at once, so that nothing is left to wait for.
+    if (const pid_t child = fork(); child == 0) {
+        pid_t opened;
+        _exit(posix_spawnp(&opened, program.c_str(), nullptr, nullptr, arguments, environ));
+    } else if (child > 0) {
+        waitpid(child, nullptr, 0);
+    }
 #endif
 }

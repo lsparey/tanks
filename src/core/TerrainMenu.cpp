@@ -150,6 +150,7 @@ bool Application::selectTerrain(GameSetup& setup) {
         mouseWasDown = mouseDown;
         presentOverlay([&] {
             auto extent = swapchain_->extent();
+            darkenBackdrop();
             TerrainMenuScreen::draw(*hud_, {extent.width, extent.height},
                                     {selected != 0, game, form, difficultySelected, seed, selectSeed,
                                      validSeed, focus, hovered, inputDevice_, weather});
@@ -210,6 +211,7 @@ bool Application::chooseControllers(bool startedWithController) {
             if (join.joined[i] >= 0) state.joined[i] = GamepadDevice::isPlayStation(join.joined[i]) ? InputDevice::PlayStation : InputDevice::Xbox;
         presentOverlay([&] {
             auto extent = swapchain_->extent();
+            darkenBackdrop();
             TerrainMenuScreen::drawJoin(*hud_, {extent.width, extent.height}, state);
         });
         glfwWaitEventsTimeout(1.0 / 30.0);

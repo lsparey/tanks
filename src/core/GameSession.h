@@ -34,6 +34,8 @@ struct GameSetup {
 // last, but they share a window: closing it would lose full screen and the player's attention.
 struct GameSession {
     GameSetup setup;
+    bool backdrop = false;       // a picture behind the menus; not for checks and measurements
+    bool splashShown = false;
     bool playOn = false;  // the last game ended by asking for another
     GLFWwindow* window = nullptr;
     glm::ivec4 windowedPlace{0};

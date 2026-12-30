@@ -17,7 +17,7 @@ option(TANKS_BUILD_GAME "Build the Vulkan game and its renderer/gameplay tests" 
 find_package(glm CONFIG REQUIRED)
 find_package(Threads REQUIRED)
 
-add_library(combat_hud STATIC src/core/CombatHud.cpp src/core/PowerUpIcon.cpp src/core/PauseMenu.cpp src/core/SavedSettings.cpp src/core/SettingsProfile.cpp src/core/MatchScore.cpp src/core/LoadingScreen.cpp
+add_library(combat_hud STATIC src/core/CombatHud.cpp src/core/PowerUpIcon.cpp src/core/PauseMenu.cpp src/core/SavedSettings.cpp src/core/SettingsProfile.cpp src/core/MatchScore.cpp src/core/LoadingScreen.cpp src/core/Credits.cpp
     src/core/TerrainMenuScreen.cpp src/render/HudGeometry.cpp
     src/scene/CrateTextureGenerator.cpp)
 target_include_directories(combat_hud PUBLIC src)
@@ -199,6 +199,8 @@ add_executable(tanks
     src/render/BloomPass.cpp
     src/render/GroundLightPass.cpp
     src/render/TaaBlendPass.cpp
+    src/render/Dlss.cpp
+    src/render/Backdrop.cpp
     src/render/Texture.cpp
     src/render/SingleTimeCommands.cpp
     src/render/AccelerationStructure.cpp
@@ -270,6 +272,7 @@ if(WIN32)
         OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/tools/icon/tanks.ico")
 endif()
 
+include(cmake/Dlss.cmake)
 include(cmake/CompileShaders.cmake)
 compile_shaders(tanks basic.vert basic.frag grass.vert tree_shadow.vert foliage_depth.vert foliage_depth.frag leaf_cutout.frag hud.vert hud.frag tonemap.vert tonemap.frag bloom.frag ground_light.frag taa_blend.frag particle.vert particle.frag)
 
@@ -291,6 +294,9 @@ foreach(LIBRARY assimp glfw3 glm jhasse-poly2tri kubazip miniaudio minizip polyc
     install(FILES "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/${LIBRARY}/copyright"
         DESTINATION licenses RENAME "${LIBRARY}.txt" OPTIONAL)
 endforeach()
+# All of them in one file, which the credits page opens, and what the installer asks people to read.
+install(CODE "execute_process(COMMAND \"${CMAKE_COMMAND}\" \"-DGAME=\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}\" \"-DSOURCE=${CMAKE_SOURCE_DIR}\"
+    -P \"${CMAKE_SOURCE_DIR}/cmake/Licences.cmake\" COMMAND_ERROR_IS_FATAL ANY)")
 set(CPACK_GENERATOR ZIP)
 set(CPACK_PACKAGE_FILE_NAME "tanks-${CMAKE_SYSTEM_NAME}")
 include(CPack)

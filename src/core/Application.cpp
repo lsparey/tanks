@@ -1,4 +1,5 @@
 #include "Application.h"
+#include "TerrainMenuScreen.h"
 #include "SavedSettings.h"
 #include "../scene/Mortar.h"
 #include "../scene/Steering.h"
@@ -269,11 +270,11 @@ float haltonRadicalInverse(uint32_t index, uint32_t base) {
     return result;
 }
 
-// Halton(2,3), an 8-sample cycle -- a standard TAA camera-jitter sequence.
+// Halton(2,3), an 8-sample cycle unless told otherwise -- a standard TAA camera-jitter sequence.
 // Returns a unit-square sample; the caller centers and scales it to a
 // sub-pixel NDC offset.
-glm::vec2 haltonJitter(uint32_t frameIndex) {
-    uint32_t i = (frameIndex % 8) + 1;  // Halton(*, base) is undefined at index 0
+glm::vec2 haltonJitter(uint32_t frameIndex, uint32_t cycle = 8) {
+    uint32_t i = (frameIndex % cycle) + 1;  // Halton(*, base) is undefined at index 0
     return glm::vec2(haltonRadicalInverse(i, 2), haltonRadicalInverse(i, 3));
 }
 
@@ -350,6 +351,7 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
 
     swapchain_ = std::make_unique<Swapchain>(*context_, window_);
     commands_ = std::make_unique<CommandContext>(*context_);
+    dlss_ = std::make_unique<Dlss>(*context_);
     // Everything the 3D scene pass writes lives at the internal render
     // resolution (see Swapchain::renderExtent and renderScale_); only the
     // TAA history -- which upsamples into it -- and what follows run at the
@@ -411,7 +413,10 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
         tonemapPass_->updateSourceDescriptor(i, taaHistory_->imageView(i), taaHistory_->sampler());
         bloomPass_->updateSourceDescriptor(i, taaHistory_->imageView(i), taaHistory_->sampler());
     }
+    if (session_.backdrop && swapchain_->canCopyTo())
+        backdrop_ = std::make_unique<Backdrop>(*context_, *commands_, gameFile("/assets/screens/splash.jpg"));
     if (session_.setup.showMenu) {
+        if (backdrop_ && !std::exchange(session_.splashShown, true)) showSplash();
         if (!selectTerrain(session_.setup)) return;
         session_.setup.showMenu = false;
         // Time spent choosing settings is not loading time.
@@ -1082,7 +1087,11 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     showLoading(Stage::Lighting, 0.0f, "PREPARING LIGHT AND SHADOWS");
     buildAccelerationStructures();
     loadingScreen_.finish(std::chrono::duration<double>(std::chrono::steady_clock::now() - loadingStart_).count());
-    presentOverlay([&] { loadingScreen_.draw(*hud_, {swapchain_->extent().width, swapchain_->extent().height}); });
+    presentOverlay([&] { darkenBackdrop(); loadingScreen_.draw(*hud_, {swapchain_->extent().width, swapchain_->extent().height}); });
+    if (backdrop_) {
+        vkDeviceWaitIdle(context_->device());
+        backdrop_.reset();
+    }
     input_ = std::make_unique<InputManager>(window_);
     lastFrameTime_ = glfwGetTime();
     std::cout << "Loading complete: " << std::chrono::duration<double, std::milli>(
@@ -1104,7 +1113,56 @@ void Application::showLoading(LoadingScreen::Stage stage, float fraction, std::s
         glfwPollEvents();  // keep the window responsive between redraws
         return;
     }
-    presentOverlay([&] { loadingScreen_.draw(*hud_, {swapchain_->extent().width, swapchain_->extent().height}); });
+    presentOverlay([&] { darkenBackdrop(); loadingScreen_.draw(*hud_, {swapchain_->extent().width, swapchain_->extent().height}); });
+}
+
+Credits::About Application::about() const { return {TANKS_REVISION, Dlss::inBuild()}; }
+
+// So that lettering on it is easy to read, with the picture still there.
+void Application::darkenBackdrop() {
+    if (!backdrop_) return;
+    hud_->addQuad({0.0f, 0.0f}, {1.0f, 1.0f}, HudStyle::panel, 0.7f);
+    // Darker still behind the column that both screens keep to, a little over half their width.
+    const glm::vec2 window(swapchain_->extent().width, swapchain_->extent().height);
+    const float scale = std::min(window.x / TerrainMenuScreen::kWidth, window.y / TerrainMenuScreen::kHeight);
+    hud_->addQuad({0.0f, 0.0f}, {std::min(1.0f, 690.0f * scale / window.x), 1.0f}, HudStyle::panel, 0.88f);
+}
+
+void Application::showSplash() {
+    constexpr double kFadeIn = 0.5, kSeconds = 3.2, kFadeOut = 0.35;
+    auto anythingPressed = [&] {
+        if (altHeld()) return false;  // Alt+Enter, or on the way to another window
+        for (int key = GLFW_KEY_SPACE; key <= GLFW_KEY_LAST; ++key)
+            if (glfwGetKey(window_, key) == GLFW_PRESS) return true;
+        return glfwGetMouseButton(window_, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS || gamepad_.pressed(Gamepad::A) || gamepad_.pressed(Gamepad::B);
+    };
+    glfwPollEvents();
+    updateGamepad(0.0f);
+    bool wasPressed = anythingPressed();
+    const double start = glfwGetTime();
+    double end = start + kSeconds, last = start;
+    for (double now = start; now < end && !glfwWindowShouldClose(window_); now = glfwGetTime()) {
+        glfwPollEvents();
+        applyFullScreenRequest();
+        updateGamepad(static_cast<float>(now - last));
+        last = now;
+        const bool pressed = anythingPressed();
+        if (pressed && !wasPressed) end = std::min(end, now + kFadeOut);
+        wasPressed = pressed;
+        int width, height;
+        glfwGetFramebufferSize(window_, &width, &height);
+        if (!width || !height) { glfwWaitEventsTimeout(.05); continue; }
+        if (framebufferResized_) {
+            recreateSwapchainDependentResources();
+            framebufferResized_ = false;
+        }
+        const double seen = std::min((now - start) / kFadeIn, (end - now) / kFadeOut);
+        presentOverlay([&] {
+            const VkExtent2D extent = swapchain_->extent();
+            Credits::drawSplash(*hud_, {extent.width, extent.height}, about(), 1.0f - static_cast<float>(std::clamp(seen, 0.0, 1.0)));
+        });
+        glfwWaitEventsTimeout(1.0 / 60.0);
+    }
 }
 
 void Application::presentOverlay(const std::function<void()>& draw) {
@@ -1138,18 +1196,32 @@ void Application::presentOverlay(const std::function<void()>& draw) {
                     VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, 0,
                     VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                     VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+    VkExtent2D extent = swapchain_->extent();
+    if (backdrop_) {
+        VkImageMemoryBarrier2 toCopy = imageBarrier(colorImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+                                                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, 0,
+                                                    VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+        VkDependencyInfo toCopyDep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        toCopyDep.imageMemoryBarrierCount = 1;
+        toCopyDep.pImageMemoryBarriers = &toCopy;
+        vkCmdPipelineBarrier2(frame.commandBuffer, &toCopyDep);
+        backdrop_->draw(frame.commandBuffer, colorImage, extent);
+        toAttachment = imageBarrier(colorImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                    VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                                    VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                    VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+    }
     VkDependencyInfo toAttachmentDep{};
     toAttachmentDep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
     toAttachmentDep.imageMemoryBarrierCount = 1;
     toAttachmentDep.pImageMemoryBarriers = &toAttachment;
     vkCmdPipelineBarrier2(frame.commandBuffer, &toAttachmentDep);
 
-    VkExtent2D extent = swapchain_->extent();
     VkRenderingAttachmentInfo colorAttachment{};
     colorAttachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
     colorAttachment.imageView = swapchain_->imageView(imageIndex);
     colorAttachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    colorAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    colorAttachment.loadOp = backdrop_ ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
     colorAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
     colorAttachment.clearValue.color = {{0.05f, 0.05f, 0.06f, 1.0f}};
 
@@ -1262,6 +1334,8 @@ void Application::cleanup() noexcept {
     bloomPass_.reset();
     groundLight_.reset();
     particlePass_.reset();
+    dlss_.reset();
+    backdrop_.reset();
     taaBlendPass_.reset();
     taaHistory_.reset();
     hdrTarget_.reset();
@@ -1509,11 +1583,14 @@ void Application::beginSettingsProfile(std::filesystem::path report) {
     std::ostringstream about;
     about << "Tanks settings profile, version " TANKS_REVISION ", seed " << worldSeed_ << '\n' << card.properties.deviceName << ", " << driver.driverName << ' '
           << driver.driverInfo << "\nScreen " << swapchain_->extent().width << 'x' << swapchain_->extent().height;
+    about << "\nDLSS: " << dlss_->status();
 #ifndef NDEBUG
     about << "\nDEBUG BUILD: far slower than the real game";
 #endif
     settingsReportAbout_ = about.str();
-    settingsProfile_.emplace(PauseMenu::Graphics{});
+    PauseMenu::Graphics usual;
+    usual.dlssModes = dlss_->modes(swapchain_->extent());
+    settingsProfile_.emplace(usual);
     showSettingsProfileStep();
 }
 
@@ -1534,7 +1611,7 @@ void Application::advanceSettingsProfile() {
         throw std::runtime_error("could not write " + settingsReport_.string());
     if (!settingsProfile_->finished()) return showSettingsProfileStep();
     std::cout << report << "Written to " << settingsReport_.string() << '\n' << std::flush;
-    showTextFile(settingsReport_);
+    if (isPackagedGame()) showTextFile(settingsReport_);  // the terminal has said where it is otherwise
     glfwSetWindowShouldClose(window_, GLFW_TRUE);
 }
 
@@ -2192,6 +2269,11 @@ void Application::activatePauseMenuItem(int item) {
         case PauseMenu::ItemControls: open(PauseMenu::Page::Controls); return;
         case PauseMenu::ItemGraphics: open(PauseMenu::Page::Graphics); return;
         case PauseMenu::ItemHelp: open(PauseMenu::Page::Help); return;
+        case PauseMenu::ItemCredits: open(PauseMenu::Page::Credits); return;
+        case PauseMenu::ItemLicences:
+            // Working on the game, there is only its own to show.
+            showTextFile(gameFile(isPackagedGame() ? "/LICENCES.txt" : "/LICENSE.md"));
+            return;
         case PauseMenu::ItemNewGame: playAnother(true); return;
         case PauseMenu::ItemQuit: glfwSetWindowShouldClose(window_, GLFW_TRUE); return;
         case PauseMenu::ItemBack: open(PauseMenu::Page::Root); return;
@@ -2200,6 +2282,13 @@ void Application::activatePauseMenuItem(int item) {
     const PauseMenu::Graphics before = chosenGraphics();
     switch (PauseMenu::GraphicsRow(item - PauseMenu::ItemGraphicsRow)) {
         case PauseMenu::GraphicsRow::Display: fullScreenRequested_ = true; break;
+        case PauseMenu::GraphicsRow::Dlss: {
+            const uint32_t modes = dlss_->modes(swapchain_->extent());
+            int next = before.dlss;
+            do next = (next + 1) % Dlss::ModeCount; while (next != Dlss::Off && !(modes >> next & 1u));
+            setDlss(next);
+            break;
+        }
         case PauseMenu::GraphicsRow::Resolution: {
             // Steps down through the offered scales, wrapping back to native.
             static constexpr float kScales[] = {1.0f, 0.85f, 0.75f, 0.67f, 0.5f};
@@ -2242,6 +2331,7 @@ void Application::applyGraphics(const PauseMenu::Graphics& wanted) {
     setTreeShadowMode(wanted.treeShadowMode);
     setRayQuality(wanted.rayQuality);
     if (wanted.renderScale != renderScale_) setRenderScale(wanted.renderScale);
+    if (wanted.dlss != dlssMode_) setDlss(wanted.dlss);
     setBouncedLight(wanted.bouncedLight);
     if (wanted.ambientOcclusion != aoEnabled_) toggleAmbientOcclusion();
     if (wanted.fullTreeDetail != (treeLodMode_ == TreeLodMode::Full)) toggleTreeDetail();
@@ -2280,6 +2370,8 @@ PauseMenu::Graphics Application::graphicsOptions() const {
     g.fullTreeDetail = treeLodMode_ == TreeLodMode::Full;
     g.reflections = reflectionRaysEnabled_;
     g.antiAliasing = taaEnabled_;
+    g.dlss = dlssMode_;
+    g.dlssModes = dlss_->modes(swapchain_->extent());
     g.glow = glowEnabled_;
     g.sound = soundEnabled_;
     return g;
@@ -4064,7 +4156,37 @@ std::string Application::nextScreenshotPath() {
 
 void Application::recreateSwapchainDependentResources() {
     swapchain_->recreate();
+    chooseDlss();
     recreateRenderTargets();
+}
+
+void Application::setDlss(int mode) {
+    dlssMode_ = mode;
+    vkDeviceWaitIdle(context_->device());
+    chooseDlss();
+    recreateRenderTargets();
+    shadowHistoryReset_ = true;
+    profiler_.clear();
+    performanceWarmup_ = 60;
+    gpuTimingInitialized_ = false;
+    gpuTimestampsReady_.fill(false);
+    const VkExtent2D drawn = swapchain_->renderExtent();
+    std::cout << "DLSS " << (dlss_->running() ? PauseMenu::dlssName(mode) : "OFF") << ", drawn at " << drawn.width << 'x' << drawn.height
+              << (mode != Dlss::Off && !dlss_->running() ? " (" + dlss_->status() + ")" : "") << '\n';
+}
+
+// Whatever is chosen, it is only used where it can be: anywhere else the usual smoothing does
+// the work, and the choice is kept for a screen or card that can.
+void Application::chooseDlss() {
+    dlss_->stop();
+    dlssFrames_ = 0;
+    const VkExtent2D screen = swapchain_->extent();
+    VkExtent2D exact{};
+    if (dlssMode_ != Dlss::Off && (dlss_->modes(screen) >> dlssMode_ & 1u)) {
+        const auto drawn = dlss_->renderExtent(dlssMode_, screen);
+        if (drawn && dlss_->start(*commands_, dlssMode_, *drawn, screen)) exact = *drawn;
+    }
+    swapchain_->setRenderExtent(exact);
 }
 
 void Application::setRenderScale(float scale) {
@@ -4104,10 +4226,11 @@ void Application::recreateRenderTargets() {
                                             foliageHistoryBuffer_->imageView(readSlot),
                                             foliageHistoryBuffer_->sampler());
         // Same read/write slot pairing as at startup -- see initialize().
+        const VkImageView smoothed = dlss_->running() ? dlss_->output() : taaHistory_->imageView(i);
         taaBlendPass_->updateHistoryDescriptor(i, taaHistory_->imageView(readSlot),
                                                taaHistory_->sampler());
-        tonemapPass_->updateSourceDescriptor(i, taaHistory_->imageView(i), taaHistory_->sampler());
-        bloomPass_->updateSourceDescriptor(i, taaHistory_->imageView(i), taaHistory_->sampler());
+        tonemapPass_->updateSourceDescriptor(i, smoothed, taaHistory_->sampler());
+        bloomPass_->updateSourceDescriptor(i, smoothed, taaHistory_->sampler());
     }
 }
 
@@ -4533,6 +4656,7 @@ void Application::updateProjectilesAndCollisions(float deltaTime) {
 }
 
 void Application::drawFrame() {
+    if (std::exchange(dlssFailed_, false)) setDlss(dlssMode_);  // now unavailable, so this turns it off
     auto& frame = commands_->frame(currentFrame_);
 
     auto phaseStart = FrameProfiler::Clock::now();
@@ -4631,7 +4755,10 @@ void Application::drawFrame() {
     // them when renderScale_ < 1.
     const VkExtent2D sceneExtent = swapchain_->renderExtent();
     // Without TAA nothing averages the offsets out, so the picture would shake.
-    const glm::vec2 jitter = taaEnabled_ ? haltonJitter(frameCounter_) - glm::vec2(0.5f) : glm::vec2(0.0f);
+    const bool dlss = dlss_->running();
+    const glm::vec2 jitter = dlss          ? haltonJitter(dlssFrames_, Dlss::jitterPhases(sceneExtent, swapchain_->extent())) - glm::vec2(0.5f)
+                             : taaEnabled_ ? haltonJitter(frameCounter_) - glm::vec2(0.5f)
+                                           : glm::vec2(0.0f);
     const glm::vec2 jitterNDC = jitter * glm::vec2(2.0f / sceneExtent.width, 2.0f / sceneExtent.height);
     jitteredProj[2][0] += jitterNDC.x;
     jitteredProj[2][1] += jitterNDC.y;
@@ -4643,6 +4770,13 @@ void Application::drawFrame() {
     // scrambled, unrelated history-texture pixels there. Self-reproject
     // (this frame onto itself) instead, which is always valid and just
     // reads the neutral 1.0 the history buffer was cleared to.
+    // A jump to somewhere else, which DLSS has to be told of or it blends the two views.
+    bool viewCut = firstFrame_ || taaHistoryPrimedFrames_ == 0;
+    if (dlss) {
+        const glm::vec3 ahead = -glm::vec3(ubo.view[0][2], ubo.view[1][2], ubo.view[2][2]);
+        viewCut |= glm::distance(camera_.position(), prevCameraPos_) > 6.0f || glm::dot(ahead, dlssAhead_) < 0.8f;
+        dlssAhead_ = ahead;
+    }
     if (firstFrame_) {
         prevViewProj_ = unjitteredProj * ubo.view;
         prevCameraPos_ = camera_.position();
@@ -4651,7 +4785,8 @@ void Application::drawFrame() {
     }
     ubo.prevViewProj = prevViewProj_;
     ubo.viewProjUnjittered = unjitteredProj * ubo.view;
-    ubo.prevCameraPos = glm::vec4(prevCameraPos_, 0.0f);
+    // w: textures are read more finely when DLSS will put the detail together; 0 otherwise.
+    ubo.prevCameraPos = glm::vec4(prevCameraPos_, dlss ? std::exp2(Dlss::textureBias(sceneExtent, swapchain_->extent())) - 1.0f : 0.0f);
     // Unlike prevViewProj/prevCameraPos, no first-frame self-reprojection
     // case here -- Tank's own snapshot is already taken before the first
     // update() call's initial ground/suspension settling, so frame 1 can
@@ -5290,19 +5425,21 @@ void Application::drawFrame() {
     // tonemap sampling of hdr/velocity, the other slot's scene pass
     // sampling this slot's history images (write-after-read), and the
     // previous frame's depth writes (write-after-write).
+    const VkPipelineStageFlags2 sceneReaders =
+        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | (dlss ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_2_NONE);
     std::vector<VkImageMemoryBarrier2> toAttachments = {
         imageBarrier(hdrTarget_->image(), VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
-                     VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                     VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, sceneReaders,
                      0, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                      VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT),
         imageBarrier(velocityTarget_->image(), VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
-                     VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                     VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, sceneReaders,
                      0, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                      VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT),
         imageBarrier(swapchain_->depthImage(), VK_IMAGE_ASPECT_DEPTH_BIT,
                      VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
                      VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT |
-                         VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,  // last frame's particles read it
+                         sceneReaders,  // last frame's particles read it
                      VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
                      VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
                      VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT),
@@ -6117,6 +6254,7 @@ void Application::drawFrame() {
         pauseMenu_.matchActive = matchEnabled_;
         pauseMenu_.device = inputDevice_;
         pauseMenu_.graphics = graphicsOptions();
+        pauseMenu_.about = about();
         PauseMenu::draw(*hud_, {extent.width, extent.height}, pauseMenu_);
     }
 
@@ -6141,7 +6279,7 @@ void Application::drawFrame() {
         imageBarrier(hdrTarget_->image(), VK_IMAGE_ASPECT_COLOR_BIT,
                      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                      VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                     VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                     VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, sceneReaders,
                      VK_ACCESS_2_SHADER_READ_BIT),
         // Always transitioned, even when the debug view is off -- the
         // tonemap pass's descriptor set has this bound as SHADER_READ_ONLY
@@ -6149,7 +6287,7 @@ void Application::drawFrame() {
         imageBarrier(velocityTarget_->image(), VK_IMAGE_ASPECT_COLOR_BIT,
                      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                      VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                     VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                     VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, sceneReaders,
                      VK_ACCESS_2_SHADER_READ_BIT),
         imageBarrier(historyWriteImage, VK_IMAGE_ASPECT_COLOR_BIT,
                      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
@@ -6176,7 +6314,7 @@ void Application::drawFrame() {
     };
     VkDependencyInfo betweenScenesDepInfo{};
     betweenScenesDepInfo.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-    betweenScenesDepInfo.imageMemoryBarrierCount = 6;
+    betweenScenesDepInfo.imageMemoryBarrierCount = dlss ? 5 : 6;  // the last is for the pass DLSS replaces
     betweenScenesDepInfo.pImageMemoryBarriers = betweenScenesBarriers;
     vkCmdPipelineBarrier2(frame.commandBuffer, &betweenScenesDepInfo);
 
@@ -6187,55 +6325,85 @@ void Application::drawFrame() {
     // firstFrame_'s single-frame case elsewhere).
     taaHistoryPrimedFrames_ = std::min(taaHistoryPrimedFrames_ + 1, 2u);
     bool taaHistoryValid = taaHistoryPrimedFrames_ >= 2;
-    // No descriptor updates here: which history slot this frame reads is
-    // baked into its own per-frame-in-flight descriptor set at startup/
-    // resize. Rewriting a shared set from here raced the other in-flight
-    // frame's command buffer -- see TaaBlendPass's header comment.
+    if (dlss) {
+        // Its place, and the same input. The depth is finished with for this frame.
+        VkImageMemoryBarrier2 toDlss = imageBarrier(
+            swapchain_->depthImage(), VK_IMAGE_ASPECT_DEPTH_BIT,
+            drawParticles ? VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+            VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        VkDependencyInfo toDlssInfo{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        toDlssInfo.imageMemoryBarrierCount = 1;
+        toDlssInfo.pImageMemoryBarriers = &toDlss;
+        vkCmdPipelineBarrier2(frame.commandBuffer, &toDlssInfo);
+        Dlss::Input in{};
+        in.colour = hdrTarget_->image();
+        in.colourView = hdrTarget_->imageView();
+        in.colourFormat = hdrTarget_->format();
+        in.motion = velocityTarget_->image();
+        in.motionView = velocityTarget_->imageView();
+        in.motionFormat = velocityTarget_->format();
+        in.depth = swapchain_->depthImage();
+        in.depthView = swapchain_->depthImageView();
+        in.depthFormat = swapchain_->depthFormat();
+        in.jitter = {-jitter.x, jitter.y};
+        in.reset = viewCut;
+        in.milliseconds = static_cast<float>(performanceSample_.ms[FrameProfiler::Frame]);
+        // If it ever fails, this frame is lost and the next is drawn without it.
+        dlssFailed_ = !dlss_->evaluate(frame.commandBuffer, in);
+        ++dlssFrames_;
+    } else {
+        // No descriptor updates here: which history slot this frame reads is
+        // baked into its own per-frame-in-flight descriptor set at startup/
+        // resize. Rewriting a shared set from here raced the other in-flight
+        // frame's command buffer -- see TaaBlendPass's header comment.
 
-    VkRenderingAttachmentInfo taaColorAttachment{};
-    taaColorAttachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-    taaColorAttachment.imageView = taaHistory_->imageView(currentFrame_);
-    taaColorAttachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    taaColorAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-    taaColorAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        VkRenderingAttachmentInfo taaColorAttachment{};
+        taaColorAttachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+        taaColorAttachment.imageView = taaHistory_->imageView(currentFrame_);
+        taaColorAttachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        taaColorAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        taaColorAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
 
-    VkRenderingInfo taaRenderingInfo{};
-    taaRenderingInfo.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
-    taaRenderingInfo.renderArea = {{0, 0}, extent};
-    taaRenderingInfo.layerCount = 1;
-    taaRenderingInfo.colorAttachmentCount = 1;
-    taaRenderingInfo.pColorAttachments = &taaColorAttachment;
+        VkRenderingInfo taaRenderingInfo{};
+        taaRenderingInfo.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+        taaRenderingInfo.renderArea = {{0, 0}, extent};
+        taaRenderingInfo.layerCount = 1;
+        taaRenderingInfo.colorAttachmentCount = 1;
+        taaRenderingInfo.pColorAttachments = &taaColorAttachment;
 
-    // Same standard (non-negated) viewport reasoning as tonemapViewport
-    // below -- this is also a fullscreen triangle in plain Vulkan NDC, no
-    // projection matrix involved.
-    VkViewport taaViewport{};
-    taaViewport.x = 0.0f;
-    taaViewport.y = 0.0f;
-    taaViewport.width = static_cast<float>(extent.width);
-    taaViewport.height = static_cast<float>(extent.height);
-    taaViewport.minDepth = 0.0f;
-    taaViewport.maxDepth = 1.0f;
+        // Same standard (non-negated) viewport reasoning as tonemapViewport
+        // below -- this is also a fullscreen triangle in plain Vulkan NDC, no
+        // projection matrix involved.
+        VkViewport taaViewport{};
+        taaViewport.x = 0.0f;
+        taaViewport.y = 0.0f;
+        taaViewport.width = static_cast<float>(extent.width);
+        taaViewport.height = static_cast<float>(extent.height);
+        taaViewport.minDepth = 0.0f;
+        taaViewport.maxDepth = 1.0f;
 
-    vkCmdBeginRendering(frame.commandBuffer, &taaRenderingInfo);
-    vkCmdSetViewport(frame.commandBuffer, 0, 1, &taaViewport);
-    vkCmdSetScissor(frame.commandBuffer, 0, 1, &scissor);
-    taaBlendPass_->render(frame.commandBuffer, currentFrame_, taaHistoryValid, taaEnabled_,
-                          glm::vec2(-jitter.x, jitter.y));
-    vkCmdEndRendering(frame.commandBuffer);
+        vkCmdBeginRendering(frame.commandBuffer, &taaRenderingInfo);
+        vkCmdSetViewport(frame.commandBuffer, 0, 1, &taaViewport);
+        vkCmdSetScissor(frame.commandBuffer, 0, 1, &scissor);
+        taaBlendPass_->render(frame.commandBuffer, currentFrame_, taaHistoryValid, taaEnabled_,
+                              glm::vec2(-jitter.x, jitter.y));
+        vkCmdEndRendering(frame.commandBuffer);
 
-    // taaHistory_'s freshly-written slot needs to move from attachment-write
-    // to shader-read before the tonemap pass samples it.
-    VkImageMemoryBarrier2 taaToTonemapBarrier = imageBarrier(
-        taaHistory_->image(currentFrame_), VK_IMAGE_ASPECT_COLOR_BIT,
-        VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT);
-    VkDependencyInfo taaToTonemapDepInfo{};
-    taaToTonemapDepInfo.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-    taaToTonemapDepInfo.imageMemoryBarrierCount = 1;
-    taaToTonemapDepInfo.pImageMemoryBarriers = &taaToTonemapBarrier;
-    vkCmdPipelineBarrier2(frame.commandBuffer, &taaToTonemapDepInfo);
+        // taaHistory_'s freshly-written slot needs to move from attachment-write
+        // to shader-read before the tonemap pass samples it.
+        VkImageMemoryBarrier2 taaToTonemapBarrier = imageBarrier(
+            taaHistory_->image(currentFrame_), VK_IMAGE_ASPECT_COLOR_BIT,
+            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT);
+        VkDependencyInfo taaToTonemapDepInfo{};
+        taaToTonemapDepInfo.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+        taaToTonemapDepInfo.imageMemoryBarrierCount = 1;
+        taaToTonemapDepInfo.pImageMemoryBarriers = &taaToTonemapBarrier;
+        vkCmdPipelineBarrier2(frame.commandBuffer, &taaToTonemapDepInfo);
+    }
     bloomPass_->render(frame.commandBuffer, currentFrame_, glowEnabled_ && !showVelocityDebug_);
 
     // Single exposure/tonemap/display-encoding pass: maps taaHistory_'s

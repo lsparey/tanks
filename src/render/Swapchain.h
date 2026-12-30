@@ -31,6 +31,10 @@ public:
     VkExtent2D renderExtent() const;
     float renderScale() const { return renderScale_; }
     void setRenderScale(float scale);
+    // Whether pictures can be copied straight onto the window.
+    bool canCopyTo() const { return canCopyTo_; }
+    // An exact size instead of a share, as DLSS asks for; {0, 0} goes back to the scale.
+    void setRenderExtent(VkExtent2D exact);
     VkFormat imageFormat() const { return imageFormat_; }
     VkFormat depthFormat() const { return depthFormat_; }
     size_t imageCount() const { return images_.size(); }
@@ -66,6 +70,8 @@ private:
     VkFormat imageFormat_ = VK_FORMAT_UNDEFINED;
     VkExtent2D extent_{};
     float renderScale_ = 1.0f;
+    VkExtent2D exactRenderExtent_{};
+    bool canCopyTo_ = false;
 
     VkFormat depthFormat_ = VK_FORMAT_D32_SFLOAT;
     VkImage depthImage_ = VK_NULL_HANDLE;

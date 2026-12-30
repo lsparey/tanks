@@ -8,6 +8,7 @@
 #include <iostream>
 #include <optional>
 #include <stdexcept>
+#include <string>
 
 #ifdef _WIN32
 #include <windows.h>  // before GLFW, which would define APIENTRY itself
@@ -44,7 +45,7 @@ std::optional<Application::ScreenshotRequest> parseScreenshotRequest(int argc, c
 int main(int argc, char** argv) {
     try {
         bool profile = false;
-        std::optional<int> treeShadowMode, rayQuality, bouncedLight;
+        std::optional<int> treeShadowMode, rayQuality, bouncedLight, dlss;
         std::optional<float> renderScale;
         bool shadowPreview = false, freezeWind = false, drivePreview = false;
         std::optional<TankDirt> tankDirt;
@@ -120,6 +121,25 @@ int main(int argc, char** argv) {
                 if (++i < argc) renderScale = std::strtof(argv[i], &end);
                 if (i >= argc || end == argv[i] || *end != '\0' || !(*renderScale >= 0.25f && *renderScale <= 1.0f))
                     throw std::runtime_error("--render-scale requires a fraction from 0.25 to 1");
+            }
+            if (std::strcmp(argv[i], "--dlss") == 0) {
+                constexpr const char* kModes[] = {"off", "auto", "quality", "balanced", "performance", "ultra-performance", "dlaa"};
+                const char* wanted = ++i < argc ? argv[i] : "";
+                for (int mode = 0; mode < Dlss::ModeCount; ++mode) if (std::strcmp(wanted, kModes[mode]) == 0) dlss = mode;
+                if (!dlss) throw std::runtime_error("--dlss requires off, auto, quality, balanced, performance, ultra-performance or dlaa");
+                continue;
+            }
+            // For finding out, on a card that can, which way round DLSS wants what it is told.
+            if (std::strcmp(argv[i], "--dlss-try") == 0) {
+                const std::string what = ++i < argc ? argv[i] : "";
+                if (what == "jitter-x") Dlss::trial.jitterSign.x = -1.0f;
+                else if (what == "jitter-y") Dlss::trial.jitterSign.y = -1.0f;
+                else if (what == "motion-x") Dlss::trial.motionSign.x = -1.0f;
+                else if (what == "motion-y") Dlss::trial.motionSign.y = -1.0f;
+                else if (what == "fixed-exposure") Dlss::trial.fixedExposure = true;
+                else if (what == "plain-textures") Dlss::trial.textureBias = 0.0f;
+                else throw std::runtime_error("--dlss-try requires jitter-x, jitter-y, motion-x, motion-y, fixed-exposure or plain-textures");
+                continue;
             }
             if (std::strcmp(argv[i], "--menu") == 0) showTerrainMenu = true;
             if (std::strcmp(argv[i], "--no-menu") == 0) noMenu = true;
@@ -226,6 +246,7 @@ int main(int argc, char** argv) {
         if (treeShadowMode) graphics.treeShadowMode = *treeShadowMode;
         if (rayQuality) graphics.rayQuality = *rayQuality;
         if (renderScale) graphics.renderScale = *renderScale;
+        if (dlss) graphics.dlss = *dlss;
         if (treeLodMode) graphics.fullTreeDetail = *treeLodMode == Application::TreeLodMode::Full;
         // Someone playing a released copy gets the whole screen unless they chose otherwise.
         // Working on the game wants a window every time.
@@ -256,6 +277,7 @@ int main(int argc, char** argv) {
         GameSession session;
         GameSetup& setup = session.setup;
         setup.showMenu = showTerrainMenu;
+        session.backdrop = remember;
         setup.seed = seed.value_or(std::random_device{}());
         // The menu opens on its own choices, whatever the other options say.
         if (!showTerrainMenu) {

@@ -35,6 +35,8 @@
 #include "../render/SceneAccelerationStructure.h"
 #include "../render/Swapchain.h"
 #include "../render/ParticlePass.h"
+#include "../render/Backdrop.h"
+#include "../render/Dlss.h"
 #include "../render/TaaBlendPass.h"
 #include "../render/Texture.h"
 #include "../render/TonemapPass.h"
@@ -124,6 +126,8 @@ public:
     // per-pixel (ray queries above all) scales with it while the HUD stays
     // native. RESOLUTION in the pause menu; --render-scale on the CLI.
     void setRenderScale(float scale);
+    // One of Dlss::Mode, in place of the render scale and TAA where the card can. --dlss.
+    void setDlss(int mode);
     // 0 off, 1 one bounce, 2 full: two bounces and twice the rays. Either needs shadows on.
     void setBouncedLight(int level);
     // Starts with `start`: the saved choices, changed by any command-line options. Later
@@ -751,6 +755,12 @@ private:
     std::unique_ptr<HistoryBuffer> taaHistory_;
     std::unique_ptr<ParticlePass> particlePass_;
     std::unique_ptr<TaaBlendPass> taaBlendPass_;
+    std::unique_ptr<Dlss> dlss_;
+    std::unique_ptr<Backdrop> backdrop_;  // until the game itself is drawn
+    int dlssMode_ = Dlss::Off;  // what was chosen; dlss_->running() is whether it is in use
+    uint32_t dlssFrames_ = 0;
+    glm::vec3 dlssAhead_{0.0f};
+    bool dlssFailed_ = false;
     bool taaEnabled_ = true;
     // Both ping-pong slots need one real write before either holds a
     // meaningful "previous frame" -- unlike firstFrame_'s single-frame case.
@@ -915,9 +925,14 @@ private:
     // The internal-resolution scene targets and the full-resolution TAA
     // history, plus every descriptor that points at them.
     void recreateRenderTargets();
+    void chooseDlss();
     std::string nextScreenshotPath();
     // Presents one frame of 2D drawing outside the main loop: the terrain menu
     // or the loading screen.
+    Credits::About about() const;
+    // The first thing seen: the name of the game, who made it and on what terms.
+    void showSplash();
+    void darkenBackdrop();
     void presentOverlay(const std::function<void()>& draw);
     // Shows what loading is about to do; see LoadingScreen::update.
     void showLoading(LoadingScreen::Stage stage, float fraction, std::string_view detail);

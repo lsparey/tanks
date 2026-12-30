@@ -1,10 +1,12 @@
 #pragma once
 
+#include <cstdint>
 #include <span>
 #include <vector>
 
 #include <glm/glm.hpp>
 
+#include "Credits.h"
 #include "InputDevice.h"
 #include "../render/HudGeometry.h"
 
@@ -15,10 +17,10 @@
 // through layout()'s hit rectangles and applies the results (toggling
 // renderer options, quitting) itself.
 namespace PauseMenu {
-enum class Page { Root, Controls, Graphics, Help };
+enum class Page { Root, Controls, Graphics, Help, Credits };
 
 // One row of the Graphics page; the order here is the order drawn.
-enum class GraphicsRow { Display, Resolution, Shadows, TreeShadows, BouncedLight, RayQuality, AmbientOcclusion, TreeDetail, Reflections, AntiAliasing, Glow, Sound, Count };
+enum class GraphicsRow { Display, Dlss, Resolution, Shadows, TreeShadows, BouncedLight, RayQuality, AmbientOcclusion, TreeDetail, Reflections, AntiAliasing, Glow, Sound, Count };
 struct Graphics {
     bool fullScreen = false;
     bool shadows = true;
@@ -30,13 +32,18 @@ struct Graphics {
     bool fullTreeDetail = false;
     bool reflections = true;
     bool antiAliasing = true;
+    int dlss = 0;            // Dlss::Mode; stands in for renderScale and antiAliasing
+    uint32_t dlssModes = 0;  // bit n: mode n can be used here. Not a choice, and not saved
     bool glow = true;
     bool sound = true;
 };
 
+// In the menu's order, which is Dlss::Mode's.
+const char* dlssName(int mode);
+
 // Item ids reported by layout(). Graphics rows are ItemGraphicsRow +
 // int(GraphicsRow).
-enum Item : int { ItemControls, ItemGraphics, ItemHelp, ItemNewGame, ItemQuit, ItemBack, ItemGraphicsRow };
+enum Item : int { ItemControls, ItemGraphics, ItemHelp, ItemCredits, ItemNewGame, ItemQuit, ItemBack, ItemLicences, ItemGraphicsRow };
 
 struct State {
     Page page = Page::Root;
@@ -45,6 +52,7 @@ struct State {
     bool matchActive = false;  // hides free-camera controls, same as the H overlay
     Graphics graphics;
     InputDevice device = InputDevice::Keyboard;  // whose buttons are named
+    Credits::About about;
 };
 
 struct Rect {

@@ -239,6 +239,11 @@ To release a version, push a tag such as `v0.1.0`. The workflow then drafts a re
 with the installer and the zip attached, which stays hidden until published from the
 repository's Releases page.
 
+The installer's pictures are in `tools/installer`. What it asks people to agree to, and the
+`LICENCES.txt` that the pause menu's credits page opens, are put together by
+`cmake/Licences.cmake` when the game is packaged. A library added to the game needs a line in
+the `foreach(LIBRARY ...)` of `CMakeLists.txt` and one in `src/core/Credits.cpp`.
+
 To build it yourself, install Visual Studio 2022 or newer with "Desktop development with C++",
 Git, and the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home#windows). Then, in an
 "x64 Native Tools Command Prompt":
@@ -257,6 +262,26 @@ out\windows\tanks.exe
 gathers the program, compiled shaders and models. The game uses the files beside it
 when they are there, and the source tree otherwise.
 
+### With NVIDIA DLSS
+
+DLSS draws fewer pixels and makes a full-size picture of them, on GeForce RTX cards. It is NVIDIA's
+and not open source, so none of it is in this repository and an ordinary build is without it. To
+build with it, get [their SDK](https://github.com/NVIDIA/DLSS), read its `LICENSE.txt` (using it
+accepts that), and add `-DTANKS_DLSS_SDK=<its folder>` when configuring. On a card that can use it,
+at 1920x1080 or more, the Graphics page then has an NVIDIA DLSS row, which takes the place of
+RENDER RESOLUTION and ANTI-ALIASING while it is on. Anywhere else the game is as it would be without.
+`--dlss off|auto|quality|balanced|performance|ultra-performance|dlaa` sets it for one run, and
+`--measure` times it.
+
+**Before a build with DLSS is released to anyone**, NVIDIA must have approved in writing how the
+splash screen, credits and any web page name them (send samples two weeks ahead), and the build must
+use their release library, not `TANKS_DLSS_DEBUG`. The `DLSS test build` workflow is only for trying it:
+started by hand, it puts a zip in a draft release that only people with write access can see.
+
+`Dlss.cpp` holds everything that touches their SDK. If the picture shakes, smears or swims, the
+usual cause is a direction or sign: `--dlss-try jitter-x`, `jitter-y`, `motion-x`, `motion-y`,
+`fixed-exposure` and `plain-textures` each turn one thing round, and can be repeated.
+
 ## Run
 
 Start the interactive prototype with:
@@ -264,6 +289,9 @@ Start the interactive prototype with:
 ```bash
 ./build/tanks
 ```
+
+A splash screen comes first, for three seconds or until a key is pressed, then the start menu.
+Anything automatic, such as `--view` or a screenshot, goes without both.
 
 Runtime assets are found in the source tree, so the executable may also
 be launched from another working directory. Startup prints the selected GPU,
@@ -771,4 +799,6 @@ readback, so it does not depend on desktop screenshot support.
 
 ## License
 
-This project is licensed under the [MIT License](LICENSE.md).
+This project is licensed under the [MIT License](LICENSE.md). The libraries built into it have their
+own licences, which go with every packaged copy. `licenses/dlss-third-party.txt` is only for builds
+with DLSS. `assets/screens/splash.jpg` is a picture of the game.

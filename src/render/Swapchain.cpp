@@ -119,6 +119,8 @@ void Swapchain::create() {
     // screenshot capture can copy the final resolved frame straight off
     // the presentable image -- see Application::drawFrame's capture block.
     createInfo.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    canCopyTo_ = support.capabilities.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    if (canCopyTo_) createInfo.imageUsage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;  // see Backdrop
 
     uint32_t queueFamilyIndices[] = {ctx_.graphicsQueueFamily(), ctx_.presentQueueFamily()};
     if (ctx_.graphicsQueueFamily() != ctx_.presentQueueFamily()) {
@@ -163,6 +165,7 @@ void Swapchain::createImageViews() {
 }
 
 VkExtent2D Swapchain::renderExtent() const {
+    if (exactRenderExtent_.width) return exactRenderExtent_;
     auto scaled = [&](uint32_t size) {
         return std::max(1u, static_cast<uint32_t>(std::lround(size * renderScale_)));
     };
@@ -171,6 +174,12 @@ VkExtent2D Swapchain::renderExtent() const {
 
 void Swapchain::setRenderScale(float scale) {
     renderScale_ = std::clamp(scale, 0.25f, 1.0f);
+    destroyDepthResources();
+    createDepthResources();
+}
+
+void Swapchain::setRenderExtent(VkExtent2D exact) {
+    exactRenderExtent_ = exact;
     destroyDepthResources();
     createDepthResources();
 }

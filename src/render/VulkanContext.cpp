@@ -1,11 +1,14 @@
 #include "VulkanContext.h"
 
+#include <algorithm>
 #include <cstring>
 #include <iostream>
 #include <optional>
 #include <set>
+#include <string>
 #include <vector>
 
+#include "Dlss.h"
 #include "RayTracingFunctions.h"
 #include "RayTracingSupport.h"
 #include "VulkanCheck.h"
@@ -112,6 +115,11 @@ std::vector<const char*> getRequiredInstanceExtensions() {
         extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
     }
     return extensions;
+}
+
+void addMissing(std::vector<const char*>& names, const std::vector<std::string>& more) {
+    for (const std::string& name : more)
+        if (std::none_of(names.begin(), names.end(), [&](const char* n) { return name == n; })) names.push_back(name.c_str());
 }
 
 QueueFamilyIndices findQueueFamilies(VkPhysicalDevice device, VkSurfaceKHR surface) {
@@ -222,6 +230,8 @@ void VulkanContext::createInstance() {
     appInfo.apiVersion = VK_API_VERSION_1_3;
 
     auto extensions = getRequiredInstanceExtensions();
+    const std::vector<std::string> forDlss = Dlss::instanceExtensions();
+    addMissing(extensions, forDlss);
 
     VkInstanceCreateInfo createInfo{};
     createInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
@@ -358,13 +368,17 @@ void VulkanContext::createLogicalDevice() {
     vkGetPhysicalDeviceProperties(physicalDevice_, &properties);
     maxIndirectDrawCount_ = properties.limits.maxDrawIndirectCount;
 
+    std::vector<const char*> extensions = kDeviceExtensions;
+    const std::vector<std::string> forDlss = Dlss::deviceExtensions(instance_, physicalDevice_);
+    addMissing(extensions, forDlss);
+
     VkDeviceCreateInfo createInfo{};
     createInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
     createInfo.pNext = &features2;
     createInfo.queueCreateInfoCount = static_cast<uint32_t>(queueCreateInfos.size());
     createInfo.pQueueCreateInfos = queueCreateInfos.data();
-    createInfo.enabledExtensionCount = static_cast<uint32_t>(kDeviceExtensions.size());
-    createInfo.ppEnabledExtensionNames = kDeviceExtensions.data();
+    createInfo.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
+    createInfo.ppEnabledExtensionNames = extensions.data();
     if (kEnableValidationLayers) {
         createInfo.enabledLayerCount = static_cast<uint32_t>(kValidationLayers.size());
         createInfo.ppEnabledLayerNames = kValidationLayers.data();

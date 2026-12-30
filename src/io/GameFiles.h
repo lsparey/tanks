@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <string>
 
 // Where the folder holding shaders/ and assets/ is: beside the program in a
@@ -8,3 +9,5 @@
 std::string gameFile(const std::string& path);
 // Whether it is a packaged game, which someone is playing rather than working on.
 bool isPackagedGame();
+// The folder the program itself is in.
+std::filesystem::path programFolder();

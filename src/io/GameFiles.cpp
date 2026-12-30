@@ -7,8 +7,6 @@
 #include <windows.h>
 #endif
 
-namespace {
-
 std::filesystem::path programFolder() {
 #ifdef _WIN32
     std::wstring name(32768, L'\0');  // the longest path Windows can return
@@ -19,6 +17,8 @@ std::filesystem::path programFolder() {
     return std::filesystem::read_symlink("/proc/self/exe", error).parent_path();
 #endif
 }
+
+namespace {
 
 // Empty unless the game's files are beside the program.
 std::string packageRoot() {
