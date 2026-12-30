@@ -114,9 +114,6 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 | ID | Item | Size | Tier | Source |
 | --- | --- | --- | --- | --- |
 | R8 | **Wheelspin.** Wheels follow the ground and the track sags and bends with them (`RunningGear`). Left: tracks that slip when the tank struggles for grip, visually only. | S | Base | carried |
-| R12 | Ray-traced tree shadows that sway with the trees, and a check for grain in motion. | M | High | carried |
-| R13 | **Finish bounced light.** It is in the Graphics menu now: ON (one bounce, 23.6 ms in a match on the A370M) and FULL (two bounces and twice the rays, 50 ms there; meant for Luke's RTX 5080, and not yet tried on it). Left: textured hits other than grass, a proper denoiser, hedges, bushes and grass in the ray-traced scene. | L | High | carried |
-| R14 | Cached light probes, if indirect light still looks wrong on base hardware. | L | Base | carried |
 | R16 | Time of day, weather and volumetric fog. | L | High | carried |
 
 ## Gameplay and audio
@@ -208,6 +205,11 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 - **Grass grows in patches and tufts.** `swardAt` in `ground_cover.glsl` gives each patch its colour, height and
   tuftedness from noise alone, so blades, the ground beneath, and rays that land on it all agree. `grass.vert` draws
   most blades into tufts 0.42 m apart. Keep new contrast at that scale, not blade by blade, which shimmers.
+- **Bounced light is finished** (December 2026). It hardly differs from OFF on open ground however well it is done, as
+  grass under a bright sky has little to bounce, so bushes in the ray-traced scene, a denoiser and stored light were
+  dropped. No grain shows, even while moving. Leaves are left out: rays from inside a crown hit its own hull and turned
+  trees nearly black. Ray-traced tree shadows cost twice the maps and lose the glow of leaves, so making them sway was
+  dropped too.
 - **Bounced light** is compiled as separate shaders (`basic_gi`, `basic_gi_full`): having the second bounce present but
   unused made ON a third slower. Pipelines are made on several threads, which cut a first start from 12.8 s to 7.5 s.
 - **Grass is drawn before the ground** and shares its material rules through
@@ -226,7 +228,7 @@ cost no longer lands on the others. Never give a trace its own ray query object.
   show them in life, and they cost about half a millisecond.
 - **The land beyond the map is in the ray-traced scene for reflections only** (`kReflectionMask`). Water looks as far as
   800 m for it; shadow, ambient and bounce rays must never hit it.
-- **What Luke wants next in graphics (December 2026): light, then weather** (R12, R13, R14, R16). The rest of the terrain and
+- **What Luke wants next in graphics (December 2026): light, then weather** (light is done; R16 is next). The rest of the terrain and
   graphics lists matters little to them.
 - **Wheel travel is only for show** (`Tank::updateWheels`): it reads the ground and never feeds back into handling. The
   track keeps its length by giving up slack along the top. Each shoe carries its own length of belt. `running_gear_test`

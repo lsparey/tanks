@@ -216,10 +216,7 @@ int main(int argc, char** argv) {
         }
         PauseMenu::Graphics graphics = saved;
         if (bouncedLight) graphics.bouncedLight = *bouncedLight;
-        if (treeShadowMode) {
-            graphics.treeShadowMode = *treeShadowMode;
-            if (*treeShadowMode != 0 && !bouncedLight) graphics.bouncedLight = 0;  // it would bring the rays back
-        }
+        if (treeShadowMode) graphics.treeShadowMode = *treeShadowMode;
         if (rayQuality) graphics.rayQuality = *rayQuality;
         if (renderScale) graphics.renderScale = *renderScale;
         if (treeLodMode) graphics.fullTreeDetail = *treeLodMode == Application::TreeLodMode::Full;

@@ -772,14 +772,14 @@ const float kIndirectRange = 30.0;
 // Fraction of direct sun a thin leaf passes to its underside as a warm
 // glow -- lets the underside of a canopy read as lit foliage rather than a
 // black ceiling when a bounce ray hits it from below.
-const float kLeafUndersideTransmit = 0.22;
+const float kLeafUndersideTransmit = 0.40;
 // Diffuse skylight a crown passes through to the ground beneath it. The hull
 // the gather rays hit is opaque, but a real canopy is not: leaves transmit a
 // good fraction of the sky above them, green-shifted, and that is most of
 // the light in a tree's shade on an overcast-bright day. Without this term
 // deep shade under the copse measured ~0.10 of sunlit turf against the
 // reference photos' ~0.15, and read as a grey-black pit rather than shade.
-const float kCanopySkyTransmit = 0.35;
+const float kCanopySkyTransmit = 0.60;
 const vec3 kCanopyTransmitTint = vec3(0.72, 1.0, 0.55);
 
 #ifdef GLOBAL_ILLUMINATION
@@ -798,9 +798,11 @@ vec2 indirectPoint(vec2 start, int n) {
     return fract(start + float(n) * vec2(0.7548776662, 0.5698402910));
 }
 
+const float kLaterBounces = 1.6;
 // What a bounce ray sees the ground as: the mixture of grasses growing there.
 vec3 indirectAlbedoAt(uint material, vec3 position) {
-    vec3 albedo = indirectHitAlbedo(material);
+    // With what later bounces would add, which are not followed.
+    vec3 albedo = indirectHitAlbedo(material) * kLaterBounces;
     if (material == 1u && max(abs(position.x), abs(position.z)) < 0.5 * kTerrainWorldSize)
         albedo *= swardAt(position.xz).tint;
     return albedo;
@@ -1737,12 +1739,13 @@ void main() {
         aoSamples = min(aoSamples, 1);
     }
     bool shadowsEnabled = frame.windTime.z > 0.5;
-    // One-bounce indirect (see traceIndirect): rays-mode only, and the
+    // One-bounce indirect (see traceIndirect), and the
     // single most expensive thing in it -- each sample is a closest-hit
     // query plus, on a hit, a shadow ray. Four per pixel near, two far, with
     // the temporal filter doing the rest.
-    bool giEnabled = kGlobalIllumination && rayQuality && shadowsEnabled && frame.skyZenith.w > 0.5;
-    int giSamples = giEnabled ? (currentViewDist < 45.0 ? 4 : 2) : 0;
+    bool giEnabled = kGlobalIllumination && shadowsEnabled && frame.skyZenith.w > 0.5;
+    // Blades of grass are too thin to show the noise of one ray each.
+    int giSamples = !giEnabled ? 0 : isDynamicObject > 0.5 ? 4 : thinPlant ? 1 : currentViewDist < 45.0 ? 3 : 2;
     // Tree leaves in the mapped-shadow modes skip their per-pixel ray
     // queries entirely: canopy self-shadowing (the dominant lighting cue on
     // foliage) already comes from mappedTreeShadow below, and leaves are

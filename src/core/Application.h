@@ -120,7 +120,7 @@ public:
     // per-pixel (ray queries above all) scales with it while the HUD stays
     // native. RESOLUTION in the pause menu; --render-scale on the CLI.
     void setRenderScale(float scale);
-    // 0 off, 1 one bounce, 2 full: two bounces and twice the rays. Any needs ray-traced tree shadows.
+    // 0 off, 1 one bounce, 2 full: two bounces and twice the rays. Either needs shadows on.
     void setBouncedLight(int level);
     // Starts with `start`: the saved choices, changed by any command-line options. Later
     // choices are added to `saved` and written to savedTo; an empty path saves nothing.
@@ -129,7 +129,7 @@ public:
     const PauseMenu::Graphics& savedGraphics() const { return savedGraphics_; }
     // The GI pipeline variants only do anything in the ray-traced tree
     // shadow mode (basic.frag gates on both), so don't pay for them elsewhere.
-    bool giPipelineActive() const { return bouncedLight_ > 0 && treeShadowMode_ == 0 && shadowsEnabled_; }
+    bool giPipelineActive() const { return bouncedLight_ > 0 && shadowsEnabled_; }
     // App-local deterministic driving check (fixed timestep, forward drive
     // held between fixed frames) for inspecting temporal artifacts --
     // ghosting/trails behind the moving tank -- in automated captures,

@@ -679,7 +679,7 @@ void Pipeline::createPipeline(VkFormat colorFormat, VkFormat depthFormat, VkForm
     colorBlendAttachments[3] = velocityBlendAttachment;
     depthStencil.depthWriteEnable = VK_FALSE;
     depthStencil.depthCompareOp = VK_COMPARE_OP_EQUAL;
-    createSurfaces({Surface::TreeFoliage}, 1);
+    createSurfaces({Surface::TreeFoliage}, 0);
 
     // Grass works the same way, from blades generated in its own vertex
     // shader and visible from both sides.

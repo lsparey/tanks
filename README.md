@@ -665,8 +665,9 @@ See [the redesign and validation notes](docs/archive/SHADOW_REDESIGN.md).
 
 **Bounced light** (BOUNCED LIGHT on the Graphics page, `--gi` or `--gi-full`) traces
 the light that surfaces pass to each other, so shade picks up colour from what is around
-it. It turns ray-traced tree shadows on. FULL follows light for a second bounce with twice
-the rays, and needs a much faster graphics card.
+it. It works with either kind of tree shadow, and leaves the crowns of trees out. FULL follows
+light for a second bounce with twice the rays, and needs a much faster graphics card. On open
+ground neither looks very different from OFF.
 
 ## Following camera
 

@@ -2242,7 +2242,6 @@ void Application::toggleShadows() {
 
 void Application::cycleTreeShadows() {
     setTreeShadowMode((treeShadowMode_ + 1) % 2);
-    if (treeShadowMode_ != 0) bouncedLight_ = 0;  // it needs the rays
     const char* names[] = {"ray traced", "shadow maps (PCSS)"};
     std::cout << "Tree shadows: " << names[treeShadowMode_] << "\n";
     profiler_.clear();
@@ -2270,7 +2269,6 @@ void Application::toggleAmbientOcclusion() {
 
 void Application::setBouncedLight(int level) {
     bouncedLight_ = std::clamp(level, 0, 2);
-    if (bouncedLight_ > 0) setTreeShadowMode(0);
     shadowHistoryReset_ = true;
     profiler_.clear();
     performanceWarmup_ = 60;
@@ -3915,7 +3913,7 @@ std::vector<AccelerationStructure::Instance> Application::gatherRayTracingInstan
     const auto extent = swapchain_->extent();
     const float pixelScale = std::abs(camera_.projMatrix(float(extent.width)/extent.height)[1][1])
         * extent.height * .5f;
-    const bool treeOcclusionNeeded = shadowsEnabled_ && (aoEnabled_ || treeShadowMode_ == 0);
+    const bool treeOcclusionNeeded = shadowsEnabled_ && (aoEnabled_ || treeShadowMode_ == 0 || bouncedLight_ > 0);
     performanceSample_.treeReflectionTriangles = 0;
     for (auto& tree : trees_) {
         const auto placement = tree.worldMatrix();
@@ -5370,7 +5368,7 @@ void Application::drawFrame() {
         const auto stream = depthOnly ? Mesh::Stream::Positions : Mesh::Stream::Full;
         vkCmdBindPipeline(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
                           depthOnly ? pipeline_->foliageDepthHandle()
-                                    : pipeline_->handle(Pipeline::Surface::TreeFoliage, giPipelineActive() ? bouncedLight_ : 0));
+                                    : pipeline_->handle(Pipeline::Surface::TreeFoliage, 0));
         for (size_t variant = 0; variant < treeVariantCount; ++variant) {
             const auto& batch = foliageBatches[variant];
             if (!batch.count) continue;

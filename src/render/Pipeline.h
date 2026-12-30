@@ -311,9 +311,10 @@ public:
     // Pipeline.cpp for why the indirect gather has to be compiled out of the
     // default variant entirely. Sky traces no rays, so every value returns the
     // same pipeline.
-    // Leaves stop at one bounce: a second hardly shows in a crown, and costs the most there.
+    // Leaves gather none: rays start inside the crown's own hull, which turned trees
+    // nearly black at a greater cost than everything else together.
     VkPipeline handle(Surface surface, int bounces) const {
-        return surfacePipelines_[surface == Surface::Sky ? 0 : surface == Surface::TreeFoliage ? std::min(bounces, 1) : bounces]
+        return surfacePipelines_[surface == Surface::Sky || surface == Surface::TreeFoliage ? 0 : bounces]
                                 [static_cast<size_t>(surface)];
     }
     VkDescriptorSetLayout sceneSetLayout() const { return descriptorSetLayout_; }
