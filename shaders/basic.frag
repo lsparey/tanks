@@ -217,6 +217,8 @@ float heightMix(float a, float b, float amount, float softness) {
 
 #include "fields.glsl"
 
+#include "rain.glsl"
+
 // Slope of a lake's wind ripples at a point (xy), and how much ripple is too
 // fine to draw at this pixel size (z). Waves run within a wide fan around the
 // wind, each at the speed its length gives it in nature.
@@ -345,7 +347,8 @@ float cloudShadow(vec3 worldPos) {
     // its drawn edge hard.
     float density = textureLod(environmentClouds, uv, 1.0).a;
     float cover = smoothstep(frame.cloudColor.w - 0.08, frame.cloudColor.w + 0.22, density);
-    return 1.0 - cover * kCloudShadowStrength;
+    // No gap lets the sun through while it rains.
+    return mix(1.0 - cover * kCloudShadowStrength, 0.52, frame.rayBudget.z);
 }
 
 // Reimplements TrackTextureGenerator's tread-link ridge pattern as a
@@ -1267,6 +1270,47 @@ void main() {
             tankWear *= 1.0 - burnt;
         }
     }
+    // Rain wets whatever faces it, and stands on bare, level ground.
+    float rain = isWater || unlit > 0.5 ? 0.0 : frame.rayBudget.z;
+    if (isTerrain) rain *= 1.0 - fieldsOn * smoothstep(0.95, 0.99, terrainFields.g);  // not under the water
+    float puddle = 0.0;
+    vec3 rings = vec3(0.0);
+    if (rain > 0.0) {
+        const float up = normalize(fragNormal).y;
+        const float pixel = max(length(dFdx(fragWorldPos)), length(dFdy(fragWorldPos)));
+        if (isTerrain) {
+            const bool onMap = max(abs(fragWorldPos.x), abs(fragWorldPos.z)) < 0.5 * kTerrainWorldSize;
+            puddle = onMap ? rain * standingWater(fragWorldPos.xz, up) : 0.0;
+            // Muddy water, over drowned turf at its edges.
+            albedo = mix(albedo, vec3(0.060, 0.047, 0.029), 0.8 * puddle * (1.0 - bareGround));
+            albedo *= mix(vec3(1.0), mix(vec3(0.84, 0.90, 0.80), vec3(0.56), bareGround), rain);
+            roughness = mix(roughness, mix(0.70, 0.40, bareGround), 0.8 * rain);
+            wetFilm = max(wetFilm, rain * 0.55 * smoothstep(0.35, 0.8, bareGround) * smoothstep(0.30, 0.52, valueNoise2D(fragWorldPos.xz * 2.3 + 9.0)));
+            albedo *= 1.0 - 0.35 * puddle;
+            roughness = mix(roughness, 0.06, puddle);
+            f0Dielectric = mix(f0Dielectric, 0.02, puddle);
+        } else if (tankMaterial) {
+            // It runs off the sides, and lies on the flat of the hull in a broken film.
+            const float level = smoothstep(0.75, 0.95, up);
+            const vec3 at = fragModelPos + 40.0;
+            const float runs = solidNoise(at * vec3(9.0, 1.1, 9.0));  // drawn out downwards
+            const float pools = level * smoothstep(0.46, 0.56, solidNoise(at * 3.1) * 0.75 + solidNoise(at * 11.0) * 0.25);
+            const float film = rain * max(mix(0.45 + 0.55 * smoothstep(0.42, 0.62, runs), 0.8, level), pools);
+            albedo *= 1.0 - 0.46 * film;
+            roughness = mix(roughness, mix(0.24, 0.07, pools), 0.9 * film);
+            f0Dielectric = mix(f0Dielectric, 0.055, film);
+            rings.xy = rainRings(fragWorldPos.xz * 1.6, frame.windTime.x, pixel * 1.6, rain).xy * level * 0.8;
+        } else if (thinPlant || isLeaf) {
+            albedo *= mix(vec3(1.0), vec3(0.86, 0.93, 0.80), rain);
+            roughness = mix(roughness, 0.40, rain);
+        } else {
+            // Stone and bark go darker; pale sawn wood soaks it up, and its colour deepens.
+            const float soaked = rain * mix(0.6, 1.0, smoothstep(-0.2, 0.6, up));
+            albedo = mix(albedo, albedo * (rockMaterial || barkMaterial ? vec3(0.62) : 0.78 * sqrt(albedo)), soaked);
+            roughness = mix(roughness, 0.28, 0.8 * soaked);
+        }
+        if (puddle > 0.01) rings = rainRings(fragWorldPos.xz, frame.windTime.x, pixel, puddle);
+    }
     // Texture alpha times the per-draw opacity (PushConstants::opacity) --
     // both are 1.0 for every opaque draw in the scene, so this only actually
     // does something for fading ground decals like TrackMark, whose texture
@@ -2044,6 +2088,10 @@ void main() {
     // per-frame counter already reused for shadow/AO jitter, just repurposed
     // here as an animation phase.
     vec3 shadingNormal = mapped ? litNormal : normal;
+    if (rain > 0.0) {
+        if (puddle > 0.0) shadingNormal = normalize(mix(shadingNormal, vec3(0.0, 1.0, 0.0), puddle));  // it lies level
+        shadingNormal = normalize(shadingNormal + vec3(rings.x, 0.0, rings.y));
+    }
     // Wave-crest foam coverage, accumulated from the interactive wave
     // sources below and applied to the final surface colour/alpha.
     float waterFoam = 0.0, waterUnresolved = 0.0;
@@ -2066,6 +2114,11 @@ void main() {
         }
         vec2 bump = ripples.xy;
         waterUnresolved = ripples.z;
+        if (frame.rayBudget.z > 0.0) {
+            const vec3 drops = rainRings(fragWorldPos.xz, time, pixel, frame.rayBudget.z);
+            bump += drops.xy;
+            waterUnresolved += drops.z;
+        }
         // Interactive waves (shell splashes, the tank's wading wake) -- see
         // frame.waterWaves. Each live source is an expanding ring wave
         // packet: a few sinusoidal crests inside an envelope riding the
@@ -2252,6 +2305,8 @@ void main() {
         // unfiltered procedural-sky/ray-traced sample below; a full
         // prefiltered-IBL pass is later roadmap work.
         effectiveReflectivity *= mix(1.0, 0.15, roughness);
+        if (puddle > 0.0)
+            effectiveReflectivity = max(effectiveReflectivity, puddle * (0.02 + 0.98 * pow(1.0 - clamp(dot(shadingNormal, viewDir), 0.0, 1.0), 5.0)));
     }
 
     // Matte surfaces do not need an environment color at all. Keeping the

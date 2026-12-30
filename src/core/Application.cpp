@@ -389,7 +389,7 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     treeShadowMap_ = std::make_unique<TreeShadowMap>(*context_);
     pipeline_->updateTreeShadowDescriptor(treeShadowMap_->view(), treeShadowMap_->sampler());
     particlePass_ = std::make_unique<ParticlePass>(*context_, pipeline_->sceneSetLayout(), hdrTarget_->format(),
-                                                   swapchain_->depthFormat(), WeaponEffects::kMaxParticles + 16);
+                                                   swapchain_->depthFormat(), swapchain_->imageFormat(), WeaponEffects::kMaxParticles + 16);
     particlePass_->updateDepthDescriptor(swapchain_->depthImageView());
     hud_ = std::make_unique<HudRenderer>(*context_, swapchain_->imageFormat(),
                                           swapchain_->depthFormat());
@@ -1955,6 +1955,7 @@ void Application::mainLoop() {
             audio_->updateEngineSound(engine, running, intensity,
                                       tank ? glm::distance(tank->position(), camera_.position()) : 0.0f, deltaTime);
         };
+        audio_->setRain(weather().rain);
         engineSound(AudioEngine::kPlayer, tank_.get(), CombatantId::Player);
         engineSound(AudioEngine::kOpponent, matchEnabled_ && hasOpponent_ ? opponentTank_.get() : nullptr, CombatantId::Opponent);
 
@@ -3461,8 +3462,14 @@ void Application::spawnDynamicLight(glm::vec3 position, glm::vec3 color, float r
 
 WeaponEffects::Ground Application::groundAt(glm::vec3 point) const {
     const auto& materials = terrain_->state().materials;
-    if (!materials) return WeaponEffects::groundAt(0.0f, 0.4f);
-    return WeaponEffects::groundAt(materials->rockAt(point.x, point.z), materials->moistureAt(point.x, point.z));
+    WeaponEffects::Ground ground = materials ? WeaponEffects::groundAt(materials->rockAt(point.x, point.z), materials->moistureAt(point.x, point.z))
+                                             : WeaponEffects::groundAt(0.0f, 0.4f);
+    // Rain lays the dust, and makes mud of what is not stone.
+    const float rain = weather().rain;
+    ground.dust *= 1.0f - rain;
+    ground.damp = std::max(ground.damp, 0.6f * rain);
+    ground.colour *= 1.0f - 0.35f * rain;
+    return ground;
 }
 
 // A shell entering standing water: no fire, no scorch, no debris. The wave
@@ -4888,6 +4895,8 @@ void Application::drawFrame() {
     ubo.ambientColor = sky.ambientColor;
     ubo.cloudColor = sky.cloudColor;
     ubo.atmosphere = sky.atmosphere;
+    ubo.rayBudget.z = sky.rain;
+    ubo.rayBudget.w = static_cast<float>(swapchain_->extent().height);
     // cameraPos.w rides along as a per-frame varying seed for the shadow
     // jitter in basic.frag -- without it, the jitter is a pure function of
     // gl_FragCoord alone, so a static camera+tank gets the IDENTICAL 3
@@ -5593,7 +5602,8 @@ void Application::drawFrame() {
     depthAttachment.imageView = swapchain_->depthImageView();
     depthAttachment.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
     depthAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-    const bool drawParticles = !particles_.empty() || !projectiles_.empty() || powerUpSize > 0.0f;
+    const bool raining = sky.rain > 0.0f;  // the drops are drawn last, but read the depth as particles do
+    const bool drawParticles = raining || !particles_.empty() || !projectiles_.empty() || powerUpSize > 0.0f;
     depthAttachment.storeOp = drawParticles ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
     depthAttachment.clearValue.depthStencil = {1.0f, 0};
 
@@ -6550,9 +6560,22 @@ void Application::drawFrame() {
     hudRenderingInfo.colorAttachmentCount = 1;
     hudRenderingInfo.pColorAttachments = &hudColorAttachment;
 
+    if (raining && upscaled) {
+        // The upscaler has had the depth; rain reads it where particles left it.
+        const VkImageMemoryBarrier2 toRain = imageBarrier(
+            swapchain_->depthImage(), VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        VkDependencyInfo toRainInfo{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        toRainInfo.imageMemoryBarrierCount = 1;
+        toRainInfo.pImageMemoryBarriers = &toRain;
+        vkCmdPipelineBarrier2(frame.commandBuffer, &toRainInfo);
+    }
+
     vkCmdBeginRendering(frame.commandBuffer, &hudRenderingInfo);
     vkCmdSetViewport(frame.commandBuffer, 0, 1, &hudViewport);
     vkCmdSetScissor(frame.commandBuffer, 0, 1, &scissor);
+    if (raining) particlePass_->renderRain(frame.commandBuffer, currentFrame_, descriptorSet, sky.rain);
     hud_->render(frame.commandBuffer, currentFrame_);
 
     vkCmdEndRendering(frame.commandBuffer);

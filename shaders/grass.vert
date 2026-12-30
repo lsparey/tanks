@@ -7,6 +7,7 @@
 
 #include "frame.glsl"
 #include "ground_cover.glsl"
+#include "rain.glsl"
 
 layout(set = 0, binding = 4) uniform sampler2DArray groundColourTex;
 layout(set = 1, binding = 1) uniform sampler2D terrainControlTex;
@@ -188,6 +189,7 @@ void main() {
         float r = length(q) + (valueNoise2D(q * 5.0 + frame.scorchPositionRadius[i].xz) - 0.5) * 0.36;
         grass *= mix(1.0, smoothstep(0.55, 1.0, r), frame.scorchParameters[i].x);
     }
+    if (frame.rayBudget.z > 0.0) grass *= 1.0 - frame.rayBudget.z * smoothstep(0.0, 0.35, standingWater(xz, groundNormal.y));
     if (grass <= 0.02) { hide(); return; }
 
     vec2 patchNoise = grassPatchNoise(xz);

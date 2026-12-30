@@ -19,6 +19,7 @@ namespace {
 
 constexpr uint32_t kSampleRate = 48000;
 constexpr float kPi = 3.14159265358979f;
+constexpr float kRainGain = 0.22f;  // under everything else, and well below the limiter
 
 // One-pole lowpass smoothing coefficient for a given cutoff. Most of the
 // "filtering" below is this single pole -- crude by DSP standards, and good
@@ -405,6 +406,37 @@ std::vector<float> synthesizePickup() {
     return samples;
 }
 
+// Steady rain on grass and leaves: a soft hiss with a little body under it, and single
+// drops close by, each a tick with a trace of ringing.
+std::vector<float> synthesizeRain() {
+    const size_t count = kSampleRate * 7, fade = kSampleRate / 2;
+    std::vector<float> samples(count + fade);
+    std::mt19937 rng(0x4A11u);
+    std::uniform_real_distribution<float> white(-1.0f, 1.0f), chance(0.0f, 1.0f);
+    float top = 0.0f, bottom = 0.0f, low = 0.0f, lower = 0.0f, tick = 0.0f, drift = 0.0f;
+    const float topAlpha = lowpassAlpha(5200.0f), bottomAlpha = lowpassAlpha(900.0f), lowAlpha = lowpassAlpha(420.0f),
+                driftAlpha = lowpassAlpha(0.7f), tickDecay = std::exp(-1.0f / (0.0016f * kSampleRate));
+    Resonator drop;
+    for (float& sample : samples) {
+        const float noise = white(rng);
+        top += topAlpha * (noise - top);
+        bottom += bottomAlpha * (top - bottom);
+        low += lowAlpha * (noise - low);
+        lower += lowAlpha * (low - lower);
+        drift += driftAlpha * (white(rng) - drift);  // it comes in slow waves
+        if (chance(rng) < 90.0f / kSampleRate) {
+            tick = 0.25f + 0.75f * chance(rng) * chance(rng);
+            drop.tune(1400.0f + 3200.0f * chance(rng), 0.0025f);
+        }
+        const float struck = tick * white(rng);
+        tick *= tickDecay;
+        sample = ((top - bottom) * 0.62f + lower * 0.55f) * (1.0f + 25.0f * drift) + drop.process(struck) * 0.05f;
+    }
+    makeSeamless(samples, count);
+    normalize(samples, 0.8f);
+    return samples;
+}
+
 }  // namespace
 
 AudioEngine::AudioEngine(bool offline)
@@ -426,6 +458,7 @@ void AudioEngine::makeOneShots() {
     splashClip_ = synthesizeSplash();
     crunchClip_ = synthesizeCrunch();
     pickupClip_ = synthesizePickup();
+    rainClip_ = synthesizeRain();
 }
 
 AudioEngine::~AudioEngine() {
@@ -450,6 +483,7 @@ void AudioEngine::mix(float* output, uint32_t frameCount) {
         }
 
     const float master = level(kMaster), engineLevel = level(kEngine), effects = level(kEffects);
+    const float rain = kRainGain * rain_.load(std::memory_order_relaxed);
 
     std::lock_guard<std::mutex> lock(voiceMutex_);
     for (uint32_t frame = 0; frame < frameCount; ++frame) {
@@ -484,6 +518,16 @@ void AudioEngine::mix(float* output, uint32_t frameCount) {
             right += voice.dull * voice.right;
             voice.cursor += voice.pitch;
             if (voice.cursor >= static_cast<double>(clip.size())) voice.active = false;
+        }
+
+        if (!rainClip_.empty()) {
+            rainLevel_ += (rain - rainLevel_) * 1.5e-5f;
+            if (rainLevel_ > 1e-4f) {
+                const size_t length = rainClip_.size();
+                left += rainClip_[rainCursor_] * rainLevel_;
+                right += rainClip_[(rainCursor_ + length * 2 / 5) % length] * rainLevel_;
+                rainCursor_ = (rainCursor_ + 1) % length;
+            }
         }
 
         // Soft limiter: simultaneous explosions sum past [-1, 1]; tanh
@@ -536,6 +580,7 @@ void AudioEngine::setEnabled(bool enabled) {
         // explosion tail from whenever sound was switched off.
         std::lock_guard<std::mutex> lock(voiceMutex_);
         for (Voice& voice : voices_) voice.active = false;
+        rainLevel_ = 0.0f;
         for (EngineState& engine : engines_) {
             for (LoopLayer& loop : engine.loops) loop.gain.store(0.0f, std::memory_order_relaxed);
             engine.revs = engine.turbo = engine.loudness = 0.0f;

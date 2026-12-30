@@ -28,7 +28,7 @@ VkShaderModule loadShaderModule(VkDevice device, const char* name) {
 }  // namespace
 
 ParticlePass::ParticlePass(VulkanContext& ctx, VkDescriptorSetLayout sceneSetLayout, VkFormat colorFormat,
-                           VkFormat depthFormat, size_t capacity)
+                           VkFormat depthFormat, VkFormat pictureFormat, size_t capacity)
     : ctx_(ctx), capacity_(capacity) {
     VkSamplerCreateInfo samplerInfo{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     samplerInfo.addressModeU = samplerInfo.addressModeV = samplerInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
@@ -131,9 +131,19 @@ ParticlePass::ParticlePass(VulkanContext& ctx, VkDescriptorSetLayout sceneSetLay
     info.layout = layout_;
     VK_CHECK(vkCreateGraphicsPipelines(ctx_.device(), VK_NULL_HANDLE, 1, &info, nullptr, &pipeline_));
     for (const auto& stage : stages) vkDestroyShaderModule(ctx_.device(), stage.module, nullptr);
+
+    // Rain compares its own depth, as there is no depth attachment where it is drawn.
+    stages[0].module = loadShaderModule(ctx_.device(), "rain.vert.spv");
+    stages[1].module = loadShaderModule(ctx_.device(), "rain.frag.spv");
+    depth.depthTestEnable = VK_FALSE;
+    rendering.pColorAttachmentFormats = &pictureFormat;
+    rendering.depthAttachmentFormat = VK_FORMAT_UNDEFINED;
+    VK_CHECK(vkCreateGraphicsPipelines(ctx_.device(), VK_NULL_HANDLE, 1, &info, nullptr, &rainPipeline_));
+    for (const auto& stage : stages) vkDestroyShaderModule(ctx_.device(), stage.module, nullptr);
 }
 
 ParticlePass::~ParticlePass() {
+    vkDestroyPipeline(ctx_.device(), rainPipeline_, nullptr);
     vkDestroyPipeline(ctx_.device(), pipeline_, nullptr);
     vkDestroyPipelineLayout(ctx_.device(), layout_, nullptr);
     vkDestroyDescriptorPool(ctx_.device(), pool_, nullptr);
@@ -163,5 +173,14 @@ void ParticlePass::render(VkCommandBuffer cmd, size_t frameIndex, VkDescriptorSe
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 2, sets, 0, nullptr);
     vkCmdDraw(cmd, 6, static_cast<uint32_t>(count), 0, 0);
+    ++DrawStatistics::calls;
+}
+
+void ParticlePass::renderRain(VkCommandBuffer cmd, size_t frameIndex, VkDescriptorSet sceneSet, float amount) {
+    constexpr float kDrops = 21000.0f;
+    const VkDescriptorSet sets[] = {sceneSet, sets_[frameIndex]};
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, rainPipeline_);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 2, sets, 0, nullptr);
+    vkCmdDraw(cmd, 6, static_cast<uint32_t>(kDrops * amount), 0, 0);
     ++DrawStatistics::calls;
 }

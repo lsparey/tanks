@@ -51,6 +51,9 @@ public:
     enum Engine { kPlayer = 0, kOpponent, kEngineCount };
     void updateEngineSound(Engine engine, bool running, float intensity, float listenerDistance, float deltaTime);
 
+    // Rain falling all around, from 0 (none) to 1. It comes and goes over a second or so.
+    void setRain(float amount) { rain_.store(amount, std::memory_order_relaxed); }
+
     // Where a sound comes from: how far from the camera, and how far to one side (-1 all
     // left, 1 all right). Distance makes it quieter, duller and later.
     struct Place { float distance = 0.0f, side = 0.0f; };
@@ -99,6 +102,12 @@ private:
     };
     enum LoopIndex { kCombustion = 0, kTurbo, kLoopLayerCount };
     std::array<std::vector<float>, kLoopLayerCount> loopClips_;  // mono PCM at kSampleRate, loop-seamless
+
+    // Heard from two places in one loop at once, a different one in each ear.
+    std::vector<float> rainClip_;
+    std::atomic<float> rain_{0.0f};
+    float rainLevel_ = 0.0f;   // callback thread only, as is the next
+    size_t rainCursor_ = 0;
 
     // Mono PCM at kSampleRate, made when sound is first turned on: a game played
     // without it need not wait.

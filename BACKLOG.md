@@ -114,7 +114,7 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 | ID | Item | Size | Tier | Source |
 | --- | --- | --- | --- | --- |
 | R8 | **Wheelspin.** Wheels follow the ground and the track sags and bends with them (`RunningGear`). Left: tracks that slip when the tank struggles for grip, visually only. | S | Base | carried |
-| R16 | **Rain**, and shafts of light in mist. Clear, evening, overcast and mist are done (`Weather`). | M | High | carried |
+| R16 | **Shafts of light in mist.** Clear, evening, overcast, mist and rain are done (`Weather`). | M | High | carried |
 
 ## Gameplay and audio
 

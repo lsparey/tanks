@@ -100,7 +100,7 @@ bool Application::selectTerrain(GameSetup& setup) {
         if (activated == ItemOriginal || activated == ItemAdvanced) selected = activated;
         if (activated == ItemLandform && selected != 0) form = (form + 1) % 6;
         if (activated == ItemRandom) { seed = std::to_string(std::random_device{}()); selectSeed = false; }
-        if (activated >= ItemClear && activated <= ItemMist) weather = activated - ItemClear;
+        if (activated >= ItemClear && activated <= ItemRain) weather = activated - ItemClear;
         if (activated >= ItemFreeroam && activated <= ItemTwoPlayer) game = activated;
         if (activated >= ItemEasy && activated <= ItemHard && game == ItemMatch) difficultySelected = activated - ItemEasy;
         if (focus == ItemSeed) {

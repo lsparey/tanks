@@ -208,7 +208,7 @@ int main(int argc, char** argv) {
                 valleyTerrain = std::strcmp(argv[i], "legacy") != 0;
             } else if (std::strcmp(argv[i], "--weather") == 0) {
                 const auto parsed = ++i < argc ? Weather::parse(argv[i]) : std::nullopt;
-                if (!parsed) throw std::runtime_error("--weather requires clear, evening, overcast or mist");
+                if (!parsed) throw std::runtime_error("--weather requires clear, evening, overcast, mist or rain");
                 weather = *parsed;
             } else if (std::strcmp(argv[i], "--landform") == 0) {
                 if (++i >= argc) throw std::runtime_error("--landform requires a name");

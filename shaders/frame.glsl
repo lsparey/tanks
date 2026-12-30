@@ -49,7 +49,8 @@ layout(set = 0, binding = 0) uniform FrameUBO {
     vec4 waterWaves[MAX_WATER_WAVES];
     // x: ray-quality preset, 0 low / 1 medium / 2 high -- see
     // Pipeline::FrameUBO::rayBudget and basic.frag's ray budgets.
-    // y: entries used in movingSolids, or -1 to trace everywhere.
+    // y: entries used in movingSolids, or -1 to trace everywhere. z: rain, 0 to 1.
+    // w: height of the finished picture in pixels.
     vec4 rayBudget;
     // Each tank's wake through water -- see WaterWake. Points are newest first: xy
     // position, z age in seconds, w strength. Bounds: xy centre, z radius (0: no

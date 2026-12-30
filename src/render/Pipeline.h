@@ -175,7 +175,7 @@ public:
         // shadow/AO budgets -- 0 low, 1 medium, 2 high (the original
         // budgets). See basic.frag's ray-budget block.
         // y: entries used in movingSolids, or -1 to trace everywhere.
-        glm::vec4 rayBudget{2.0f, 0.0f, 0.0f, 0.0f};
+        glm::vec4 rayBudget{2.0f, 0.0f, 0.0f, 0.0f}; // z: Weather::rain, w: height of the finished picture in pixels
         // Player then opponent -- see WaterWake::packed and bounds.
         std::array<std::array<glm::vec4, WaterWake::kPoints>, 2> wakePoints{};
         std::array<glm::vec4, 2> wakeBounds{};

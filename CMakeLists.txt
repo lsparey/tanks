@@ -275,7 +275,7 @@ endif()
 
 include(cmake/Dlss.cmake)
 include(cmake/CompileShaders.cmake)
-compile_shaders(tanks basic.vert basic.frag grass.vert tree_shadow.vert foliage_depth.vert foliage_depth.frag leaf_cutout.frag hud.vert hud.frag tonemap.vert tonemap.frag bloom.frag ground_light.frag taa_blend.frag particle.vert particle.frag)
+compile_shaders(tanks basic.vert basic.frag grass.vert tree_shadow.vert foliage_depth.vert foliage_depth.frag leaf_cutout.frag hud.vert hud.frag tonemap.vert tonemap.frag bloom.frag ground_light.frag taa_blend.frag particle.vert particle.frag rain.vert rain.frag)
 
 # For --measure's report. Taken when CMake runs, so only sure to be right in a fresh build.
 execute_process(COMMAND git describe --tags --always WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}

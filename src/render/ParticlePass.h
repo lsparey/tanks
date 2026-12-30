@@ -20,8 +20,9 @@ public:
         glm::vec4 colourOpacity;
         glm::vec4 ageSeedGlowLook;
     };
+    // pictureFormat: the finished picture's, which rain is drawn on.
     ParticlePass(VulkanContext& ctx, VkDescriptorSetLayout sceneSetLayout, VkFormat colorFormat, VkFormat depthFormat,
-                 size_t capacity);
+                 VkFormat pictureFormat, size_t capacity);
     ~ParticlePass();
     ParticlePass(const ParticlePass&) = delete;
     ParticlePass& operator=(const ParticlePass&) = delete;
@@ -30,6 +31,9 @@ public:
     void updateDepthDescriptor(VkImageView depth);
     // Instances are drawn in order, so furthest first. sceneSet is Pipeline's set 0.
     void render(VkCommandBuffer cmd, size_t frameIndex, VkDescriptorSet sceneSet, std::span<const Instance> instances);
+    // Falling rain, in the same coordinates, over the tonemapped picture. The depth image must be
+    // readable, as render() leaves it.
+    void renderRain(VkCommandBuffer cmd, size_t frameIndex, VkDescriptorSet sceneSet, float amount);
 
 private:
     VulkanContext& ctx_;
@@ -40,5 +44,5 @@ private:
     VkDescriptorPool pool_ = VK_NULL_HANDLE;
     std::array<VkDescriptorSet, CommandContext::kFramesInFlight> sets_{};
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
-    VkPipeline pipeline_ = VK_NULL_HANDLE;
+    VkPipeline pipeline_ = VK_NULL_HANDLE, rainPipeline_ = VK_NULL_HANDLE;
 };

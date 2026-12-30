@@ -63,6 +63,31 @@ int main() {
         require(loudness(mixer, {true, 1, 0}, off) > .01f, "A gun is heard without the engine");
     }
 
+    // Rain: heard, but well under an idling engine and a gun; stops when it does.
+    {
+        AudioEngine wet(true);
+        require(loudness(wet, off, off) == 0, "No rain is silence");
+        wet.setRain(1);
+        for (int i = 0; i < 5; ++i) loudness(wet, off, off);
+        const float falling = loudness(wet, off, off);
+        require(falling > .01f && falling < .7f * idle, "Rain is heard under the engine");
+        std::vector<float> dry(2 * 24000), both(2 * 24000);
+        AudioEngine gun(true);
+        gun.playShot({});
+        gun.mix(dry.data(), 24000);
+        wet.playShot({});
+        wet.mix(both.data(), 24000);
+        double shot = 0, added = 0;
+        for (size_t i = 0; i < dry.size(); ++i) { shot += double(dry[i]) * dry[i]; added += double(both[i] - dry[i]) * (both[i] - dry[i]); }
+        require(added < .1 * shot, "Rain leaves a gunshot as it was");
+        wet.setVolume(AudioEngine::kEffects, 0);
+        require(loudness(wet, off, off) == 0, "The effects volume turns rain down");
+        wet.setVolume(AudioEngine::kEffects, 1);
+        wet.setRain(0);
+        for (int i = 0; i < 8; ++i) loudness(wet, off, off);
+        require(loudness(wet, off, off) < 1e-3f, "It stops raining");
+    }
+
     // One-shots: each is heard, stays valid, and ends in silence.
     using Surface = AudioEngine::Surface;
     struct Heard { float left = 0, right = 0; int starts = -1; };

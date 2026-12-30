@@ -20,7 +20,7 @@ struct Rect {
 // Controls in keyboard-focus order.
 enum Item {
     ItemOriginal, ItemAdvanced, ItemLandform, ItemSeed, ItemRandom,
-    ItemClear, ItemEvening, ItemOvercast, ItemMist, ItemFreeroam, ItemMatch, ItemTwoPlayer,
+    ItemClear, ItemEvening, ItemOvercast, ItemMist, ItemRain, ItemFreeroam, ItemMatch, ItemTwoPlayer,
     ItemEasy, ItemMedium, ItemHard, ItemStart, ItemQuit, ItemCount
 };
 const std::array<Rect, ItemCount>& controls();

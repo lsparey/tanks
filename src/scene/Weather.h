@@ -9,7 +9,7 @@
 // What the sky is doing, chosen before a game and the same all through it: the
 // countryside's shade and SolidReach's map are made once, for one place of the sun.
 struct Weather {
-    enum Kind { Clear, Evening, Overcast, Mist, Count };
+    enum Kind { Clear, Evening, Overcast, Mist, Rain, Count };
 
     const char* name;
     glm::vec3 sunlight;      // the way it travels
@@ -21,6 +21,7 @@ struct Weather {
     glm::vec4 ambientColor;  // rgb, strength
     glm::vec4 cloudColor;    // rgb, density above which there is cloud
     glm::vec4 atmosphere;    // haze start and density, cloud scale, sun's angular radius
+    float rain = 0.0f;       // 0 dry to 1 pouring: how wet everything is, and how much falls
 
     static const Weather& of(Kind kind) {
         static const std::array<Weather, Count> all = {{
@@ -41,6 +42,10 @@ struct Weather {
             {"mist", {-0.45f, -0.36f, -0.8f}, 0.30f, {1.0f, 0.88f, 0.70f, 1.9f}, {0.22f, 0.33f, 0.50f},
              {0.62f, 0.64f, 0.65f, 0.20f}, {0.82f, 0.84f, 0.86f, 0.56f}, {1.05f, 1.00f, 0.94f, 0.52f},
              {14.0f, 0.0085f, 0.25f, 0.012f}},
+            // Lit as overcast is, by a thicker cloud, and the land goes grey sooner.
+            {"rain", {-0.22f, -1.0f, -0.30f}, 0.0f, {0.95f, 0.98f, 1.0f, 1.55f}, {0.25f, 0.285f, 0.33f},
+             {0.38f, 0.42f, 0.46f, 0.95f}, {0.76f, 0.82f, 0.88f, 0.42f}, {0.42f, 0.45f, 0.49f, 0.12f},
+             {28.0f, 0.0068f, 0.25f, 0.14f}, 1.0f},
         }};
         return all[static_cast<size_t>(kind)];
     }
