@@ -84,12 +84,12 @@ public:
 
     // To somewhere that need not be a grid point: by way of the best one near enough that
     // `finish` accepts driving straight on from. Empty if there is none.
-    template<class Finish> Route toward(glm::vec2 at, float near, Finish finish) const {
+    template<class Finish> Route toward(glm::vec2 at, float within, Finish finish) const {
         int best = -1;
         float shortest = kNever;
         for (int i : reached_) {
             const float on = glm::length(point(i) - at), all = cells_[i].cost + on;
-            if (on <= near && all < shortest && finish(point(i), at)) best = i, shortest = all;
+            if (on <= within && all < shortest && finish(point(i), at)) best = i, shortest = all;
         }
         if (best < 0) return {};
         Route route = to(best);
