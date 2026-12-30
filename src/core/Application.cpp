@@ -762,7 +762,7 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     }
     if (referenceView_ == "water" && deepestWater < 0.0f)
         throw std::runtime_error("reference seed has no interior water; choose another --seed");
-    // Drawn only: deliberately not in the ray-traced scene, collision or water.
+    // Drawn only: no collision or water, and in the ray-traced scene only for reflections.
     auto surroundStart = std::chrono::steady_clock::now();
     auto surround = TerrainSurround::build(terrain_->state().ground, builtTerrain.seed,
         builtTerrain.preset == TerrainGenerator::Preset::Legacy ? nullptr : &builtTerrain.macro,
@@ -770,10 +770,12 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     // Tells the ground shader where the fields lie (see fields.glsl).
     for (auto& vertex : surround.ground.vertices) vertex.uv.y = Countryside::layoutOffset(builtTerrain.seed);
     surroundMesh_ = std::make_unique<Mesh>(Terrain::uploadMesh(*context_, *commands_, surround.ground));
+    surroundBLAS_ = std::make_unique<AccelerationStructure>(AccelerationStructure::buildBLAS(*context_, *commands_, *surroundMesh_));
     surroundWaterMesh_ = WaterGenerator::buildMesh(*context_, *commands_, surround.water);
     auto countrysideStart = std::chrono::steady_clock::now();
     auto countryside = Countryside::build(surround, terrain_->worldSize() * 0.5f, builtTerrain.seed, kSunlight);
     countrysideMesh_ = std::make_unique<Mesh>(*context_, *commands_, countryside.mesh.vertices, countryside.mesh.indices);
+    countrysideBLAS_ = std::make_unique<AccelerationStructure>(AccelerationStructure::buildBLAS(*context_, *commands_, *countrysideMesh_));
     countrysideChunks_ = std::move(countryside.chunks);
     countrysideFarms_ = countryside.farms;
     hedgeJoins_ = std::move(countryside.joins);
@@ -996,6 +998,8 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
             shrubMeshes_.push_back(upload(PlantGeometry::shrub(i, lod)));
         for (int i = 0; i < PlantGeometry::kReedVariants; ++i)
             reedMeshes_.push_back(upload(PlantGeometry::reeds(i, lod)));
+        for (int i = 0; i < PlantGeometry::kLilyVariants; ++i)
+            lilyMeshes_.push_back(upload(PlantGeometry::lilies(i, lod)));
         for (int i = 0; i < PlantGeometry::kWeedVariants; ++i)
             weedMeshes_.push_back(upload(PlantGeometry::weed(i, lod)));
     }
@@ -1036,6 +1040,7 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     buildCrags();
     buildSolidReach();
     spawnReeds();
+    spawnLilies();
     plantHedges();  // after the rest, so that they give way to it
     spawnWeeds();
     showLoading(Stage::Ground, 0.6f, "SOWING GRASS");
@@ -1315,6 +1320,7 @@ void Application::cleanup() noexcept {
     shrubMeshes_.clear();
     hedgeMeshes_.clear();
     reedMeshes_.clear();
+    lilyMeshes_.clear();
     weedMeshes_.clear();
     trackMarkMesh_.reset();
     debrisChunkMeshes_.clear();
@@ -1325,6 +1331,8 @@ void Application::cleanup() noexcept {
     tank_.reset();
     opponentTank_.reset();
     surroundWaterMesh_.reset();
+    surroundBLAS_.reset();
+    countrysideBLAS_.reset();
     surroundMesh_.reset();
     countrysideMesh_.reset();
     countrysideShade_.reset();
@@ -2421,6 +2429,13 @@ void Application::applyReferenceCamera() {
             }
         target = glm::vec3(wet.x + out.x * 8.0f, terrain_->heightAt(wet.x, wet.y) + 1.5f, wet.y + out.y * 8.0f);
         offset = glm::vec3(-out.x * 22.0f, 5.5f, -out.y * 22.0f);
+    } else if (referenceView_ == "lake") {
+        // Low across the deepest water towards the nearest edge, for the hills it reflects.
+        const glm::vec3 deep = waterReferenceTarget_;
+        const glm::vec3 out = std::abs(deep.x) > std::abs(deep.z) ? glm::vec3(deep.x < 0.0f ? -1.0f : 1.0f, 0.0f, 0.0f)
+                                                                  : glm::vec3(0.0f, 0.0f, deep.z < 0.0f ? -1.0f : 1.0f);
+        target = deep + out * 6.0f;
+        offset = -out * 14.0f + glm::vec3(0.0f, 2.2f, 0.0f);
     } else if (referenceView_ == "bank") {
         // Low over the wet ground at the water's edge nearest the tank.
         const glm::vec3 from = tank_->position();
@@ -3125,6 +3140,39 @@ void Application::spawnReeds() {
         if (!allowsScenery(pos, 0)) continue;
         reeds_.push_back(reed);
     }
+}
+
+void Application::spawnLilies() {
+    // Beds of water lilies in the shallows, a little way out from the bank.
+    if (!waterMesh_) return;
+    std::mt19937 rng(worldSeed_ ^ 0x1117u);
+    std::uniform_real_distribution<float> unitDist(0.0f, 1.0f);
+    std::uniform_int_distribution<int> variantDist(0, PlantGeometry::kLilyVariants - 1);
+    constexpr float kSpacing = 1.15f, kMinDepth = 0.10f, kMaxDepth = 0.75f;
+    const float half = terrain_->worldSize() * 0.5f - 3.0f;
+    auto depthAt = [&](glm::vec2 p) {
+        const auto level = waterLevelAt(p.x, p.y);
+        return level ? *level - terrain_->heightAt(p.x, p.y) : 0.0f;
+    };
+    for (float z = -half; z < half; z += kSpacing)
+        for (float x = -half; x < half; x += kSpacing) {
+            const glm::vec2 pos = glm::vec2(x, z) + (glm::vec2(unitDist(rng), unitDist(rng)) - 0.5f) * kSpacing * 0.8f;
+            const float chance = unitDist(rng), yaw = unitDist(rng) * 6.2831853f, size = 0.75f + 0.5f * unitDist(rng);
+            const int variant = variantDist(rng);
+            const float bed = terrainValueNoise(pos * 0.11f + glm::vec2(53.1f, 12.7f));
+            if (chance > 0.80f * glm::smoothstep(0.60f, 0.74f, bed)) continue;
+            const float depth = depthAt(pos);
+            if (depth < kMinDepth || depth > kMaxDepth) continue;
+            // Every pad must have water under it.
+            bool afloat = true;
+            for (int i = 0; i < 8 && afloat; ++i) {
+                const float angle = float(i) * 0.7853982f, reach = PlantGeometry::kLilyRadius * size;
+                afloat = depthAt(pos + glm::vec2(std::cos(angle), std::sin(angle)) * reach) > 0.03f;
+            }
+            if (!afloat) continue;
+            lilies_.push_back({glm::vec3(pos.x, *waterLevelAt(pos.x, pos.y) + 0.004f, pos.y), yaw, size, variant});
+        }
+    std::cout << "Water lilies: " << lilies_.size() << "\n";
 }
 
 void Application::spawnWeeds() {
@@ -3859,6 +3907,11 @@ std::vector<AccelerationStructure::Instance> Application::gatherRayTracingInstan
     using RayInstance = AccelerationStructure::Instance;
     instances.push_back({terrain_->blasAddress(), glm::mat4(1.0f), RayInstance::kSolidMask,
                          RayInstance::kTerrain});
+    // The land beyond the map, for the lakes to reflect. Nothing else may hit it.
+    if (reflectionRaysEnabled_) {
+        instances.push_back({surroundBLAS_->deviceAddress(), glm::mat4(1.0f), RayInstance::kReflectionMask, RayInstance::kTerrain});
+        instances.push_back({countrysideBLAS_->deviceAddress(), glm::mat4(1.0f), RayInstance::kReflectionMask, RayInstance::kFoliage});
+    }
     const auto extent = swapchain_->extent();
     const float pixelScale = std::abs(camera_.projMatrix(float(extent.width)/extent.height)[1][1])
         * extent.height * .5f;
@@ -4714,7 +4767,7 @@ void Application::drawFrame() {
     std::vector<std::vector<glm::mat4>> rockGroups(rockVariantCount * kLodCount);
     std::vector<std::vector<glm::mat4>> smallRockGroups(smallRockMeshes_.size());
     std::vector<std::vector<glm::mat4>> shrubGroups(shrubMeshes_.size());
-    std::vector<std::vector<glm::mat4>> reedGroups(reedMeshes_.size());
+    std::vector<std::vector<glm::mat4>> reedGroups(reedMeshes_.size()), lilyGroups(lilyMeshes_.size());
     std::vector<std::vector<glm::mat4>> weedGroups(weedMeshes_.size());
     std::vector<std::vector<glm::mat4>> hedgeGroups(hedgeMeshes_.size());
     // Projected sizes in *rendered* pixels: below full render scale, detail
@@ -4834,6 +4887,15 @@ void Application::drawFrame() {
             /*nearThreshold=*/52.0f, /*farThreshold=*/24.0f);
         reedGroups[reed.lod * PlantGeometry::kReedVariants + reed.meshVariant].push_back(reed.worldMatrix());
     }
+    for (LilyInstance& lily : lilies_) {
+        constexpr float kLilyDrawDistance = 90.0f;
+        if (glm::distance(camera_.position(), lily.position) > kLilyDrawDistance) continue;
+        const float radius = PlantGeometry::kLilyRadius * lily.scale;
+        if (!sphereIntersectsFrustum(planes, lily.position, radius)) continue;
+        lily.lod = selectLodWithHysteresis(lily.lod, projectedRadiusPixels(ubo.view, ubo.proj, viewportHeight, lily.position, radius),
+                                           /*nearThreshold=*/70.0f, /*farThreshold=*/28.0f);
+        lilyGroups[lily.lod * PlantGeometry::kLilyVariants + lily.meshVariant].push_back(lily.worldMatrix());
+    }
     for (WeedInstance& weed : weeds_) {
         // They shrink into the grass before they go, or they would pop up all
         // over the open ground.
@@ -4885,6 +4947,7 @@ void Application::drawFrame() {
     std::vector<InstanceBatch> smallRockBatches = appendGroups(smallRockGroups);
     std::vector<InstanceBatch> shrubBatches = appendGroups(shrubGroups, true);
     std::vector<InstanceBatch> reedBatches = appendGroups(reedGroups, true);
+    std::vector<InstanceBatch> lilyBatches = appendGroups(lilyGroups); // flat on the water, out of the wind
     std::vector<InstanceBatch> weedBatches = appendGroups(weedGroups, true);
     std::vector<InstanceBatch> hedgeBatches = appendGroups(hedgeGroups, true);
     performanceSample_.visibleProps = static_cast<double>(rasterInstances.size());
@@ -5708,6 +5771,9 @@ void Application::drawFrame() {
     for (size_t i = 0; i < reedBatches.size(); ++i)
         if (reedBatches[i].count)
             reedMeshes_[i]->bindAndDrawInstanced(frame.commandBuffer, reedBatches[i].count, reedBatches[i].first);
+    for (size_t i = 0; i < lilyBatches.size(); ++i)
+        if (lilyBatches[i].count)
+            lilyMeshes_[i]->bindAndDrawInstanced(frame.commandBuffer, lilyBatches[i].count, lilyBatches[i].first);
     for (size_t i = 0; i < weedBatches.size(); ++i)
         if (weedBatches[i].count)
             weedMeshes_[i]->bindAndDrawInstanced(frame.commandBuffer, weedBatches[i].count, weedBatches[i].first);

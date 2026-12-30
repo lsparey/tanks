@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <random>
+#include <vector>
 
 namespace {
 constexpr float kPi = 3.14159265f;
@@ -330,6 +331,71 @@ Mesh::Geometry PlantGeometry::reeds(int variant, int lod) {
                  {0.94f, 0.0120f * thick}, {1.0f, 0.002f * thick}}},
                sides, glm::vec3(0.165f, 0.088f, 0.040f) * shade, 0.8f, 1.0f);
         if (lod == 0) rod<2>(b, headTop, top, {{{0.0f, 0.0026f}, {1.0f, 0.0006f}}}, 3, straw * 0.7f, 1.0f, 1.0f);
+    }
+    return b.mesh;
+}
+
+Mesh::Geometry PlantGeometry::lilies(int variant, int lod) {
+    std::mt19937 rng(static_cast<uint32_t>(variant) * 7177u + 59u);
+    Builder b;
+    const int sides = lod == 0 ? 14 : lod == 1 ? 8 : 5;
+    std::vector<glm::vec3> pads; // centre x and z, radius
+    for (int attempt = 0; attempt < 60 && pads.size() < 13; ++attempt) {
+        const float angle = between(rng, 0.0f, 2.0f * kPi), radius = between(rng, 0.075f, 0.145f);
+        const float out = (kLilyRadius - radius) * std::sqrt(between(rng, 0.0f, 1.0f));
+        const glm::vec3 pad(std::cos(angle) * out, std::sin(angle) * out, radius);
+        // Leaves jostle at their edges but do not lie on top of each other.
+        bool clear = true;
+        for (const glm::vec3& other : pads)
+            clear = clear && glm::distance(glm::vec2(pad), glm::vec2(other)) > (pad.z + other.z) * 0.88f;
+        if (clear) pads.push_back(pad);
+    }
+    for (size_t i = 0; i < pads.size(); ++i) {
+        const float notch = between(rng, 0.0f, 2.0f * kPi), shade = between(rng, 0.8f, 1.2f), age = between(rng, 0.0f, 1.0f);
+        glm::vec3 color = glm::mix(glm::vec3(0.052f, 0.118f, 0.026f), glm::vec3(0.085f, 0.140f, 0.028f), between(rng, 0.0f, 1.0f)) * shade;
+        if (age > 0.90f) color = glm::vec3(0.170f, 0.135f, 0.040f) * shade; // yellowing
+        // Each a touch higher than the last, so edges that meet do not flicker.
+        const float height = 0.002f + 0.0012f * float(i);
+        const glm::vec3 centre(pads[i].x, height, pads[i].y);
+        const uint32_t middle = b.add(centre, kUp, color * 1.18f, 0.80f, 0.0f);
+        // Round but for the slit from the stem to the edge.
+        const float slit = 0.24f;
+        uint32_t last = 0;
+        for (int s = 0; s <= sides; ++s) {
+            const float turn = notch + slit + (2.0f * kPi - 2.0f * slit) * float(s) / float(sides);
+            const glm::vec3 way(std::cos(turn), 0.0f, std::sin(turn));
+            const float edge = pads[i].z * (0.97f + 0.03f * std::sin(turn * 5.0f + float(i)));
+            const uint32_t next = b.add(centre + way * edge + kUp * 0.003f, kUp - way * 0.10f,
+                                        glm::mix(color, glm::vec3(0.115f, 0.075f, 0.030f), 0.25f), 0.72f, 0.0f);
+            if (s > 0) b.triangle(middle, next, last);
+            last = next;
+        }
+    }
+    // White flowers just clear of the water: rings of pointed petals round a yellow middle.
+    const int flowers = variant % 3;
+    for (int f = 0; f < flowers; ++f) {
+        const float angle = between(rng, 0.0f, 2.0f * kPi), out = between(rng, 0.1f, 0.42f), size = between(rng, 0.050f, 0.068f);
+        const glm::vec3 centre(std::cos(angle) * out, 0.022f, std::sin(angle) * out);
+        const int petals = lod == 0 ? 9 : lod == 1 ? 6 : 4;
+        for (int ring = 0; ring < (lod == 2 ? 1 : 2); ++ring)
+            for (int p = 0; p < petals; ++p) {
+                const float turn = 2.0f * kPi * (float(p) + 0.5f * float(ring)) / float(petals) + angle;
+                const glm::vec3 way(std::cos(turn), 0.0f, std::sin(turn));
+                const glm::vec3 along = way * (ring == 0 ? 1.0f : 0.62f) + kUp * (ring == 0 ? 0.30f : 0.85f);
+                leaf(b, centre, along, glm::normalize(kUp - way * 0.5f), kUp, size, size * (lod == 0 ? 0.42f : 0.75f),
+                     glm::vec3(0.68f, 0.67f, 0.62f), 0.95f);
+            }
+        const float r = size * 0.24f;
+        const uint32_t top = b.add(centre + kUp * (r + 0.004f), kUp, glm::vec3(0.62f, 0.42f, 0.05f), 1.0f, 0.0f);
+        const int round = lod == 0 ? 6 : 3;
+        uint32_t last = 0;
+        for (int s = 0; s <= round; ++s) {
+            const float turn = 2.0f * kPi * float(s) / float(round);
+            const glm::vec3 way(std::cos(turn), 0.0f, std::sin(turn));
+            const uint32_t next = b.add(centre + way * r + kUp * 0.006f, way + kUp, glm::vec3(0.55f, 0.34f, 0.04f), 0.9f, 0.0f);
+            if (s > 0) b.triangle(top, next, last);
+            last = next;
+        }
     }
     return b.mesh;
 }

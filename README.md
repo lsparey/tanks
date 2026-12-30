@@ -686,6 +686,9 @@ Shells burst differently on ground, crates and armour, and leave 45-second scorc
 marks. A shell is drawn slightly ahead of its real path for its first moments,
 so it leaves the barrel with the flash; hits always use the real path.
 
+Water reflects the hills, woods and farms beyond the map as well as what stands on it,
+and water lilies grow in the shallows (`PlantGeometry::lilies`).
+
 A tank in water leaves a wake (`WaterWake`): `basic.frag` draws the bow wave, the
 spreading arms and the churned strip from the path the tank took. Crates fall apart
 into planks when driven into (`CrateCollapse`), and explode when shot.

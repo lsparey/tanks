@@ -23,3 +23,5 @@ struct ReedInstance {
 // Nettles, thistles, docks and ferns (PlantGeometry::weed), placed and drawn
 // the same way.
 using WeedInstance = ReedInstance;
+// Water lilies, placed at the surface.
+using LilyInstance = ReedInstance;

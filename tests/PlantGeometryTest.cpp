@@ -77,6 +77,30 @@ int main() {
     family(PlantGeometry::reeds, PlantGeometry::kReedVariants, "reeds", {1000, 400, 200}, 0.85f, 1.35f);
     static_assert(PlantGeometry::kHedgeLodCount == 5 && PlantGeometry::kLodCount == 3);
     family(PlantGeometry::hedge, PlantGeometry::kHedgeVariants, "hedge", {14000, 6000, 2400, 1000, 450}, 1.5f, 1.45f);
+    // Lilies lie flat, facing up, and cover as much water at every level of detail.
+    for (int variant = 0; variant < PlantGeometry::kLilyVariants; ++variant) {
+        float closest = 0;
+        for (int lod = 0; lod < PlantGeometry::kLodCount; ++lod) {
+            const std::string label = "lilies " + std::to_string(variant) + " level " + std::to_string(lod);
+            const auto mesh = PlantGeometry::lilies(variant, lod);
+            const size_t budget[] = {420, 220, 110};
+            require(mesh.indices.size() / 3 <= budget[lod], label + ": within its triangle budget");
+            float cover = 0;
+            for (const auto& v : mesh.vertices) {
+                require(std::hypot(v.position.x, v.position.z) < PlantGeometry::kLilyRadius + 0.01f, label + ": within its radius");
+                require(v.position.y > 0.001f && v.position.y < 0.12f, label + ": on the water, not under it");
+            }
+            for (size_t i = 0; i < mesh.indices.size(); i += 3) {
+                const auto &a = mesh.vertices[mesh.indices[i]], &b = mesh.vertices[mesh.indices[i + 1]], &c = mesh.vertices[mesh.indices[i + 2]];
+                if (a.uv.y > 0.5f) continue;  // a petal
+                const float up = glm::cross(b.position - a.position, c.position - a.position).y;
+                require(up > 0, label + ": leaves face up");
+                cover += up * 0.5f;
+            }
+            if (lod == 0) closest = cover;
+            require(cover > closest * 0.7f && cover < closest * 1.3f, label + ": keeps its cover");
+        }
+    }
     // Two variants of each; only thistles have purple flowers.
     static int kind = 0;
     static const char* const kNames[] = {"nettle", "thistle", "dock", "fern"};

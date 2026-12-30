@@ -243,7 +243,8 @@ vec3 indirectHitAlbedo(uint material) {
 // BLAS vertex-color fetch) just to know the hit surface's exact albedo.
 // Returns false on a miss, leaving the caller's existing fake sky/ground
 // gradient as the fallback.
-bool traceReflection(vec3 origin, vec3 direction, float tMax, out vec3 hitColor) {
+bool traceReflection(vec3 origin, vec3 direction, float tMax, out vec3 hitColor, out float hitDistance) {
+    hitDistance = tMax;
     // Solid scene objects plus the selected tree reflection representation.
     rayQueryInitializeEXT(rayQuery, sceneTLAS, gl_RayFlagsOpaqueEXT, 0x09, origin, 0.001, direction,
                            tMax);
@@ -267,6 +268,7 @@ bool traceReflection(vec3 origin, vec3 direction, float tMax, out vec3 hitColor)
     uint material = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rayQuery, true));
     hitColor = indirectHitAlbedo(material) * (skyAmbientTint(hitNormal) * frame.ambientColor.w +
                             frame.sunColor.rgb * frame.sunColor.w * diffuse);
+    hitDistance = rayQueryGetIntersectionTEXT(rayQuery, true);
     return true;
 }
 
@@ -2575,7 +2577,28 @@ void main() {
         vec3 reflOrigin = fragWorldPos + normal * kShadowBias;
         // Independent of shadow/AO toggles. Keep the sky fallback when REFLECTIONS
         // disables closest-hit rays, isolating reflected-geometry cost.
-        if (frame.windTime.w > .5 && traceReflection(reflOrigin, reflectDir, kShadowTMax, reflectionHit)) {
+        float reflectionDistance;
+        if (frame.windTime.w > .5 && isWater) {
+            // Ripples too fine to draw smear the land down the water: some of each pixel
+            // looks over it and some does not. The sky is too even for that to matter.
+            vec3 mirrored = reflect(-viewDir, shadingNormal);
+            float spread = fract(interleavedGradientNoise(gl_FragCoord.xy) + frame.cameraPos.w * 0.61803398875);
+            int looks = waterUnresolved > 0.012 ? 2 : 1;
+            vec3 seen = vec3(0.0);
+            for (int i = 0; i < looks; ++i) {
+                float lift = (spread + float(i)) / float(looks);
+                vec3 way = normalize(vec3(mirrored.x, abs(mirrored.y) + waterUnresolved * 2.4 * lift * lift, mirrored.z));
+                vec3 colour = envColor;
+                // Far enough for the hills around the map (see TerrainSurround), in the same haze.
+                if (traceReflection(reflOrigin, way, 800.0, reflectionHit, reflectionDistance)) {
+                    float haze = 1.0 - exp(-max(reflectionDistance - frame.atmosphere.x, 0.0) * frame.atmosphere.y);
+                    haze = mix(haze, 1.0, smoothstep(280.0, 640.0, length(reflOrigin.xz + way.xz * reflectionDistance)));
+                    colour = mix(mix(reflectionHit, skyGradient(way), haze), roughEnv, roughness);
+                }
+                seen += colour;
+            }
+            envColor = seen / float(looks);
+        } else if (frame.windTime.w > .5 && traceReflection(reflOrigin, reflectDir, kShadowTMax, reflectionHit, reflectionDistance)) {
             envColor = mix(reflectionHit, roughEnv, roughness);
         }
     }

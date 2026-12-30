@@ -98,7 +98,6 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 | --- | --- | --- | --- | --- |
 | T4 | **Finish the landforms.** Knolls, scarps, hollows and breaks of slope at tank scale are done on both kinds of map (`GroundRelief`). Left: sunken lanes and ditches, which belong with T10, and scree slopes. | S | Base | new |
 | T5 | **Finish the rock faces.** Broken ledges, side-projected stone and fallen blocks are done. Left: cliffs tall enough to be landmarks, which needs the ground itself to change, and rock faces on the hills outside the play area. | M | Base | new |
-| T6 | **Finish the water.** Colour, clarity, ripples, reflections and wet banks are done. Left: sunlight patterns on the bed, a bed that looks bent through the surface, and floating plants. | S | Base | new + carried |
 | T7 | **More kinds of plant**, such as cow parsley, foxgloves and brambles, to join the bushes, reeds, nettles, thistles, docks and ferns (`PlantGeometry`), which are done. | M | Base | new |
 | T9 | **Streams on advanced maps.** Basic maps have a real river now. Advanced maps still have only lakes: their streams were disabled for looking too narrow and appearing from nowhere, so a course from edge to edge like the basic one is the way in. | M | Base | carried |
 | T10 | **Man-made features on the map.** One hedge crosses each map (`Hedgerows`). More looked wrong: a pattern of fields needs something to explain it. Anything further, such as a track with its gate and walls, should be placed together as one believable group. | M | Base | new |
@@ -223,6 +222,12 @@ cost no longer lands on the others. Never give a trace its own ray query object.
   metal) in the second texture of their material set. Anything else drawn as a prop
   must be given `noSurfaceTexture_`, or its colours are read as slopes. The tank's
   roughness is relative and its last channel is worn paint (`TankWearMaps`).
+- **No sunlight patterns or wavering on the lake bed.** Tried and taken out (December 2026): murky, shallow water does not
+  show them in life, and they cost about half a millisecond.
+- **The land beyond the map is in the ray-traced scene for reflections only** (`kReflectionMask`). Water looks as far as
+  800 m for it; shadow, ambient and bounce rays must never hit it.
+- **What Luke wants next in graphics (December 2026): light, then weather** (R12, R13, R14, R16). The rest of the terrain and
+  graphics lists matters little to them.
 - **Wheel travel is only for show** (`Tank::updateWheels`): it reads the ground and never feeds back into handling. The
   track keeps its length by giving up slack along the top. Each shoe carries its own length of belt. `running_gear_test`
   checks clearances at the limits of travel (9 cm each way).

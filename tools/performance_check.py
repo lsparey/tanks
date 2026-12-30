@@ -38,7 +38,8 @@ SCENES = {
     "water": ["--view", "water", "--freeze-wind"],
     "match": ["--match", "--no-menu", "--freeze-wind"],
     "drive": ["--drive-preview", "--freeze-wind"],  # holds W for frames 90-300
-    # Optional quality modes, on request: --scenes all
+    # Optional, on request: --scenes all
+    "lake": ["--view", "lake", "--freeze-wind"],
     "trees-rays": ["--view", "trees", "--freeze-wind", "--tree-shadows", "rays"],
     "trees-gi": ["--view", "trees", "--freeze-wind", "--tree-shadows", "rays", "--gi"],
 }
