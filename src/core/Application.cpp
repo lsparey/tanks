@@ -1026,6 +1026,7 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     showLoading(Stage::Ground, 0.45f, "PLACING TREES ROCKS AND CRATES");
     auto placementStart = std::chrono::steady_clock::now();
     spawnBoxes();
+    for (CombatantId id : {CombatantId::Player, CombatantId::Opponent}) forgetALittle(id);
     spawnTrees();
     buildGroundFields();
     spawnRocks();
@@ -1738,7 +1739,9 @@ void Application::mainLoop() {
                     const glm::vec2 mouse = input_->mouseDelta() * perPixel;
                     moveMortarAim(glm::vec2(-playerControls.traverse, playerControls.elevate) * kKeySpeed * deltaTime + glm::vec2(mouse.x, -mouse.y));
                 }
-                playerControls.traverse = playerControls.elevate = 0.0f;
+                // The turret follows as fast as it turns. The shot does not wait for it.
+                playerControls.traverse = playerTurnActive && !pauseMenuOpen_ ? traverseTowards(tank, mortarAim_, deltaTime) : 0.0f;
+                playerControls.elevate = 0.0f;
             }
             playerControls.turn = hullTurn(playerControls.throttle, playerControls.turn, tank.signedSpeed());
             tank.update(playerControls, deltaTime, *terrain_,
@@ -2026,7 +2029,7 @@ bool Application::mayAimMortar() const {
 void Application::openMortarView() {
     const Tank& tank = viewersTank();
     const auto& known = sightings_[static_cast<size_t>(viewer())].known();
-    if (matchEnabled_ && known) {
+    if (matchEnabled_ && known && known->inView) {
         mortarAim_ = {known->position.x, known->position.z};
     } else {
         constexpr float kAhead = 50.0f;
@@ -3513,7 +3516,9 @@ void Application::endTurnNow() {
         if (id != viewer()) heldGroundAge_ = 0.0f;
     }
     matchState_.endTurnEarly();
-    aiTurnState_[static_cast<size_t>(id)] = {};  // the turn may be back before its next frame
+    // Both start afresh: the other's turn may begin before a frame in which it was waiting,
+    // which is when it would have been cleared, and this one's may be back as soon.
+    aiTurnState_ = {};
 }
 
 void Application::updateEndTurn(bool allowed, float deltaTime) {
@@ -3597,6 +3602,7 @@ void Application::restartMatch() {
     matchCounted_ = false;
     sightings_ = {};
     aiGunnery_ = {};
+    for (CombatantId id : {CombatantId::Player, CombatantId::Opponent}) forgetALittle(id);
     lastHit_ = {};
     heldGroundAge_ = 1e3f;
     endingTurn_ = false;
@@ -4058,6 +4064,7 @@ void Application::fireProjectile(Tank& firingTank, CombatantId firer, std::optio
         // The time a mortar shell takes to come down is not at the expense of getting away.
         postFireDriveWindow_ = kPostFireDriveWindowSeconds + (mortarAt ? Mortar::flightSeconds(mouth, *mortarAt) : 0.0f);
         sightings_[firer == CombatantId::Player ? 1 : 0].reveal(firingTank.position(), firingTank.forward());
+        forgetALittle(firer == CombatantId::Player ? CombatantId::Opponent : CombatantId::Player);
     }
 }
 
@@ -5825,8 +5832,6 @@ void Application::drawFrame() {
         ring(sight.scatter + blast, blastRing);
         sight.scatterRing = scatterRing;
         sight.blastRing = blastRing;
-        if (matchEnabled_)
-            if (const auto& known = sightings_[static_cast<size_t>(viewer())].known(); known && !known->inView) sight.lastSeen = clip(known->position);
         hudState.mortar = sight;
     }
     hudState.gunSight = referenceView_.empty() && cameraMode_ == CameraMode::TurretAim &&
@@ -5839,7 +5844,9 @@ void Application::drawFrame() {
         hudState.gunLowest = Tank::kMinimumGunElevation;
         hudState.gunHighest = Tank::kMaximumGunElevation;
     }
-    if (matchEnabled_) hudState.opponent = sightings_[static_cast<size_t>(viewer())].known();
+    // Where it was last seen is for the player to remember.
+    if (matchEnabled_)
+        if (const auto& known = sightings_[static_cast<size_t>(viewer())].known(); known && known->inView) hudState.opponent = known;
     if (powerUpSize > 0.0f)
         hudState.pickup = CombatHud::State::Pickup{collected_->type,
             unjitteredProj * ubo.view * glm::vec4(collected_->position - glm::vec3(0, powerUpSize * 1.25f, 0), 1.0f),
@@ -5906,7 +5913,8 @@ void Application::drawFrame() {
                             awayCameraTarget_ == AwayCameraTarget::None;
         if (matchState_.mayResupply(viewer()) && awayCameraTarget_ == AwayCameraTarget::None) hudState.supplyFocus = supplyFocus_;
         else if (matchEnabled_ && matchState_.activeCombatant() == viewer() && matchState_.phase() == Phase::Turn && awayCameraTarget_ == AwayCameraTarget::None)
-            hudState.endTurn = CombatHud::State::EndTurn{matchState_.mayHoldGround(), mover.spottedThisTurn && !mover.firedThisTurn, endingTurn_ ? endTurnSeconds_ / kEndTurnSeconds : 0.0f};
+            hudState.endTurn = CombatHud::State::EndTurn{matchState_.mayHoldGround(), mover.spottedThisTurn && !mover.firedThisTurn,
+                                                                 mover.resuppliedThisTurn && !mover.firedThisTurn, endingTurn_ ? endTurnSeconds_ / kEndTurnSeconds : 0.0f};
         const auto& playerCombatState = matchState_.combatant(viewer());
         if (hasOpponent_ && !matchState_.isGameOver()) {
             const auto& theirs = sightings_[static_cast<size_t>(other())].known();

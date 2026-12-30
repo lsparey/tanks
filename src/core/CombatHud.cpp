@@ -68,8 +68,9 @@ void vitals(HudCanvas& c, float x, bool mirrored, std::string_view name, const S
 }
 
 // An open eye while the other side can see this tank, and one struck through while it cannot.
+constexpr float kEyeWidth=30;
 void eye(HudCanvas& c, glm::vec2 centre, bool open, glm::vec3 color) {
-    constexpr float kHalfWidth=11, kHalfHeight=6.5f;
+    constexpr float kHalfWidth=kEyeWidth/2, kHalfHeight=9;
     constexpr int kSteps=12;
     std::vector<glm::vec2> lids;
     for (int i=0;i<2*kSteps;++i) {  // over the top, then back underneath
@@ -77,11 +78,11 @@ void eye(HudCanvas& c, glm::vec2 centre, bool open, glm::vec3 color) {
         const float bulge=1-along*along;
         lids.push_back(centre+glm::vec2(along*kHalfWidth,(i<kSteps ? -bulge : bulge)*kHalfHeight));
     }
-    c.path(lids,true,1.7f,color);
+    c.path(lids,true,2.2f,color);
     std::vector<glm::vec2> iris;
-    for (int i=0;i<16;++i) iris.push_back(centre+1.5f*glm::vec2(std::cos(i*6.2831853f/16),std::sin(i*6.2831853f/16)));
-    c.path(iris,true,3,color);
-    if (!open) c.line(centre+glm::vec2(-9,8),centre+glm::vec2(9,-8),2,color);
+    for (int i=0;i<16;++i) iris.push_back(centre+2.1f*glm::vec2(std::cos(i*6.2831853f/16),std::sin(i*6.2831853f/16)));
+    c.path(iris,true,4.2f,color);
+    if (!open) c.line(centre+glm::vec2(-12,11),centre+glm::vec2(12,-11),2.6f,color);
 }
 
 // Which way the gun points relative to the hull, which is drawn facing up.
@@ -190,16 +191,6 @@ void mortarSight(HudCanvas& c, const State& s) {
     const glm::vec2 p=pixel(m.clip);
     for (float width : {3.6f,1.6f}) for (glm::vec2 way : {glm::vec2(1,0),glm::vec2(-1,0),glm::vec2(0,1),glm::vec2(0,-1)})
         c.line(p+way*4.f,p+way*13.f,width,width>2 ? panel : color);
-    if (m.lastSeen && m.lastSeen->w>.01f) {
-        const glm::vec2 at=pixel(*m.lastSeen);
-        constexpr float kEdge=50;
-        if (at.x>kEdge && at.y>kEdge && at.x<c.size.x-kEdge && at.y<c.size.y-kEdge) {
-            const std::vector<glm::vec2> diamond{{at.x,at.y-10},{at.x+10,at.y},{at.x,at.y+10},{at.x-10,at.y}};
-            c.path(diamond,true,3.6f,panel,.6f);
-            c.path(diamond,true,1.8f,warn);
-            c.centered("LAST SEEN",at.x,at.y-26,small,warn);
-        }
-    }
     // Clear of the speed and power-ups along the bottom.
     constexpr float kWidth=286,kHeight=46;
     const float x=glm::clamp(p.x-kWidth/2,kMargin,c.size.x-kMargin-kWidth), y=std::min(lowest+14,c.size.y-kMargin-kBarTop-kHeight);
@@ -310,8 +301,7 @@ float map(HudCanvas& c, const State& s) {
     auto solid=[&](const std::vector<glm::vec2>& p,glm::vec3 color) { c.hud.addTriangle(c.ndc(p[0]),c.ndc(p[1]),c.ndc(p[2]),color); };
     if (s.opponent) {
         const auto shape=arrow(s.opponent->position,s.opponent->forward);
-        if (s.opponent->inView) solid(shape,warn);
-        else c.path(shape,true,1.4f,warn,.7f);
+        solid(shape,warn);
     }
     const glm::vec2 player=point(s.position);
     const glm::vec2 end=glm::clamp(player+mapDirection(s.aimDirection)*18.f,{x+1,y+1},{x+kSize-1,y+kSize-1});
@@ -356,9 +346,19 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
     // Top centre: whose turn it is, or in free play how many crates are gone.
     if (s.matchActive) {
         if (!s.turnLabel.empty()) {
-            const float width=textWidth(s.turnLabel,heading)+40;
-            c.chip(w/2-width/2,kMargin,width,38);
-            c.centered(s.turnLabel,w/2,kMargin+11,heading,accent);
+            // With it, whether the other side can see the player's tank.
+            const std::string_view seen=!s.playerSeen ? "" : *s.playerSeen ? "SPOTTED" : "HIDDEN";
+            constexpr float kGap=18, kToWord=9;
+            const float label=textWidth(s.turnLabel,heading);
+            const float width=label+40+(seen.empty() ? 0 : 2*kGap+1+kEyeWidth+kToWord+textWidth(seen,heading)), x=w/2-width/2;
+            c.chip(x,kMargin,width,38);
+            c.text(s.turnLabel,x+20,kMargin+11,heading,accent);
+            if (!seen.empty()) {
+                const float rule=x+20+label+kGap;
+                c.rect(rule,kMargin+8,1,22,white,.25f);
+                eye(c,{rule+1+kGap+kEyeWidth/2,kMargin+19},*s.playerSeen,accent);
+                c.text(seen,rule+1+kGap+kEyeWidth+kToWord,kMargin+11,heading,accent);
+            }
         }
         float top=kMargin+46;
         if (s.mustFire && !s.supplyFocus) {
@@ -375,6 +375,7 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
         if (s.endTurn && !s.showMatchStartBanner && !s.showMatchOverBanner) {
             const std::string key=std::string("HOLD ")+names.endTurn;
             const std::string_view what=s.endTurn->holdsGround ? "END TURN UNSEEN: CHOOSE A POWER-UP NEXT TURN"
+                : s.endTurn->resupplied ? "END TURN (JUST RESUPPLIED: NO POWER-UP)"
                 : s.endTurn->spotted ? "END TURN (SEEN THIS TURN: NO POWER-UP)" : "END TURN";
             const float line=textWidth(key,small)+10+textWidth(what,small), x=w/2-line/2-kPad, width=line+2*kPad;
             c.chip(x,top,width,26);
@@ -420,13 +421,6 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
     }
     if (s.matchActive) {
         vitals(c,kMargin,false,s.playerName,s.playerCombat);
-        if (s.playerSeen) {
-            const float right=kMargin+kVitalsWidth-kPad, top=h-kMargin-kVitalsHeight+kPad;
-            const std::string_view word=*s.playerSeen ? "SPOTTED" : "HIDDEN";
-            const glm::vec3 color=*s.playerSeen ? warn : grey;
-            c.right(word,right,top,body,color);
-            eye(c,{right-textWidth(word,body)-19,top+3.5f*body},*s.playerSeen,color);
-        }
         if (s.opponentPresent) vitals(c,w-kMargin,true,s.opponentName,s.opponentCombat);
     }
 

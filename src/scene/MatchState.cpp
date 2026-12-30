@@ -57,7 +57,7 @@ void MatchState::spotted() { combatants_[static_cast<size_t>(active_)].spottedTh
 
 bool MatchState::mayHoldGround() const {
     const auto& active = combatant(active_);
-    return phase_ == Phase::Turn && !active.firedThisTurn && !active.spottedThisTurn;
+    return phase_ == Phase::Turn && !active.firedThisTurn && !active.spottedThisTurn && !active.resuppliedThisTurn;
 }
 
 void MatchState::endTurnEarly() {
@@ -71,6 +71,7 @@ bool MatchState::mayResupply(CombatantId id) const { return phase_ == Phase::Tur
 void MatchState::resupply(PowerUpType type) {
     if (!mayResupply(active_)) return;
     combatants_[static_cast<size_t>(active_)].resupply = false;
+    combatants_[static_cast<size_t>(active_)].resuppliedThisTurn = true;
     collectPowerUp(active_, type);
 }
 
@@ -81,7 +82,7 @@ void MatchState::endTurn() {
     auto& next = combatants_[static_cast<size_t>(active_)];
     next.fuelRemaining = next.fuelCapacity * (next.tracksDamaged ? 0.5f : 1.0f);
     next.shellsRemaining = next.shellsPerTurn;
-    next.firedThisTurn = next.spottedThisTurn = false;
+    next.firedThisTurn = next.spottedThisTurn = next.resuppliedThisTurn = false;
     phase_ = Phase::Turn;
 }
 

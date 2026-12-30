@@ -68,8 +68,23 @@ void Application::updateSightings(float deltaTime) {
     sightings_[0].update(opponentTank_->position(), opponentTank_->forward(), deltaTime,
                          [&] { return clearLine(player, opponent) || (viewer() == CombatantId::Player && laserRange().onTarget); });
     sightings_[1].update(tank_->position(), tank_->forward(), deltaTime, [&] { return clearLine(opponent, player) || (viewer() == CombatantId::Opponent && laserRange().onTarget); });
+    for (CombatantId id : {CombatantId::Player, CombatantId::Opponent})
+        if (const auto& known = sightings_[static_cast<size_t>(id)].known(); known && known->inView) forgetALittle(id);
     const auto& watching = sightings_[matchState_.activeCombatant() == CombatantId::Player ? 1 : 0].known();
     if (watching && watching->inView) matchState_.spotted();
+}
+
+void Application::forgetALittle(CombatantId id) {
+    std::uniform_real_distribution<float> turn(0.0f, kTwoPi), share(0.0f, 1.0f);
+    const float angle = turn(powerUpRng_);
+    memoryError_[static_cast<size_t>(id)] = std::sqrt(share(powerUpRng_)) * glm::vec2(std::sin(angle), std::cos(angle));
+}
+
+float Application::rememberedWithin(CombatantId id) const {
+    constexpr float kOfDistance = 0.08f, kLeast = 2.0f, kMost = 8.0f;
+    const auto& known = sightings_[static_cast<size_t>(id)].known();
+    if (!known) return kMost;
+    return glm::clamp(kOfDistance * glm::distance(tankOf(id).position(), known->position), kLeast, kMost);
 }
 
 ArmourHit::Hull Application::believedTarget(CombatantId selfId) const {
@@ -83,6 +98,10 @@ ArmourHit::Hull Application::believedTarget(CombatantId selfId) const {
     if (glm::length(facing) > 1e-3f) target.axis = glm::normalize(facing);
     if (const auto& guess = aiTurnState_[static_cast<size_t>(selfId)].guess; guess && !(known && known->inView))
         target.position = *guess;
+    else if (!(known && known->inView)) {
+        const glm::vec2 at = glm::vec2(target.position.x, target.position.z) + rememberedWithin(selfId) * memoryError_[static_cast<size_t>(selfId)];
+        target.position = {at.x, terrain_->heightAt(at.x, at.y), at.y};
+    }
     return target;
 }
 
@@ -447,14 +466,24 @@ void Application::driveTankWithAI(Tank& self, const Tank& other, CombatantId sel
     turn.stage = aiDifficulty_[static_cast<size_t>(selfId)].takesCover ? Stage::Begin : Stage::Done;
 }
 
+float Application::traverseTowards(const Tank& tank, glm::vec2 at, float deltaTime) {
+    const glm::vec2 way = at - glm::vec2(tank.position().x, tank.position().z);
+    if (glm::length(way) < 0.1f) return 0.0f;
+    const glm::vec3 barrel = tank.aimDirection();
+    const float error = std::remainder(yawOf(way) - yawOf({barrel.x, barrel.z}), kTwoPi);
+    return glm::clamp(error / (tank.turretTurnSpeed() * std::max(deltaTime, 1e-4f)), -1.0f, 1.0f);
+}
+
 bool Application::aimAt(const Tank& self, const ArmourHit::Hull& target, AiTurnState& turn, float deltaTime,
                         Tank::Controls& controls) const {
     // Worked out afresh every frame from where the barrel is, in the world: the gun pitches
     // with the hull, and either tank may still be sliding to a stop.
     if (turn.plan.mortar) {
-        constexpr float kLayingSeconds = 1.2f;
+        // The mortar is on the turret, which faces the way it is to fire.
+        constexpr float kLayingSeconds = 1.2f, kMostSeconds = 10.0f;
         turn.aimSeconds += deltaTime;
-        return turn.aimSeconds > kLayingSeconds;
+        controls.traverse = traverseTowards(self, {target.position.x, target.position.z}, deltaTime);
+        return turn.aimSeconds > kMostSeconds || (turn.aimSeconds > kLayingSeconds && std::abs(controls.traverse) < 1.0f);
     }
     const glm::vec2 at = glm::vec2(target.position.x, target.position.z) + target.axis * turn.plan.aimAlong;
     const glm::vec3 muzzle = self.muzzleWorldPosition(), barrel = self.aimDirection();

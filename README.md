@@ -354,12 +354,13 @@ seconds to move again before the other's turn. The rules are the same for both s
   goes on after it.
 - **Holding ground:** a turn can be ended at any time. One ended without firing or being seen
   at any moment of it holds ground, and that side starts its next turn by choosing any power-up.
-  The other side is told.
+  That turn cannot earn another. The other side is told.
 - **Tracks:** a direct hit low on the side leaves that tank half its fuel next turn.
 - **Sight** (`Sighting`): a side knows where the other is only while its tank has a clear line
   to it. Firing gives a tank's place away, so it pays to move afterwards. While the opponent
-  is out of sight in its turn, the camera stays with your tank. An eye on your panel says
-  whether you are spotted or hidden.
+  is out of sight in its turn, the camera stays with your tank. Where it was last seen is
+  for you to remember: neither the map nor the mortar view marks it, and the computer's memory
+  is a few metres out too. An eye at the top of the screen says whether you are spotted or hidden.
 
 **Two players** (on the start menu, or `--two-player` with `--no-menu`) take turns at one
 screen, sharing the keyboard and controller or using one each. A moment after a shot lands
@@ -400,9 +401,8 @@ will land. A camera other than the two driving views is named at the top left.
 Shells leave the gun at one fixed speed (`Tank::kShotSpeed`) and fall about a metre in 120, so
 raise the gun a little for a distant target. The reticle marks the barrel direction at 25 units.
 
-In the mortar view the shell lands somewhere in the white ring, and its blast reaches as far as
-the orange one. Below are the range, how long the shell takes and how wide it scatters. A red
-diamond marks where the opponent was last seen.
+In the mortar view the turret turns to face where you aim. The shell lands somewhere in the white ring, and its blast reaches as far as
+the orange one. Below are the range, how long the shell takes and how wide it scatters.
 
 The map shows the whole playable area from above, with the remaining crates, the
 hull's direction and the gun's. North is world -Z and east is +X, which puts the sun

@@ -128,17 +128,19 @@ int main() {
                 return hud.vertices().size();
             };
             const auto without=drawn();
-            turn.endTurn=CombatHud::State::EndTurn{false,true,0};
+            turn.endTurn=CombatHud::State::EndTurn{false,true,false,0};
             const auto idle=drawn();
             turn.endTurn->progress=.5f;
             require(without<idle && idle<drawn(),"The hint is there, and fills as the button is held");
+            turn.endTurn->resupplied=true;
+            require(drawn()>without,"And says when it is too soon for another power-up");
             turn.endTurn.reset();
             turn.mustFire=false;
             const auto playing=drawn();
             for (int focus=0;focus<int(kPowerUpOrder.size());++focus) { turn.supplyFocus=focus; require(drawn()>playing,"Every choice can be marked"); }
         }
 
-    // The mortar's sight, at every size of window, with the opponent last seen anywhere.
+    // The mortar's sight, at every size of window.
     {
         std::vector<glm::vec4> inner, outer;
         for (int i=0;i<48;++i) {
@@ -147,10 +149,10 @@ int main() {
             outer.push_back({.22f*std::cos(a),.38f*std::sin(a),0,1});
         }
         for (auto extent : {glm::vec2(640,480),glm::vec2(1280,720),glm::vec2(3840,2160),glm::vec2(720,1280)})
-            for (glm::vec4 seen : {glm::vec4(.3f,.4f,0,1),glm::vec4(.999f,.999f,0,1),glm::vec4(-.999f,-.999f,0,1),glm::vec4(0,0,0,-1)}) {
+            {
                 size_t sizes[2];
                 for (bool tooClose : {false,true}) {
-                    state.mortar=CombatHud::State::MortarSight{{10,0,-20},{0,0,0,1},inner,outer,84,3.3f,5.4f,tooClose,seen};
+                    state.mortar=CombatHud::State::MortarSight{{10,0,-20},{0,0,0,1},inner,outer,84,3.3f,5.4f,tooClose};
                     hud.begin(); CombatHud::draw(hud,extent,state);
                     sizes[tooClose]=hud.vertices().size();
                     require(hud.missingGlyphs()==0,"The mortar's sight uses only letters that exist");
@@ -243,7 +245,7 @@ int main() {
     hud.addQuad({0,0},{.1,.1},{1,1,1});
     require(hud.vertices().front().color.a==1,"Existing menu quads remain opaque");
 
-    // The opponent is on the map only once seen, and drawn differently when out of view.
+    // The opponent is on the map only once seen, and only while in view.
     {
         CombatHud::State seen;
         seen.boundaryHalfExtent=100;
@@ -257,8 +259,6 @@ int main() {
         const auto unknown=count();
         seen.opponent=Sighting::Known{{100,0,-100},{1,0,0},true};
         require(count()==unknown+3,"In view, the opponent is a solid arrow");
-        seen.opponent->inView=false;
-        require(count()>unknown+3,"Out of view, an outline");
     }
 
     // A power-up just collected: every kind, wherever it is, at every size of window.
@@ -300,11 +300,25 @@ int main() {
         require(hud.vertices().size()>without && hud.missingGlyphs()==0,"A hit is announced");
     }
 
+    // Both sides' panels are drawn in a match, one each side.
+    {
+        CombatHud::State state;
+        state.matchActive=true;
+        const auto lowerRight=[&] {
+            hud.begin(); CombatHud::draw(hud,{1280,720},state);
+            return std::count_if(hud.vertices().begin(),hud.vertices().end(),[](const auto& v) { return v.position.x>.5f && v.position.y<-.6f; });
+        };
+        require(lowerRight()==0,"With no opponent there is no panel for one");
+        state.opponentPresent=true;
+        require(lowerRight()>100,"The opponent's condition is shown");
+    }
+
     // Whether the other side can see the player's tank is always there to read.
     for (auto extent : {glm::vec2(640,480),glm::vec2(1280,720),glm::vec2(720,1280)}) {
         CombatHud::State state;
         state.matchActive=true;
         state.playerName="PLAYER 2";
+        state.turnLabel="OPPONENT OUT OF SIGHT";
         const auto drawn=[&] {
             hud.begin(); CombatHud::draw(hud,extent,state);
             require(hud.missingGlyphs()==0,"Being seen uses only letters that exist");

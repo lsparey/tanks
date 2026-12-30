@@ -442,6 +442,7 @@ int main() {
         m.resupply(PowerUpType::Mortar);
         m.resupply(PowerUpType::Mortar);
         require(supplied(CombatantId::Player) == 1 && !m.mayResupply(CombatantId::Player), "Just the one");
+        require(!m.mayHoldGround(), "And no holding ground for another straight away");
         m.collectPowerUp(CombatantId::Player, PowerUpType::ExtraShell);
         m.armPowerUp(PowerUpType::ExtraShell);
         m.consumeArmedPowerUp();
@@ -457,6 +458,10 @@ int main() {
         require(m.activeCombatant() == CombatantId::Player && !m.mayResupply(CombatantId::Player), "Nor does a turn that fired");
         m.endTurnEarly();
         require(m.mayResupply(CombatantId::Opponent), "Either side can hold ground");
+        m.resupply(PowerUpType::ExtraShell);
+        m.endTurnEarly();
+        m.endTurnEarly();
+        require(!m.mayResupply(CombatantId::Opponent) && m.mayHoldGround(), "A turn later it can again");
     }
     {
         MatchState m;

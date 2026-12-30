@@ -81,6 +81,7 @@ public:
         std::array<bool, kPowerUpTypeCount> armed{};  // for the next shot, any number together
         bool isArmed(PowerUpType type) const { return armed[static_cast<size_t>(type)]; }
         bool firedThisTurn = false;
+        bool resuppliedThisTurn = false;      // so this turn cannot earn another
         bool spottedThisTurn = false;         // by the other side, at any moment of it
         bool resupply = false;                // held ground: to choose a power-up when its turn comes
         bool mortarThisTurn = false;          // a mortar crate has been used, and lasts until the turn ends
@@ -133,7 +134,8 @@ public:
 
     // Ends the active combatant's turn without using what is left of it; Phase::Turn only.
     // Having neither fired nor been seen, wherever it drove, it holds ground, and starts its
-    // next turn by choosing a power-up of any type.
+    // next turn by choosing a power-up of any type. Not two turns running, or hiding for a
+    // mortar and then for the damage to go with it would win from cover.
     void endTurnEarly();
     void spotted();                            // the other side can see the active one
     bool mayHoldGround() const;                // if it ended its turn now

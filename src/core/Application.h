@@ -624,6 +624,11 @@ private:
     // held: its ground, last turn. quietTurns: those running that ended with no shot to take.
     // After a few it looks further and further afield, or two that had lost each other would never meet.
     static constexpr int kTurnsToHunt = 2;
+    // How far out each side's memory of a tank gone from view is, as a person's would be: a
+    // direction, and up to 1 of rememberedWithin().
+    std::array<glm::vec2, 2> memoryError_{};
+    void forgetALittle(CombatantId id);
+    float rememberedWithin(CombatantId id) const;
     std::array<AiGunnery, 2> aiGunnery_;
     // The latest hit on either tank, for the display.
     struct LastHit { CombatantId on = CombatantId::Player; ArmourHit::Hit hit; float age = 1e3f; } lastHit_;
@@ -814,6 +819,8 @@ private:
     static constexpr int kPlanParts = 5;
     bool planShot(const Tank& self, CombatantId selfId);
     // Moves the gun towards the planned shot; true once it is on it.
+    // How to work the traverse this frame to bring the turret round to face `at`.
+    static float traverseTowards(const Tank& tank, glm::vec2 at, float deltaTime);
     bool aimAt(const Tank& self, const ArmourHit::Hull& target, AiTurnState& turn, float deltaTime, Tank::Controls& controls) const;
     // Resets matchState_, re-places both tanks at their cached spawn poses
     // and gives them a fresh crate layout -- no terrain regeneration needed

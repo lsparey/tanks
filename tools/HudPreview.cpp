@@ -9,7 +9,7 @@
 #include <vector>
 
 int main(int argc,char** argv) {
-    if (argc<2) { std::cerr<<"Usage: hud_preview output.svg [width height] [help] [start|over|menu|controls|graphics|help-page|loading|new-game|sight|on-target|mortar|too-close|free|last-seen|supply|hold|end|-] [xbox|playstation]\n"; return 1; }
+    if (argc<2) { std::cerr<<"Usage: hud_preview output.svg [width height] [help] [start|over|menu|controls|graphics|help-page|loading|new-game|sight|on-target|mortar|too-close|free|out-of-sight|supply|hold|end|-] [xbox|playstation]\n"; return 1; }
     float width=argc>2 ? std::stof(argv[2]) : 1280;
     float height=argc>3 ? std::stof(argv[3]) : 720;
     if (width<=0 || height<=0) return 1;
@@ -48,12 +48,13 @@ int main(int argc,char** argv) {
     const bool lobbing=banner=="mortar" || banner=="too-close";
     std::vector<CombatHud::State::Item> items{{PowerUpType::Mortar,1,lobbing},{PowerUpType::IncreasedDamage,1,lobbing || banner=="sight"},{PowerUpType::LargerSplash,2,lobbing},
         {PowerUpType::ExtraShell,1,lobbing},{PowerUpType::TighterAccuracy,2,true,true},{PowerUpType::MoreFuel,1,true,true}};
-    if (banner=="last-seen") items={{PowerUpType::Mortar},{PowerUpType::IncreasedDamage},{PowerUpType::LargerSplash,1}};
+    if (banner=="out-of-sight") items={{PowerUpType::Mortar},{PowerUpType::IncreasedDamage},{PowerUpType::LargerSplash,1}};
     if (banner=="start") state.showMatchStartBanner=true;
     if (banner=="over") { state.showMatchOverBanner=true; state.matchOverText="YOU WIN"; }
     if (banner=="start" || banner=="over") state.scoreText="MEDIUM: 4 WON, 2 LOST";
     if (banner=="hit") { state.hitText="OPPONENT: SIDE HIT  -33%"; state.tracksHit=true; }
-    state.opponent=Sighting::Known{{42,0,-38},{-.6f,0,.8f},banner!="last-seen"};
+    state.opponent=Sighting::Known{{42,0,-38},{-.6f,0,.8f},true};
+    if (banner=="out-of-sight") state.opponent.reset();
     if (banner=="sight" || banner=="on-target") { state.gunSight=true; state.rangeOnTarget=banner=="on-target"; }
     std::vector<glm::vec4> inner,outer;
     for (int i=0;i<48;++i) {
@@ -62,16 +63,16 @@ int main(int argc,char** argv) {
         outer.push_back({.22f*std::cos(a),.05f+.38f*std::sin(a),0,1});
     }
     if (banner=="mortar" || banner=="too-close") {
-        state.mortar=CombatHud::State::MortarSight{{30,0,-30},{0,.05f,0,1},inner,outer,84,3.3f,4.0f,banner=="too-close",glm::vec4(-.3f,.4f,0,1)};
-        state.opponent->inView=false;
+        state.mortar=CombatHud::State::MortarSight{{30,0,-30},{0,.05f,0,1},inner,outer,84,3.3f,4.0f,banner=="too-close"};
+        state.opponent.reset();
     }
     if (banner=="free") { state.matchActive=false; state.opponent.reset(); items.resize(1); state.camera="FREE CAMERA"; }
     const std::string pad=argc>6 ? argv[6] : "";
     const InputDevice device=pad=="xbox" ? InputDevice::Xbox : pad=="playstation" ? InputDevice::PlayStation : InputDevice::Keyboard;
     state.device=device;
     if (banner=="supply") { state.supplyFocus=1; state.turnLabel="YOUR TURN"; }
-    if (banner=="hold" || banner=="end") { state.endTurn=CombatHud::State::EndTurn{banner=="hold",banner=="end",.4f}; state.turnLabel="YOUR TURN"; state.mustFire=banner=="end"; state.hitText="OPPONENT STAYED HIDDEN AND WILL RESUPPLY"; }
-    state.playerSeen=banner!="hold" && banner!="supply" && banner!="last-seen";
+    if (banner=="hold" || banner=="end") { state.endTurn=CombatHud::State::EndTurn{banner=="hold",banner=="end",false,.4f}; state.turnLabel="YOUR TURN"; state.mustFire=banner=="end"; state.hitText="OPPONENT STAYED HIDDEN AND WILL RESUPPLY"; }
+    state.playerSeen=banner!="hold" && banner!="supply" && banner!="out-of-sight";
     state.items=items;
     HudGeometry hud;
     if (banner=="loading") {

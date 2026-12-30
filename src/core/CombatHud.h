@@ -16,7 +16,7 @@ struct State {
     float speed = 0, turretYaw = 0, gunElevation = 0;
     float boundaryHalfExtent = 1, fps = 0, gpuMs = 0;
     std::span<const Box> targets;
-    std::optional<Sighting::Known> opponent;  // on the map: solid in view, an outline where last seen
+    std::optional<Sighting::Known> opponent;  // on the map, only while it is in view
     // The action bar, in order: what can be turned on or off, each with its own key, then
     // what applies by itself. One with a count of 0 keeps its place, dimmed.
     struct Item { PowerUpType type; int count = 0; bool active = false, passive = false; };
@@ -45,7 +45,6 @@ struct State {
         std::span<const glm::vec4> scatterRing, blastRing;
         float distance = 0, seconds = 0, scatter = 0;
         bool tooClose = false;
-        std::optional<glm::vec4> lastSeen;  // the opponent, when out of view
     };
     std::optional<MortarSight> mortar;
     InputDevice device = InputDevice::Keyboard;  // whose buttons the hints name
@@ -68,9 +67,9 @@ struct State {
     std::string_view turnLabel;
     std::optional<bool> playerSeen;  // whether the other side can see the player's tank now
     std::string_view playerName = "YOU", opponentName = "OPPONENT";
-    // The turn can be ended early: whether that would hold ground, or being seen
-    // is what stops it, and how much of the hold is done.
-    struct EndTurn { bool holdsGround = false, spotted = false; float progress = 0; };
+    // The turn can be ended early: whether that would hold ground, or what stops it,
+    // and how much of the hold is done.
+    struct EndTurn { bool holdsGround = false, spotted = false, resupplied = false; float progress = 0; };
     std::optional<EndTurn> endTurn;
     std::optional<int> supplyFocus;  // choosing a power-up after holding ground: the one marked
     bool mustFire = false;  // no fuel left, and the turn lasts until every shell is fired
