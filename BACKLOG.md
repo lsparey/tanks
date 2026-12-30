@@ -233,7 +233,7 @@ cost no longer lands on the others. Never give a trace its own ray query object.
   with it on or off. It is added at the tone mapping and never enters the anti-aliasing history.
 - **The HUD stays at native resolution** and readable through renderer changes.
 - **The gun has one speed.** Shot power was too hard to use and let the computer drop shells on the roof from
-  anywhere. The mortar is for targets out of sight, and must stay weaker than a good gun shot (`Mortar.h`).
+  anywhere. The mortar is a crate power-up, never the everyday shot (`Mortar.h`): given freely, the computer used it all the time.
 
 ## Tried and rejected
 

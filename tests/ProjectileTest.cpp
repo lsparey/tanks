@@ -78,8 +78,7 @@ int main() {
             if (distance > 50) require(-lob.velocity.y > glm::length(glm::vec2(lob.velocity.x, lob.velocity.z)), "It comes down steeply");
             require(seconds > 0.8f && seconds < 7.0f, "Its flight can be watched");
         }
-    require(Mortar::scatter(100, 0, false) > Mortar::scatter(30, 0, false), "It scatters more from further away");
-    require(Mortar::scatter(100, 1, false) < Mortar::scatter(100, 0, false) && Mortar::scatter(100, 0, true) < Mortar::scatter(100, 0, false),
-            "Accuracy crates and aim assist close it up");
-    require(Mortar::kNearest > Mortar::scatter(Mortar::kNearest, 0, false) + Mortar::kBlastRadius + 4, "It cannot be fired at itself");
+    require(Mortar::scatter(100, 0) > Mortar::scatter(30, 0), "It scatters more from further away");
+    require(Mortar::scatter(100, 1) < Mortar::scatter(100, 0), "Accuracy crates close it up");
+    require(Mortar::kNearest > Mortar::scatter(Mortar::kNearest, 0) + Mortar::kBlastRadius + 4, "It cannot be fired at itself");
 }

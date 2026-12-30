@@ -53,6 +53,7 @@ void MatchState::notifyProjectilesSettled() {
 }
 
 void MatchState::endTurn() {
+    combatants_[static_cast<size_t>(active_)].mortarThisTurn = false;
     combatants_[static_cast<size_t>(active_)].tracksDamaged = false;  // repaired
     active_ = active_ == CombatantId::Player ? CombatantId::Opponent : CombatantId::Player;
     auto& next = combatants_[static_cast<size_t>(active_)];
@@ -87,7 +88,20 @@ void MatchState::collectPowerUp(CombatantId id, PowerUpType type) {
 
 void MatchState::armPowerUp(PowerUpType type) {
     auto& active = combatants_[static_cast<size_t>(active_)];
+    if (type == PowerUpType::Mortar) return;  // fired by choosing where it lands, not armed
     if (active.powerUps[static_cast<size_t>(type)] > 0) active.armedPowerUp = type;
+}
+
+bool MatchState::hasMortar(CombatantId id) const {
+    return combatant(id).mortarThisTurn || combatant(id).powerUps[static_cast<size_t>(PowerUpType::Mortar)] > 0;
+}
+
+void MatchState::useMortar() {
+    auto& active = combatants_[static_cast<size_t>(active_)];
+    int& count = active.powerUps[static_cast<size_t>(PowerUpType::Mortar)];
+    if (active.mortarThisTurn || count <= 0) return;
+    --count;
+    active.mortarThisTurn = true;
 }
 
 void MatchState::consumeArmedPowerUp() {
@@ -107,7 +121,7 @@ void MatchState::consumeArmedPowerUp() {
         case PowerUpType::LargerSplash:
             active.splashRadiusMultiplier = 1.5f;
             break;
-        case PowerUpType::AimAssist:
+        case PowerUpType::Mortar:
         case PowerUpType::ExtraShell:
         case PowerUpType::TighterAccuracy:
         case PowerUpType::MoreFuel:

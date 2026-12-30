@@ -7,7 +7,7 @@
 
 #include "Projectile.h"
 
-// The mortar on the turret roof: the shot for a target the gun has no line to. It is aimed
+// The mortar on the turret roof: the shot for a target the gun has no line to. Each needs a crate. It is aimed
 // at a place on the ground, from above, and always goes off at the same steep angle; only
 // its speed decides how far. It lands somewhere within scatter() of where it was aimed.
 namespace Mortar {
@@ -17,13 +17,12 @@ inline constexpr float kElevation = 1.1344640f;  // 65 degrees
 inline constexpr float kGravity = 35.0f;
 inline constexpr float kNearest = 18.0f;    // no closer than this, or it lands on its own tank
 inline constexpr float kBlastRadius = 4.5f;
-// A full hit, wherever it lands: a fifth of a tank's health, little more than
-// the gun does to the front. It is for when there is no better shot.
-inline constexpr float kDamage = 0.6f;
+// A full hit, wherever it lands: as much as the gun does to the side.
+inline constexpr float kDamage = 1.0f;
 
-// Metres either way. Accuracy crates and aim assist close it up.
-inline float scatter(float distance, float accuracyBonus, bool assisted) {
-    return (2.0f + 0.04f * distance) / (1.0f + std::max(0.0f, accuracyBonus)) * (assisted ? 0.5f : 1.0f);
+// Metres either way. Accuracy crates close it up.
+inline float scatter(float distance, float accuracyBonus) {
+    return (1.5f + 0.03f * distance) / (1.0f + std::max(0.0f, accuracyBonus));
 }
 
 inline Projectile launch(glm::vec3 from, glm::vec3 to) {

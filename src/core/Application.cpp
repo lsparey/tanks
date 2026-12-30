@@ -1632,6 +1632,7 @@ void Application::mainLoop() {
         if (drivePreview_ && frameCounter_ == 300) input_->releaseKey(GLFW_KEY_W);
         if (referenceView_ == "mortar" && frameCounter_ == 40) {
             referenceView_.clear();
+            if (matchEnabled_) matchState_.collectPowerUp(viewer(), PowerUpType::Mortar);
             openMortarView();
         }
         if (weaponPreview_ && frameCounter_ == 90) fireProjectile(*tank_, CombatantId::Player,
@@ -1759,8 +1760,8 @@ void Application::mainLoop() {
             // MatchState::collectPowerUp).
             bool armKeyDown = glfwGetKey(window_, GLFW_KEY_V) == GLFW_PRESS;
             if (((armKeyDown && !prevArmPowerUpKeyDown_) || gamepad_.pressed(Gamepad::X)) && playerTurnActive && !pauseMenuOpen_) {
-                static constexpr std::array<PowerUpType, 3> kArmableTypes = {
-                    PowerUpType::IncreasedDamage, PowerUpType::LargerSplash, PowerUpType::AimAssist,
+                static constexpr std::array<PowerUpType, 2> kArmableTypes = {
+                    PowerUpType::IncreasedDamage, PowerUpType::LargerSplash,
                 };
                 const auto& player = matchState_.combatant(mover);
                 size_t startIndex = 0;
@@ -1791,7 +1792,8 @@ void Application::mainLoop() {
         bool fireEnabled = playerTurnActive && !pauseMenuOpen_ && (!matchEnabled_ || matchState_.phase() == Phase::Turn);
         if (fireDown && !prevFireDown_ && fireEnabled) {
             if (cameraMode_ != CameraMode::Mortar) fireProjectile(tank, mover);
-            else if (glm::distance(mortarAim_, glm::vec2(tank.position().x, tank.position().z)) >= Mortar::kNearest) fireProjectile(tank, mover, mortarTarget());
+            else if ((!matchEnabled_ || matchState_.hasMortar(mover)) &&
+                     glm::distance(mortarAim_, glm::vec2(tank.position().x, tank.position().z)) >= Mortar::kNearest) fireProjectile(tank, mover, mortarTarget());
         }
         prevFireDown_ = fireDown;
         }
@@ -2027,7 +2029,8 @@ float Application::surfaceAt(float x, float z) const {
 }
 
 bool Application::mayAimMortar() const {
-    return !matchEnabled_ || (matchState_.activeCombatant() == viewer() && matchState_.phase() == Phase::Turn && !cameraTransitioning_ && !handOver_.covered());
+    return !matchEnabled_ || (matchState_.activeCombatant() == viewer() && matchState_.phase() == Phase::Turn && matchState_.hasMortar(viewer()) &&
+                                 !cameraTransitioning_ && !handOver_.covered());
 }
 
 void Application::openMortarView() {
@@ -2057,7 +2060,8 @@ void Application::updateMortarView(float deltaTime) {
     if (!matchEnabled_) return;
     // It stays to see the shell land, then goes back to the tank, which has only seconds to get away.
     constexpr float kWatchSeconds = 1.0f;
-    const bool landed = matchState_.phase() == Phase::Resolving && projectiles_.empty() && matchState_.combatant(viewer()).shellsRemaining == 0;
+    const bool more = matchState_.combatant(viewer()).shellsRemaining > 0 && matchState_.hasMortar(viewer());
+    const bool landed = projectiles_.empty() && !more;
     mortarWatched_ = landed ? mortarWatched_ + deltaTime : 0.0f;
     if (mortarWatched_ > kWatchSeconds || matchState_.activeCombatant() != viewer() || matchState_.isGameOver()) changeView(CameraMode::HullFollow);
 }
@@ -2611,7 +2615,7 @@ void Application::spawnBoxes() {
 
     // Deal power-ups as a shuffled deck -- every type once, the remainder
     // random -- so a fresh match always has each icon on the field rather
-    // than, say, three fuel cans and no aim assist. Only meaningful under
+    // than, say, three fuel cans and no mortar. Only meaningful under
     // --match, but assigned unconditionally: it's the same deterministic
     // RNG stream either way, so free play's crate layout is unchanged.
     std::vector<PowerUpType> deck(kAllPowerUpTypes.begin(), kAllPowerUpTypes.end());
@@ -3943,8 +3947,10 @@ void Application::fireProjectile(Tank& firingTank, CombatantId firer, std::optio
     // accuracyBonus.
     bool feedsMatchState = matchEnabled_ && matchState_.activeCombatant() == firer &&
                            matchState_.phase() == Phase::Turn;
-    const bool assisted = matchEnabled_ && matchState_.combatant(firer).armedPowerUp == PowerUpType::AimAssist;
-    if (feedsMatchState) matchState_.consumeArmedPowerUp();
+    if (feedsMatchState) {
+        matchState_.consumeArmedPowerUp();
+        if (mortarAt) matchState_.useMortar();
+    }
 
     const glm::vec3 mouth = mortarAt ? firingTank.mortarWorldPosition() : firingTank.muzzleWorldPosition();
     audio_->playShot(heardFrom(mouth));
@@ -3975,7 +3981,7 @@ void Application::fireProjectile(Tank& firingTank, CombatantId firer, std::optio
     Projectile shell;
     if (mortarAt) {
         const float scatter = Mortar::scatter(glm::length(glm::vec2(mortarAt->x - mouth.x, mortarAt->z - mouth.z)),
-                                              matchEnabled_ ? matchState_.combatant(firer).accuracyBonus : 0.0f, assisted);
+                                              matchEnabled_ ? matchState_.combatant(firer).accuracyBonus : 0.0f);
         std::uniform_real_distribution<float> unit(0.0f, 1.0f);
         // Even over the whole circle it is drawn as.
         const float away = scatter * std::sqrt(unit(powerUpRng_)), round = glm::two_pi<float>() * unit(powerUpRng_);
@@ -5755,6 +5761,7 @@ void Application::drawFrame() {
     hudState.targets = boxes_;
     hudState.camera = !referenceView_.empty() ? "INSPECTION" :
         cameraMode_ == CameraMode::Free ? "FREE CAMERA" : "";
+    hudState.mortars = !matchEnabled_ ? -1 : std::max<int>(matchState_.hasMortar(viewer()), matchState_.combatant(viewer()).powerUps[static_cast<size_t>(PowerUpType::Mortar)]);
     std::vector<glm::vec4> scatterRing, blastRing;
     if (referenceView_.empty() && cameraMode_ == CameraMode::Mortar && awayCameraTarget_ == AwayCameraTarget::None && viewBlend_ >= 1.0f) {
         auto clip = [&](glm::vec3 p) { return unjitteredProj * ubo.view * glm::vec4(p, 1.0f); };
@@ -5766,8 +5773,7 @@ void Application::drawFrame() {
         sight.tooClose = glm::distance(mortarAim_, glm::vec2(tank.position().x, tank.position().z)) < Mortar::kNearest;
         sight.seconds = Mortar::flightSeconds(from, at);
         const auto& shooter = matchState_.combatant(viewer());
-        sight.scatter = Mortar::scatter(sight.distance, matchEnabled_ ? shooter.accuracyBonus : 0.0f,
-                                        matchEnabled_ && shooter.armedPowerUp == PowerUpType::AimAssist);
+        sight.scatter = Mortar::scatter(sight.distance, matchEnabled_ ? shooter.accuracyBonus : 0.0f);
         const float blast = Mortar::kBlastRadius * (matchEnabled_ && shooter.armedPowerUp == PowerUpType::LargerSplash ? 1.5f : 1.0f);
         auto ring = [&](float radius, std::vector<glm::vec4>& points) {
             constexpr int kPoints = 48;
@@ -5807,7 +5813,7 @@ void Application::drawFrame() {
     hudState.treeLod = treeLodMode_ != TreeLodMode::Full;
     hudState.reflectionRays = reflectionRaysEnabled_;
 
-    // Power-up inventory text, turn-state label, and aim-assist trajectory
+    // Power-up inventory text, and turn-state label
     // (see PLAN.md's "Power-up crates"/"Turn camera and match HUD") --
     // match-only; both stay empty/default otherwise. Declared in this scope
     // (not a member) since hudState only borrows them as a string_view/span
@@ -5818,7 +5824,6 @@ void Application::drawFrame() {
     std::string curtainStorage;
     std::string playerNameStorage, opponentNameStorage;
     std::string scoreTextStorage;
-    std::vector<glm::vec4> trajectoryPoints;
     if (matchEnabled_) {
         hudState.matchActive = true;
         hudState.opponentPresent = hasOpponent_;
@@ -5873,7 +5878,7 @@ void Application::drawFrame() {
                                         opponentCombatState.shellsRemaining, opponentCombatState.shellsPerTurn};
         }
         const auto& player = matchState_.combatant(viewer());
-        for (PowerUpType type : {PowerUpType::IncreasedDamage, PowerUpType::LargerSplash, PowerUpType::AimAssist}) {
+        for (PowerUpType type : {PowerUpType::IncreasedDamage, PowerUpType::LargerSplash}) {
             int count = player.powerUps[static_cast<size_t>(type)];
             if (count <= 0) continue;
             if (!inventoryTextStorage.empty()) inventoryTextStorage += "    ";
@@ -5881,32 +5886,12 @@ void Application::drawFrame() {
             if (count > 1) inventoryTextStorage += " X" + std::to_string(count);
             if (player.armedPowerUp == type) inventoryTextStorage += " (ARMED)";
         }
-
-        // Predicted ballistic arc while AimAssist is armed -- same
-        // step-integration Projectile::update uses, stepped here rather
-        // than spawning a real Projectile. A loose "well below the tank's
-        // own level" stop is an adequate preview cutoff; the real landing
-        // point is already covered precisely by tests/ProjectileTest.cpp.
-        if (player.armedPowerUp == PowerUpType::AimAssist) {
-            constexpr int kTrajectorySamples = 20;
-            constexpr float kTrajectoryStep = 0.15f / Projectile::kPace;
-            glm::vec3 point = tank.muzzleWorldPosition();
-            glm::vec3 velocity = tank.aimDirection() * Tank::kShotSpeed;
-            trajectoryPoints.reserve(kTrajectorySamples);
-            for (int i = 0; i < kTrajectorySamples; ++i) {
-                trajectoryPoints.push_back(unjitteredProj * ubo.view * glm::vec4(point, 1.0f));
-                velocity.y -= Projectile::kGravity * kTrajectoryStep;
-                point += velocity * kTrajectoryStep;
-                if (point.y < tank.position().y - 5.0f) break;
-            }
-        }
     }
     hudState.inventoryText = inventoryTextStorage;
     hudState.turnLabel = turnLabelStorage;
     hudState.hitText = hitTextStorage;
     hudState.curtain = curtainStorage;
     hudState.scoreText = scoreTextStorage;
-    hudState.trajectoryClip = trajectoryPoints;
 
     CombatHud::draw(*hud_, {extent.width, extent.height}, hudState);
     if (pauseMenuOpen_) {

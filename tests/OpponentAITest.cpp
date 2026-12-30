@@ -1,6 +1,7 @@
 #include "scene/Mortar.h"
 #include "scene/OpponentAI.h"
 #include "scene/Projectile.h"
+#include "scene/Routes.h"
 
 #include <cctype>
 #include <cmath>
@@ -43,7 +44,7 @@ int main() {
         const float spread = aimSpread(kMedium, 0, 0);
         require(gunWorth(1, 0, 90) == 1 && gunWorth(1, spread, 90) < gunWorth(1, spread, 30), "Closer is easier to hit from");
         require(gunWorth(1.5f, spread, 50) > gunWorth(1, spread, 50), "A shot at the rear beats one at the side");
-        auto mortar = [&](float distance, float error) { return mortarWorth(Mortar::kDamage, error, Mortar::scatter(distance, 0, false), distance); };
+        auto mortar = [&](float distance, float error) { return mortarWorth(Mortar::kDamage, error, Mortar::scatter(distance, 0), distance); };
         require(mortar(100, spread) < mortar(30, spread) && mortar(60, aimSpread(kEasy, 0, 0)) < mortar(60, 0), "The mortar likewise");
         require(mortar(60, 0) < gunWorth(1, 0, 60), "Nobody lobs a shell at a side the gun can hit");
     }
@@ -66,7 +67,36 @@ int main() {
                 "Less so when that leaves it stranded without a shot");
         require(scoreCrate(PowerUpType::IncreasedDamage, 0, best, 30, 25) < scoreCrate(PowerUpType::IncreasedDamage, 0, best, 5, 25),
                 "Or when it is far");
-        require(scoreCrate(PowerUpType::AimAssist, 1, best, 1, 25) < 0, "It never fetches one it cannot use");
+        require(scoreCrate(PowerUpType::Mortar, 0, best, 8, 25) > best, "Likewise a mortar");
+    }
+    // Finding a way round: a wall with a gap at one end, and a pen with no way out.
+    {
+        auto blocked = [](glm::vec2 p) { return std::abs(p.y - 6) < 1.5f && p.x < 8; };
+        auto clear = [&](glm::vec2 a, glm::vec2 b) {
+            for (int i = 0; i <= 100; ++i) if (blocked(glm::mix(a, b, i / 100.0f))) return false;
+            return true;
+        };
+        auto stand = [&](glm::vec2 p) { return !blocked(p); };
+        const Routes routes({0, 0}, 40, clear, stand);
+        const auto round = routes.toward({0, 12}, 3, clear);
+        require(!round.points.empty() && round.points.back() == glm::vec2(0, 12), "There is a way round the wall");
+        require(round.length > 18 && round.length < 30, "And not a silly one");
+        glm::vec2 at(0, 0);
+        for (glm::vec2 next : round.points) { require(clear(at, next), "Every leg is clear"); at = next; }
+        int straight = 0, all = 0;
+        routes.each(3, [&](glm::vec2 end, const Routes::Route& route) {
+            ++all;
+            straight += route.points.size() == 1;
+            glm::vec2 before(0, 0);
+            for (glm::vec2 next : route.points) { require(clear(before, next) && stand(next), "No route goes through anything"); before = next; }
+            require(route.length <= 40.01f && route.length >= glm::length(end) - 0.01f, "Routes are as long as they are");
+        });
+        require(all > 30 && straight < all, "It reaches places it cannot drive straight to");
+        // Too close to the edge to stand for the first few metres.
+        const Routes tight({0, 0}, 40, [](glm::vec2, glm::vec2) { return true; }, [](glm::vec2 p) { return p.x > 4; });
+        require(!tight.toward({20, 0}, 3, [](glm::vec2, glm::vec2) { return true; }).points.empty(), "It can leave a tight spot");
+        const Routes pen({0, 0}, 40, [](glm::vec2, glm::vec2) { return true; }, [](glm::vec2 p) { return glm::length(p) < 5; });
+        require(pen.toward({20, 0}, 3, [](glm::vec2, glm::vec2) { return true; }).points.empty(), "No way out is no way out");
     }
     // Names and numbers on the command line.
     {

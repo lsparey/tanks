@@ -101,6 +101,11 @@ bool Application::clearDrive(glm::vec2 from, glm::vec2 to, float clearance) cons
     return !isUnderwater(to.x, to.y);
 }
 
+bool Application::roomAt(glm::vec2 at, float clearance) const {
+    return clearDrive(at, at, clearance) && std::none_of(obstacles_.begin(), obstacles_.end(), [&](const auto& obstacle) {
+        return glm::length(obstacle.center - at) < obstacle.radius + clearance; });
+}
+
 void Application::guessWhereTargetWent(const Tank& self, CombatantId selfId) {
     AiTurnState& turn = aiTurnState_[static_cast<size_t>(selfId)];
     const auto& known = sightings_[static_cast<size_t>(selfId)].known();
@@ -134,28 +139,30 @@ void Application::beginChoosing(const Tank& self, CombatantId selfId) {
     turn.bestSpot = -1e9f;
     const glm::vec2 here(self.position().x, self.position().z);
     turn.moveTarget = here;
-    turn.via.reset();
+    turn.route.clear();
     turn.fetching.reset();
     turn.candidates.push_back({here, {}, {}});
     const glm::vec3 believed = believedTarget(selfId).position;
     const glm::vec2 target(believed.x, believed.z);
-    // Turning costs fuel as well as driving, and some is worth keeping to get away with.
+    // Turning costs fuel as well as driving.
     const float fuel = matchState_.combatant(selfId).fuelRemaining;
-    const float reach = turn.retreating ? std::min(fuel - 2.0f, 14.0f) : fuel - (difficulty.takesCover ? 14.0f : 5.0f);
-    const float clearance = self.hullCapsule().radius + 0.6f;
-    constexpr int kDirections = 12;
-    const std::array<float, 4> rings = turn.retreating ? std::array{4.5f, 7.0f, 10.0f, 14.0f} : std::array{7.0f, 14.0f, 22.0f, 32.0f};
-    for (float ring : rings) {
-        if (ring > reach) continue;
-        for (int i = 0; i < kDirections; ++i) {
-            const float angle = kTwoPi * (static_cast<float>(i) + (ring > 10.0f ? 0.5f : 0.0f)) / kDirections;
-            const glm::vec2 at = here + ring * glm::vec2(std::sin(angle), std::cos(angle));
-            if (glm::length(at - target) >= kNearestToTarget && clearDrive(here, at, clearance)) turn.candidates.push_back({at, {}, {}});
-        }
+    const float reach = turn.retreating ? std::min(fuel - 2.0f, 14.0f) : fuel - 5.0f;
+    float clearance = self.hullCapsule().radius + 0.6f;
+    const float crateReach = turn.retreating ? std::min(fuel - 2.0f, 14.0f) : fuel - 3.0f;
+    const auto look = [&] {
+        return Routes(here, std::max(reach, crateReach), [&](glm::vec2 from, glm::vec2 to) { return clearDrive(from, to, clearance); },
+                      [&](glm::vec2 at) { return roomAt(at, clearance); });
+    };
+    Routes routes = look();
+    if (routes.none()) {  // among trees: squeeze out
+        clearance = self.hullCapsule().radius + 0.1f;
+        routes = look();
     }
+    routes.each(turn.retreating ? 2 : 3, [&](glm::vec2 at, Routes::Route route) {
+        if (route.length <= reach && glm::length(at - target) >= kNearestToTarget) turn.candidates.push_back({at, {}, std::move(route)});
+    });
     // Last, so that they are weighed against the best spot. After firing there is only time
     // for one close by, which is well worth it for another shell.
-    const float crateReach = turn.retreating ? std::min(fuel - 2.0f, 14.0f) : fuel - 3.0f;
     // Touching one with the nose collects it, so it can be right beside a tree.
     const auto reachable = [&](glm::vec2 from, glm::vec2 crate, float size) {
         const glm::vec2 way = crate - from;
@@ -163,31 +170,12 @@ void Application::beginChoosing(const Tank& self, CombatantId selfId) {
         return clearDrive(from, distance > nose ? from + way * ((distance - nose) / distance) : from, clearance);
     };
     for (const auto& box : boxes_) {
-        const glm::vec2 at(box.position.x, box.position.z), way = at - here;
-        const float distance = glm::length(way);
-        if (!box.alive || distance > crateReach || glm::length(at - target) < kNearestToTarget) continue;
-        if (reachable(here, at, box.size)) {
-            turn.candidates.push_back({at, box.powerUp, {}});
-            continue;
-        }
-        if (turn.retreating || distance < 1.0f) continue;
-        // Round whatever is in the way, or in from another side: the shortest that is clear.
-        const glm::vec2 aside = glm::vec2(-way.y, way.x) / distance;
-        std::vector<glm::vec2> ways;
-        for (float offset : {5.0f, -5.0f, 9.0f, -9.0f}) ways.push_back(here + way * 0.5f + aside * offset);
-        for (int i = 0; i < 8; ++i) {
-            const float angle = kTwoPi * static_cast<float>(i) / 8.0f;
-            ways.push_back(at + 8.0f * glm::vec2(std::sin(angle), std::cos(angle)));
-        }
-        std::optional<glm::vec2> best;
-        float shortest = crateReach;
-        for (const glm::vec2 via : ways) {
-            const float drive = glm::length(via - here) + glm::length(at - via);
-            if (drive > shortest || !clearDrive(here, via, clearance) || !reachable(via, at, box.size)) continue;
-            best = via;
-            shortest = drive;
-        }
-        if (best) turn.candidates.push_back({at, box.powerUp, best});
+        const glm::vec2 at(box.position.x, box.position.z);
+        if (!box.alive || glm::length(at - here) > crateReach || glm::length(at - target) < kNearestToTarget) continue;
+        Routes::Route route;
+        if (reachable(here, at, box.size)) route = {{at}, glm::length(at - here)};
+        else route = routes.toward(at, 6.0f, [&](glm::vec2 from, glm::vec2 to) { return reachable(from, to, box.size); });
+        if (!route.points.empty() && route.length <= crateReach) turn.candidates.push_back({at, box.powerUp, std::move(route)});
     }
 }
 
@@ -202,23 +190,25 @@ bool Application::keepChoosing(const Tank& self, CombatantId selfId) {
     const float muzzleUp = muzzle.y - terrain_->heightAt(here.x, here.y);
     const float muzzleReach = glm::length(glm::vec2(muzzle.x, muzzle.z) - here);
     std::uniform_real_distribution<float> opinion(-difficulty.misjudgement, difficulty.misjudgement);
-    // Each takes many simulated shots, so one a frame keeps the picture smooth. Looking for
-    // cover takes none, and there are only seconds to reach it.
-    const size_t until = turn.retreating ? turn.candidates.size() : std::min(turn.judged + 1, turn.candidates.size());
+    // Each takes many simulated shots, so a few a frame keep the picture smooth without a long
+    // wait. Looking for cover takes none, and there are only seconds to reach it.
+    constexpr size_t kFramesToThink = 45;
+    const size_t some = (turn.candidates.size() + kFramesToThink - 1) / kFramesToThink;
+    const size_t until = turn.retreating ? turn.candidates.size() : std::min(turn.judged + some, turn.candidates.size());
     while (turn.judged < until) {
         const AiTurnState::Candidate& candidate = turn.candidates[turn.judged++];
         ArmourHit::Hull there = me;
         there.position = {candidate.at.x, terrain_->heightAt(candidate.at.x, candidate.at.y), candidate.at.y};
         OpponentAI::Spot spot;
-        spot.drive = candidate.via ? glm::length(*candidate.via - here) + glm::length(candidate.at - *candidate.via)
-                                   : glm::length(candidate.at - here);
+        spot.drive = candidate.route.length;
+        spot.fuelAfterwards = matchState_.combatant(selfId).fuelRemaining - spot.drive;
         spot.targetDistance = glm::length(candidate.at - glm::vec2(target.position.x, target.position.z));
         spot.hidden = !clearLine(target, there);
         float score;
         if (turn.retreating) {
             score = (spot.hidden ? 1.0f : 0.0f) - 0.02f * spot.drive;
             if (candidate.crate == PowerUpType::ExtraShell) score += 1.5f;
-            else if (candidate.crate && candidate.crate != PowerUpType::AimAssist) score += 0.5f;
+            else if (candidate.crate) score += 0.5f;
         } else {
             spot.shotWorth = planTacticalShot(candidate.at, there.position.y + muzzleUp, muzzleReach, target, selfId, {}).score;
             score = OpponentAI::scoreSpot(spot, difficulty, inView) + opinion(powerUpRng_);
@@ -231,7 +221,7 @@ bool Application::keepChoosing(const Tank& self, CombatantId selfId) {
         if (score <= turn.bestScore) continue;
         turn.bestScore = score;
         turn.moveTarget = candidate.at;
-        turn.via = candidate.via;
+        turn.route = candidate.route.points;
         turn.fetching.reset();
         if (candidate.crate) turn.fetching = candidate.at;
     }
@@ -257,7 +247,7 @@ Tank::Controls Application::driveTowards(const Tank& self, AiTurnState& turn, fl
         controls.throttle = -1.0f;
         return controls;
     }
-    const glm::vec2 here(self.position().x, self.position().z), next = turn.via.value_or(turn.moveTarget);
+    const glm::vec2 here(self.position().x, self.position().z), next = turn.route.empty() ? turn.moveTarget : turn.route.front();
     const glm::vec2 way = turn.backwards ? here - next : next - here;
     const float error = std::remainder(yawOf(way) - yawOf({self.forward().x, self.forward().z}), kTwoPi);
     const float speed = self.signedSpeed() * (turn.backwards ? -1.0f : 1.0f);  // the way it means to go
@@ -330,19 +320,21 @@ void Application::driveTankWithAI(Tank& self, const Tank& other, CombatantId sel
         turn.stage = Stage::Drive;
         turn.movementSeconds = turn.stationarySeconds = turn.backOffSeconds = 0.0f;
         ++turn.moves;
-        const glm::vec2 way = turn.via.value_or(turn.moveTarget) - here;
+        const glm::vec2 way = (turn.route.empty() ? turn.moveTarget : turn.route.front()) - here;
         constexpr float kBehind = 2.0f, kFarthestBackwards = 15.0f;
-        turn.backwards = glm::length(way) < kFarthestBackwards && !turn.via &&
+        turn.backwards = glm::length(way) < kFarthestBackwards && turn.route.size() <= 1 &&
                          std::abs(std::remainder(yawOf(way) - yawOf({self.forward().x, self.forward().z}), kTwoPi)) > kBehind;
     }
     if (turn.stage == Stage::Drive) {
         turn.movementSeconds += deltaTime;
         constexpr float kArrived = 2.0f, kMaxMovementSeconds = 25.0f, kMaxFacingSeconds = 6.0f;
-        if (turn.via && glm::length(*turn.via - here) < kArrived) turn.via.reset();
+        // Closer to a corner than to the end, or it would cut it.
+        constexpr float kCorner = 1.2f;
+        if (turn.route.size() > 1 && glm::length(turn.route.front() - here) < kCorner) turn.route.erase(turn.route.begin());
         // Reaching any part of a crate collects it, and another appears elsewhere.
         const bool collected = turn.fetching && std::none_of(boxes_.begin(), boxes_.end(), [&](const Box& box) {
             return box.alive && glm::distance(glm::vec2(box.position.x, box.position.z), *turn.fetching) < 0.1f; });
-        const bool there = collected || (!turn.via && glm::length(turn.moveTarget - here) <= kArrived);
+        const bool there = collected || (turn.route.size() <= 1 && glm::length(turn.moveTarget - here) <= kArrived);
         const ArmourHit::Hull target = believedTarget(selfId);
         // At its spot, turn the front armour to the target: its turn is next.
         const Tank::Controls settling = stopFacing(self, yawOf(glm::vec2(target.position.x, target.position.z) - here));
@@ -364,7 +356,7 @@ void Application::driveTankWithAI(Tank& self, const Tank& other, CombatantId sel
         // Aiming while the hull still swings would aim somewhere else by the time it fires.
         constexpr float kMaxAngularSpeedToAim = 0.05f;
         if (turn.partsPlanned < kPlanParts && self.angularSpeed() <= kMaxAngularSpeedToAim && planShot(self, selfId) && !turn.aimSolved) {
-            constexpr float kFuelToRelocate = 15.0f;
+            constexpr float kFuelToRelocate = 10.0f;
             if (turn.plan.damage <= 0.0f && me.fuelRemaining >= kFuelToRelocate && turn.moves < kMostMoves) {
                 turn.stage = Stage::Begin;  // no shot from here after all
                 turn.partsPlanned = 0;
@@ -575,14 +567,14 @@ Application::TacticalPlan Application::planTacticalShot(glm::vec2 pivotXZ, float
         }
         if (plan.score > best.score || (plan.score == best.score && plan.miss < best.miss)) best = plan;
     }
-    if ((quick || *part == kGunAims) && targetDistance >= Mortar::kNearest) {
+    if ((quick || *part == kGunAims) && matchState_.hasMortar(selfId) && targetDistance >= Mortar::kNearest) {
         TacticalPlan plan;
         plan.mortar = true;
         const glm::vec3 from = hulls[selfIndex]->position + glm::vec3(0, hulls[selfIndex]->height + 0.6f, 0);
         const SimulatedShot shot = simulateShot(Mortar::launch(from, target.position), hulls, selfId, corridorTrees, corridorRocks);
         plan.damage = shot.targetDamage;
         plan.miss = shot.miss;
-        const float scatter = Mortar::scatter(targetDistance, matchState_.combatant(selfId).accuracyBonus, false);
+        const float scatter = Mortar::scatter(targetDistance, matchState_.combatant(selfId).accuracyBonus);
         // One it can see it would sooner shoot at.
         const float reluctance = known && known->inView ? 0.6f : 1.0f;
         plan.score = reluctance * sure * OpponentAI::mortarWorth(shot.targetDamage, spread, scatter, targetDistance);

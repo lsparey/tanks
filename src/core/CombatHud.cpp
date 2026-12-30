@@ -319,16 +319,6 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
     mortarSight(c,s);
     pickup(c,s);
 
-    // Predicted shot while aim assist is armed. A point behind the camera
-    // (w <= 0) breaks the line rather than crossing the screen.
-    std::optional<glm::vec2> previous;
-    for (const auto& clip : s.trajectoryClip) {
-        if (clip.w<=.01f) { previous.reset(); continue; }
-        const glm::vec2 ndc=glm::vec2(clip)/clip.w, point((ndc.x+1)*w/2,(1-ndc.y)*h/2);
-        if (previous) c.line(*previous,point,1.8f,accent);
-        previous=point;
-    }
-
     // Bottom centre: speed and gun. The sight carries the gun's own readings.
     const bool driving=!s.gunSight;
     const float width=driving ? 332.f : 148.f, height=50, x=w/2-width/2, y=h-kMargin-height;
@@ -341,8 +331,11 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
         c.reading("GUN",signedDegrees(s.gunElevation),x+154,y+9);
         // What fires next, and the button for the other.
         c.reading("",s.mortar ? "MORTAR" : "GUN",x+244,y+9);
-        c.text(names.mortar,x+244,y+9,small,accent);
-        c.text(s.mortar ? "GUN" : "MORTAR",x+244+textWidth(names.mortar,small)+6,y+9,small,grey);
+        if (s.mortar || s.mortars!=0) {
+            const std::string other=s.mortar ? "GUN" : s.mortars>1 ? "MORTAR X"+std::to_string(s.mortars) : "MORTAR";
+            c.text(names.mortar,x+244,y+9,small,accent);
+            c.text(other,x+244+textWidth(names.mortar,small)+6,y+9,small,grey);
+        } else c.text("FIRES",x+244,y+9,small,grey);
     }
     if (!s.inventoryText.empty()) {
         const float line=textWidth(s.inventoryText,small)+textWidth(names.arm,small)+10;

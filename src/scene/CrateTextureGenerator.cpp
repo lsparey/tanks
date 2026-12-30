@@ -235,9 +235,8 @@ float CrateTextureGenerator::iconDistance(PowerUpType type, glm::vec2 p) {
             return std::min({sdCircle(p, glm::vec2(0.0f), 0.16f), sdRing(p, glm::vec2(0.0f), 0.50f, 0.06f),
                              sdRing(p, glm::vec2(0.0f), 0.86f, 0.09f)});
         }
-        case PowerUpType::AimAssist: {
-            // Ballistic arc ending in an arrowhead -- literally what the
-            // power-up draws on the HUD. A solid polyline rather than dots:
+        case PowerUpType::Mortar: {
+            // A shell's high arc ending in an arrowhead. A solid polyline rather than dots:
             // at crate-on-the-horizon sizes a line leads the eye into the
             // arrowhead, where detached dots read as a separate mark.
             auto arc = [](float t) {
@@ -289,7 +288,7 @@ glm::vec3 CrateTextureGenerator::iconPaint(PowerUpType type) {
         case PowerUpType::ExtraShell: return {0.92f, 0.92f, 0.88f};      // white
         case PowerUpType::IncreasedDamage: return {0.82f, 0.16f, 0.12f}; // red
         case PowerUpType::LargerSplash: return {0.93f, 0.52f, 0.12f};    // orange
-        case PowerUpType::AimAssist: return {0.30f, 0.78f, 0.72f};       // teal (HUD accent)
+        case PowerUpType::Mortar: return {0.30f, 0.78f, 0.72f};       // teal (HUD accent)
         case PowerUpType::TighterAccuracy: return {0.35f, 0.72f, 0.28f}; // green
         case PowerUpType::MoreFuel: return {0.30f, 0.55f, 0.92f};        // blue (HUD fuel gauge)
     }

@@ -11,7 +11,7 @@ const char* name(PowerUpType type) {
         case PowerUpType::ExtraShell: return "EXTRA SHELL";
         case PowerUpType::IncreasedDamage: return "MORE DAMAGE";
         case PowerUpType::LargerSplash: return "BIGGER BLAST";
-        case PowerUpType::AimAssist: return "AIM ASSIST";
+        case PowerUpType::Mortar: return "MORTAR";
         case PowerUpType::TighterAccuracy: return "TIGHTER ACCURACY";
         case PowerUpType::MoreFuel: return "MORE FUEL";
     }

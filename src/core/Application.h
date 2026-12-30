@@ -38,6 +38,7 @@
 #include "../render/TonemapPass.h"
 #include "../render/TreeShadowMap.h"
 #include "../render/VulkanContext.h"
+#include "../scene/Routes.h"
 #include "../scene/Box.h"
 #include "../scene/Camera.h"
 #include "../scene/CollisionSystem.h"
@@ -582,14 +583,14 @@ private:
         struct Candidate {
             glm::vec2 at;
             std::optional<PowerUpType> crate;
-            std::optional<glm::vec2> via;  // round something in the way
+            Routes::Route route;
         };
         std::vector<Candidate> candidates;  // where it could go
         size_t judged = 0;                  // how many have been scored
         float bestScore = 0.0f;
         float bestSpot = -1e9f;              // likewise, leaving out crates
         glm::vec2 moveTarget{0.0f};         // the best so far, then where it is going
-        std::optional<glm::vec2> via;       // passing here first
+        std::vector<glm::vec2> route;       // what is left of the way there
         std::optional<glm::vec2> fetching;  // the crate it is going for
         bool backwards = false;             // for a spot close behind it, keeping its front to the target
         int moves = 0;
@@ -785,6 +786,7 @@ private:
     ArmourHit::Hull believedTarget(CombatantId selfId) const;
     // Whether a tank can drive straight there without meeting a tree, a rock or deep water.
     bool clearDrive(glm::vec2 from, glm::vec2 to, float clearance) const;
+    bool roomAt(glm::vec2 at, float clearance) const;  // for a tank to stand
     void guessWhereTargetWent(const Tank& self, CombatantId selfId);
     void beginChoosing(const Tank& self, CombatantId selfId);
     bool keepChoosing(const Tank& self, CombatantId selfId);  // false once it has chosen

@@ -44,9 +44,12 @@ float scoreSpot(const Spot& spot, const Difficulty& difficulty, bool targetSeen)
     float score = spot.shotWorth;
     // Little, as only the mortar can be fired from cover, and there is time to reach some afterwards.
     if (difficulty.takesCover && spot.hidden) score += 0.05f;
+    // Some is worth keeping to get away with, though not at the price of having no shot.
+    constexpr float kFuelToHide = 14.0f;
+    if (difficulty.takesCover && spot.fuelAfterwards < kFuelToHide) score -= 0.15f;
     if (!targetSeen && !spot.hidden) score += 0.4f;
     // With nothing to shoot at from anywhere, closer is better.
-    return score - 0.004f * spot.drive - 0.004f * spot.targetDistance;
+    return score - 0.004f * spot.drive - 0.010f * spot.targetDistance;
 }
 
 float scoreCrate(PowerUpType crate, float scoreThere, float bestSpot, float drive, float fuelAfterwards) {
@@ -57,7 +60,7 @@ float scoreCrate(PowerUpType crate, float scoreThere, float bestSpot, float driv
         case PowerUpType::LargerSplash: worth = 0.5f; break;
         case PowerUpType::MoreFuel: worth = 0.6f; break;
         case PowerUpType::TighterAccuracy: worth = 0.5f; break;
-        case PowerUpType::AimAssist: return -1e6f;  // it has no use for one
+        case PowerUpType::Mortar: worth = 0.7f; break;
     }
     if (crate == PowerUpType::MoreFuel) fuelAfterwards += 20.0f;
     constexpr float kEnoughToGoOn = 12.0f;

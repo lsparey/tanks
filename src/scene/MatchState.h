@@ -78,6 +78,7 @@ public:
         // armPowerUp/consumeArmedPowerUp.
         std::array<int, kPowerUpTypeCount> powerUps{};
         std::optional<PowerUpType> armedPowerUp;
+        bool mortarThisTurn = false;          // a mortar crate has been used, and lasts until the turn ends
         float damageMultiplier = 1.0f;        // this shot only; reset every consumeArmedPowerUp call
         float splashRadiusMultiplier = 1.0f;  // this shot only
         float accuracyBonus = 0.0f;           // permanent; see dispersionDegrees
@@ -130,23 +131,25 @@ public:
     // PowerUpType) -- MoreFuel to both fuelCapacity and the current
     // fuelRemaining, so the crate is usable in the turn it's picked up;
     // ExtraShell applies immediately too (+1 shellsRemaining, lapsing at
-    // the turn boundary). Only IncreasedDamage/LargerSplash/AimAssist
-    // accumulate in powerUps[] until armed.
+    // the turn boundary). Only IncreasedDamage/LargerSplash
+    // accumulate in powerUps[] until armed, and Mortar until fired.
     void collectPowerUp(CombatantId id, PowerUpType type);
 
     // Arms `type` for the active combatant's next shot; no-op if none held.
-    // Only meaningful for the three inventory-based types.
+    // Only meaningful for the two that change a shot.
     void armPowerUp(PowerUpType type);
+
+    // A mortar crate lasts a turn: with an extra shell, that is two mortar shots. Whatever is
+    // armed adds to it.
+    bool hasMortar(CombatantId id) const;
+    void useMortar();  // the active combatant's
 
     // Not phase-gated (always called immediately before recordShotFired,
     // which is itself gated). Resets the active combatant's this-shot
     // modifiers (damageMultiplier/splashRadiusMultiplier) to their
     // defaults, then, if something is armed and still held, consumes one
     // and applies it: IncreasedDamage/LargerSplash set the multipliers
-    // above; AimAssist has no further
-    // effect here -- the caller reads armedPowerUp directly to decide
-    // whether to show a trajectory preview, and this clearing it back to
-    // nullopt is what makes that preview disappear the instant a shot fires.
+    // above.
     void consumeArmedPowerUp();
 
 private:

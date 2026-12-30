@@ -299,7 +299,7 @@ settings, so results stay comparable.
 | `F4` | Reset performance samples for a new measurement |
 | `Alt`+`Enter` | Switch between full screen and a window |
 | `F12` | Save a PNG under `screenshots/` |
-| `T` | Mortar view on or off. The mouse, or `Q` / `E` and `R` / `F`, then moves where it lands |
+| `T` | Aim a mortar, if you hold one, or go back to the gun. The mouse, or `Q` / `E` and `R` / `F`, then moves where it lands |
 | `V` | Arm a held power-up (match) |
 | `N` | After a match: play again on a new map |
 | `M` | After a match: back to the start menu, to change level, players or map |
@@ -312,7 +312,7 @@ on-screen hints name the buttons of whichever was used last.
 | --- | --- |
 | Left stick | Drive and steer, faster the further it is pushed |
 | Right stick | Traverse the turret and raise or lower the gun |
-| `RB` (`R1`) | Mortar view on or off. The right stick then moves where it lands |
+| `RB` (`R1`) | Aim a mortar, if you hold one, or go back to the gun. The right stick then moves where it lands |
 | `LT` (`L2`) | Hold to look down the gun; let go to return to driving |
 | `RT` (`R2`) | Fire |
 | `X` (Square) | Arm a held power-up (match) |
@@ -342,11 +342,11 @@ seconds to move again before the other's turn. The rules are the same for both s
 - **Armour** (`ArmourHit`): a full hit in the side takes a third of a tank's health, in the
   front half that, in the rear half as much again. One shell never destroys an undamaged tank.
 - **Gun and mortar:** the gun fires flat and fast, and needs a clear line. The mortar (`Mortar.h`)
-  is aimed at a place on the ground from above and comes down steeply, behind hills and hedges.
-  Trees still stop it. It scatters more with distance, does a fifth of a tank's health at best
-  wherever it hits, cannot be fired closer than 18 m, and scatters the same for the computer. A
-  tank yours cannot see is not shown from above. Aim assist shows the gun's path or halves the
-  mortar's scatter; tighter accuracy helps both.
+  comes in crates. One crate lasts a turn, so an extra shell is a second mortar shot, and more
+  damage or a bigger blast adds to it. It is aimed at a place on the ground from above and comes
+  down steeply, behind hills and hedges, though trees still stop it. It does a third of a tank's
+  health at best wherever it hits, scatters more with distance, and cannot be fired closer than
+  18 m. A tank yours cannot see is not shown from above. Tighter accuracy helps both.
 - **Tracks:** a direct hit low on the side leaves that tank half its fuel next turn.
 - **Sight** (`Sighting`): a side knows where the other is only while its tank has a clear line
   to it. Firing gives a tank's place away, so it pays to move afterwards. While the opponent
@@ -358,12 +358,13 @@ screen, sharing the keyboard and controller or using one each. After a shot land
 controller), and says whether they were hit. They take it in turns to go first. Both tanks
 leave tracks, so either can be followed.
 
-The computer (`OpponentTurn.cpp`, judgement in `OpponentAI`) compares places it can reach by
-the shot from there and distance, plans a shot around the ground and trees, and
-corrects its aim while you stay put. It fetches a crate it can reach first when that is worth
-the detour, then moves on if it has the fuel; it has no use for aim assist. It uses the
-mortar mostly when it has no line for the gun. Easy aims poorly and ignores cover; Medium and Hard use
-cover, and work out where you may have gone.
+The computer (`OpponentTurn.cpp`, judgement in `OpponentAI`) finds everywhere its fuel will take
+it, round whatever is in the way (`Routes.h`), and compares those places by the shot from there
+and the distance. It plans a shot around the ground and trees, and corrects its aim while you stay
+put. It fetches a crate first when that is worth the detour, then moves on if it has the fuel. It
+uses a mortar, if it holds one, mostly when it has no line for the gun. Easy aims poorly and
+ignores cover. Medium and Hard work out where you may have gone, and keep some fuel to hide with
+unless spending it gets them a shot.
 
 Every game gets a new map. Each is a new `Application`, so nothing is left over from the last;
 the window, settings and score carry over in a `GameSession`. If a seed makes no playable map,

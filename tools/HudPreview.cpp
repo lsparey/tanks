@@ -39,12 +39,13 @@ int main(int argc,char** argv) {
     state.diagnostics=state.help;
     // Illustrative --match state (see PLAN.md's "Turn camera and match
     // HUD") so this preview also covers the turn/health/fuel/shells panel.
+    state.mortars=1;
     state.matchActive=true;
     state.opponentPresent=true;
     state.turnLabel="OPPONENT'S TURN";
     state.playerCombat={true,2.0f,3.0f,14.0f,20.0f,1,1};
     state.opponentCombat={true,3.0f,3.0f,20.0f,20.0f,1,1};
-    state.inventoryText="MORE DAMAGE    BIGGER BLAST X2    AIM ASSIST (ARMED)";
+    state.inventoryText="MORE DAMAGE    BIGGER BLAST X2 (ARMED)";
     std::string banner=argc>5 ? argv[5] : "";
     if (banner=="start") state.showMatchStartBanner=true;
     if (banner=="over") { state.showMatchOverBanner=true; state.matchOverText="YOU WIN"; }

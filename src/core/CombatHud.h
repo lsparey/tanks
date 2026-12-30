@@ -22,11 +22,7 @@ struct State {
     // state struct with no MatchState dependency. Empty when there's
     // nothing to show.
     std::string_view inventoryText;
-    // Predicted ballistic arc (see MatchState::PowerUpType::AimAssist),
-    // already projected to clip space the same way aimClip is -- empty
-    // unless aim assist is currently armed. Drawn as connected line
-    // segments between consecutive points.
-    std::span<const glm::vec4> trajectoryClip;
+    int mortars = -1;  // mortar shots held; -1 in free play, where there is no limit
     // A power-up just collected, which the scene shows floating: where its name goes on
     // screen, and whether it is far enough out of its crate to have one.
     struct Pickup { PowerUpType type; glm::vec4 clip; bool named; };

@@ -77,26 +77,6 @@ int main() {
             }
         }
     }
-    // Power-up inventory text and the aim-assist trajectory line (see
-    // PLAN.md's "Power-up crates"): structural checks only, matching this
-    // file's existing style -- not a golden-pixel test.
-    state.inventoryText="BIGGER BLAST X2    MORE DAMAGE (ARMED)";
-    std::vector<glm::vec4> trajectory={
-        {0,0,.5f,1}, {.1f,.05f,.6f,1}, {.2f,-.1f,.7f,1},
-        {0,0,-.2f,-1},  // behind the camera -- must break the line, not draw a garbage segment
-        {-.1f,.2f,.4f,1}, {-.2f,.3f,.5f,1},
-    };
-    state.trajectoryClip=trajectory;
-    hud.begin();
-    CombatHud::draw(hud,{1280,720},state);
-    require(!hud.vertices().empty() && hud.vertices().size()%3==0,"Trajectory geometry stays in complete triangles");
-    for (auto& v:hud.vertices()) {
-        require(std::isfinite(v.position.x) && std::isfinite(v.position.y),"Finite trajectory geometry");
-        require(std::abs(v.position.x)<=1.001f && std::abs(v.position.y)<=1.001f,"Trajectory stays in viewport");
-    }
-    state.inventoryText={};
-    state.trajectoryClip={};
-
     // The sight is drawn only while gunSight is set (no reticle at all
     // while driving), and the laser marks a target.
     {
@@ -125,6 +105,7 @@ int main() {
             for (glm::vec4 seen : {glm::vec4(.3f,.4f,0,1),glm::vec4(.999f,.999f,0,1),glm::vec4(-.999f,-.999f,0,1),glm::vec4(0,0,0,-1)}) {
                 size_t sizes[2];
                 for (bool tooClose : {false,true}) {
+                    state.mortars=2;
                     state.mortar=CombatHud::State::MortarSight{{10,0,-20},{0,0,0,1},inner,outer,84,3.3f,5.4f,tooClose,seen};
                     hud.begin(); CombatHud::draw(hud,extent,state);
                     sizes[tooClose]=hud.vertices().size();
@@ -134,6 +115,7 @@ int main() {
                 require(sizes[0]!=sizes[1],"Being too close to fire is said");
             }
         state.mortar.reset();
+        state.mortars=-1;
     }
 
     state.help=false;
@@ -157,7 +139,7 @@ int main() {
     // Both an armed inventory line and the match line at once is the
     // panel's tallest case (regression check for the anchor fix that keeps
     // its bottom edge from pushing past the canvas).
-    state.inventoryText="MORE DAMAGE X2    BIGGER BLAST X2    AIM ASSIST X2 (ARMED)";
+    state.inventoryText="MORE DAMAGE X2    BIGGER BLAST X2 (ARMED)";
     hud.begin();
     CombatHud::draw(hud,{1280,720},state);
     require(hud.missingGlyphs()==0,"The match display uses only letters that exist");
@@ -308,7 +290,7 @@ int main() {
         pad.help=true;
         pad.mustFire=true;
         pad.playerCombat.shellsRemaining=3;
-        pad.inventoryText="MORE DAMAGE X2    BIGGER BLAST X2    AIM ASSIST X2 (ARMED)";
+        pad.inventoryText="MORE DAMAGE X2    BIGGER BLAST X2 (ARMED)";
         for (int stage : {0,1,2}) {  // free play, a match, and its end
             pad.matchActive=stage>0;
             pad.showMatchOverBanner=stage==2;
@@ -373,7 +355,7 @@ int main() {
         full.matchActive=full.opponentPresent=full.showMatchOverBanner=true;
         full.turnLabel="OPPONENT'S TURN";
         full.matchOverText="OPPONENT WINS";
-        full.inventoryText="MORE DAMAGE X2    BIGGER BLAST X2    AIM ASSIST X2 (ARMED)";
+        full.inventoryText="MORE DAMAGE X2    BIGGER BLAST X2 (ARMED)";
         for (auto page : {PauseMenu::Page::Root,PauseMenu::Page::Controls,PauseMenu::Page::Graphics,PauseMenu::Page::Help}) {
             PauseMenu::State menu;
             menu.page=page;

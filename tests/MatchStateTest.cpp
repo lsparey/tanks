@@ -354,7 +354,7 @@ int main() {
     // touching powerUps[].
     {
         MatchState m;
-        for (PowerUpType type : {PowerUpType::IncreasedDamage, PowerUpType::LargerSplash, PowerUpType::AimAssist}) {
+        for (PowerUpType type : {PowerUpType::IncreasedDamage, PowerUpType::LargerSplash, PowerUpType::Mortar}) {
             m.collectPowerUp(CombatantId::Player, type);
             require(m.combatant(CombatantId::Player).powerUps[static_cast<size_t>(type)] == 1,
                     "Inventory power-up is held after collection");
@@ -452,14 +452,31 @@ int main() {
     }
     {
         MatchState m;
-        m.collectPowerUp(CombatantId::Player, PowerUpType::AimAssist);
-        m.armPowerUp(PowerUpType::AimAssist);
-        require(m.combatant(CombatantId::Player).armedPowerUp == PowerUpType::AimAssist, "AimAssist can be armed");
+        require(!m.hasMortar(CombatantId::Player), "No mortar without a crate");
+        m.collectPowerUp(CombatantId::Player, PowerUpType::Mortar);
+        m.collectPowerUp(CombatantId::Player, PowerUpType::IncreasedDamage);
+        m.armPowerUp(PowerUpType::IncreasedDamage);
+        m.armPowerUp(PowerUpType::Mortar);
+        require(m.combatant(CombatantId::Player).armedPowerUp == PowerUpType::IncreasedDamage, "A mortar is not armed, and leaves what is");
         m.consumeArmedPowerUp();
-        require(!m.combatant(CombatantId::Player).armedPowerUp.has_value(),
-                "AimAssist's preview is cleared the instant the shot fires");
-        require(m.combatant(CombatantId::Player).powerUps[static_cast<size_t>(PowerUpType::AimAssist)] == 0,
-                "AimAssist is consumed from inventory");
+        require(m.hasMortar(CombatantId::Player), "Firing the gun keeps the mortar");
+        m.collectPowerUp(CombatantId::Player, PowerUpType::Mortar);
+        m.collectPowerUp(CombatantId::Player, PowerUpType::ExtraShell);
+        const auto held = [&] { return m.combatant(CombatantId::Player).powerUps[static_cast<size_t>(PowerUpType::Mortar)]; };
+        for (int shot = 0; shot < 2; ++shot) {
+            require(m.hasMortar(CombatantId::Player), "One crate does for every shell in the turn");
+            m.useMortar();
+            m.recordShotFired();
+            m.notifyProjectilesSettled();
+            require(held() == 1, "And only one is used");
+        }
+        require(m.activeCombatant() == CombatantId::Opponent && !m.hasMortar(CombatantId::Opponent), "The other side has none");
+        m.recordShotFired();
+        m.notifyProjectilesSettled();
+        m.useMortar();
+        m.recordShotFired();
+        m.notifyProjectilesSettled();
+        require(!m.hasMortar(CombatantId::Player), "It does not last into the next turn");
     }
 
     // 18. dispersionDegrees, pinned.

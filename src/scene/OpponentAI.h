@@ -50,6 +50,7 @@ struct Spot {
     float drive = 0.0f;            // metres
     float targetDistance = 0.0f;   // from there
     float shotWorth = 0.0f;        // of the best shot from there; see gunWorth and mortarWorth
+    float fuelAfterwards = 1e9f;   // once it is there
     bool hidden = false;           // from where it believes the target is
 };
 // How good it is, about in units of a full hit. targetSeen: whether it can see its target
