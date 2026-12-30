@@ -1541,7 +1541,6 @@ void Application::mainLoop() {
             windTime_ = std::fmod(windTime_ + static_cast<double>(deltaTime), kWindTimeWrapPeriod);
 
         input_->update();
-        const bool wasPaused = pauseMenuOpen_;
         if (pauseMenuOpen_) updatePauseMenu();
 
         if (!treeLodBenchmark_ && !pauseMenuOpen_) {
@@ -1677,7 +1676,7 @@ void Application::mainLoop() {
             // driveTankWithAI already does the equivalent internally and
             // running both would double-spend fuel and could double-fire.
             if (pauseMenuOpen_) tank_->rememberPose();
-            else if (twoPlayer_ && handOver_.stage != HandOver::Stage::Playing) letRest(*tank_, deltaTime);
+            else if (twoPlayer_ && handOver_.watching) letRest(*tank_, deltaTime);
             else driveTankWithAI(*tank_, *opponentTank_, CombatantId::Player, deltaTime);
         } else {
             const CombatantId mover = viewer();
@@ -1692,9 +1691,9 @@ void Application::mainLoop() {
             // opponent's turn would be a real, newly-visible fairness break
             // now that the turn is actually rendered instead of
             // instantaneous.
-            const bool choosing = matchEnabled_ && chooseSupply(mover, !cameraTransitioning_ && !handOver_.covered() && !pauseMenuOpen_, deltaTime);
+            const bool choosing = matchEnabled_ && chooseSupply(mover, !cameraTransitioning_ && !pauseMenuOpen_, deltaTime);
             bool playerTurnActive = !choosing && (!matchEnabled_ ||
-                (!cameraTransitioning_ && !handOver_.covered() && matchState_.activeCombatant() == mover &&
+                (!cameraTransitioning_ && matchState_.activeCombatant() == mover &&
                  !matchState_.isGameOver()));
             if (!treeLodBenchmark_) {
             // Standing-water depth at the hull centre -- wading drag inside
@@ -1819,7 +1818,7 @@ void Application::mainLoop() {
         // The other tank: the computer's, or resting until its player's turn.
         if (hasOpponent_) {
             const CombatantId second = matchPreview_ ? CombatantId::Opponent : other();
-            const bool handingOver = twoPlayer_ && handOver_.stage != HandOver::Stage::Playing;
+            const bool handingOver = twoPlayer_ && handOver_.watching;
             if (pauseMenuOpen_) tankOf(second).rememberPose();
             else if (handingOver || !computerDrives(second)) letRest(tankOf(second), deltaTime);
             else driveTankWithAI(tankOf(second), *tank_, second, deltaTime);
@@ -1832,7 +1831,7 @@ void Application::mainLoop() {
         updateSightings(deltaTime);
         lastHit_.age += deltaTime;
         if (!matchState_.mayResupply(viewer())) heldGroundAge_ += deltaTime;  // the choice hides it
-        updateHandOver(wasPaused, deltaTime);
+        updateHandOver(deltaTime);
 
         updateMortarView(deltaTime);
 
@@ -2021,7 +2020,7 @@ float Application::surfaceAt(float x, float z) const {
 
 bool Application::mayAimMortar() const {
     return !matchEnabled_ || (matchState_.activeCombatant() == viewer() && matchState_.phase() == Phase::Turn && matchState_.hasMortar(viewer()) &&
-                                 !matchState_.mayResupply(viewer()) && !cameraTransitioning_ && !handOver_.covered());
+                                 !matchState_.mayResupply(viewer()) && !cameraTransitioning_);
 }
 
 void Application::openMortarView() {
@@ -3547,7 +3546,7 @@ bool Application::chooseSupply(CombatantId mover, bool ready, float deltaTime) {
         supplyFocus_ = 0;
         return false;
     }
-    // Not at once, as the press that lifted the curtain is not also a choice.
+    // Not at once, so that nobody chooses before they have seen what there is.
     constexpr float kLeastSeconds = 0.3f;
     if (ready) supplySeconds_ += deltaTime;
     if (!ready || supplySeconds_ < kLeastSeconds) return true;
@@ -3557,30 +3556,25 @@ bool Application::chooseSupply(CombatantId mover, bool ready, float deltaTime) {
     return true;
 }
 
-void Application::updateHandOver(bool wasPaused, float deltaTime) {
-    const bool down = !altHeld() && (glfwGetKey(window_, GLFW_KEY_ENTER) == GLFW_PRESS || glfwGetKey(window_, GLFW_KEY_KP_ENTER) == GLFW_PRESS);
-    // The press that closed the pause menu is not also for the curtain. With the computer
-    // playing both sides there is nobody to press anything.
-    const bool pressed = !wasPaused && ((down && !prevReadyKeyDown_) || gamepad_.pressed(Gamepad::A));
-    prevReadyKeyDown_ = down;
+void Application::updateHandOver(float deltaTime) {
     if (!twoPlayer_ || !matchEnabled_ || !hasOpponent_ || pauseMenuOpen_) return;
-    const bool ready = pressed || (matchPreview_ && handOver_.seconds > 2.0f);
-    const bool wasCovered = handOver_.covered();
-    if (handOver_.update(matchState_.activeCombatant(), matchState_.isGameOver(), ready, deltaTime)) {
-        // Start afresh behind the curtain: nothing of the last player's view or input is kept.
-        cameraMode_ = CameraMode::HullFollow;
-        aimHeld_ = cameraTransitioning_ = false;
-        awayCameraTarget_ = AwayCameraTarget::None;
-        viewBlend_ = 1.0f;
-        chaseCamera_.reset();
-        traverseRamp_ = elevateRamp_ = {};
-        collected_.reset();
-        showHudHelp_ = false;
-    }
-    if (wasCovered && !handOver_.covered()) {
-        lastHit_ = {};  // the curtain has told them
-        if (matchState_.combatant(other()).resupply) heldGroundAge_ = 0.0f;
-    }
+    if (!handOver_.update(matchState_.activeCombatant(), matchState_.isGameOver(), matchState_.combatant(viewer()).firedThisTurn, deltaTime)) return;
+    // Straight to the other tank, not across the map to it, which would show the way between
+    // them. Nothing of the last player's view or input is kept.
+    cameraMode_ = CameraMode::HullFollow;
+    aimHeld_ = cameraTransitioning_ = false;
+    awayCameraTarget_ = AwayCameraTarget::None;
+    viewBlend_ = 1.0f;
+    chaseCamera_.reset();
+    traverseRamp_ = elevateRamp_ = {};
+    collected_.reset();
+    showHudHelp_ = false;
+    taaHistoryPrimedFrames_ = 0;  // or the last view would smear into this one
+    shadowHistoryReset_ = true;
+    // What the last turn did to them, from their own side of it.
+    if (lastHit_.on == viewer() && lastHit_.hit.damage > 0.0f) lastHit_.age = 0.0f;
+    else lastHit_ = {};
+    if (matchState_.combatant(other()).resupply) heldGroundAge_ = 0.0f;
 }
 
 void Application::playAnother(bool changeSettings) {
@@ -5866,7 +5860,6 @@ void Application::drawFrame() {
     std::vector<CombatHud::State::Item> items;
     std::string turnLabelStorage;
     std::string hitTextStorage;
-    std::string curtainStorage;
     std::string playerNameStorage, opponentNameStorage;
     std::string scoreTextStorage;
     if (matchEnabled_) {
@@ -5894,29 +5887,31 @@ void Application::drawFrame() {
         hudState.matchOverText = turnLabelStorage;
         scoreTextStorage = session_.score.summary(twoPlayer_ ? MatchScore::kTwoPlayer : aiDifficulty_[1].name);
         constexpr float kHitTextSeconds = 4.0f;
-        const bool curtain = twoPlayer_ && handOver_.covered();
-        const bool toldNow = curtain ? lastHit_.on == viewer() && lastHit_.hit.damage > 0.0f : lastHit_.age < kHitTextSeconds;
-        if (toldNow && !matchState_.isGameOver()) {
+        if (lastHit_.age < kHitTextSeconds && !matchState_.isGameOver()) {
             const ArmourHit::Hit& hit = lastHit_.hit;
-            hitTextStorage = curtain ? "YOU WERE HIT: " : nameOf(lastHit_.on) + ": ";
+            hitTextStorage = nameOf(lastHit_.on) + ": ";
             hitTextStorage += !hit.direct ? "NEAR MISS" : hit.zone == ArmourHit::Zone::Top ? "MORTAR HIT" : hit.zone == ArmourHit::Zone::Front ? "FRONT HIT"
                 : hit.zone == ArmourHit::Zone::Rear ? "REAR HIT" : "SIDE HIT";
             hitTextStorage += "  -" + std::to_string(std::max(1, int(std::lround(100 * hit.damage / MatchState::kMaxHealth)))) + "%";
             hudState.tracksHit = hit.tracks;
+            hudState.tracksNow = lastHit_.on == matchState_.activeCombatant() && !matchState_.combatant(lastHit_.on).firedThisTurn;
             hudState.hitOnPlayer = lastHit_.on == viewer();
         }
-        else if (!curtain && heldGroundAge_ < kHitTextSeconds && !matchState_.isGameOver()) hitTextStorage = nameOf(other()) + " STAYED HIDDEN AND WILL RESUPPLY";
-        if (curtain) curtainStorage = nameOf(viewer()) + "'S TURN";
+        else if (heldGroundAge_ < kHitTextSeconds && !matchState_.isGameOver()) hitTextStorage = nameOf(other()) + " STAYED HIDDEN AND WILL RESUPPLY";
         hudState.playerName = playerNameStorage = nameOf(viewer());
         hudState.opponentName = opponentNameStorage = nameOf(other());
         const auto& mover = matchState_.combatant(viewer());
         hudState.mustFire = !matchState_.isGameOver() && matchState_.activeCombatant() == viewer() &&
                             matchState_.phase() == Phase::Turn && mover.fuelRemaining <= 0.0f && mover.shellsRemaining > 0 &&
                             awayCameraTarget_ == AwayCameraTarget::None;
-        if (matchState_.mayResupply(viewer()) && !curtain && awayCameraTarget_ == AwayCameraTarget::None) hudState.supplyFocus = supplyFocus_;
-        else if (matchEnabled_ && matchState_.activeCombatant() == viewer() && matchState_.phase() == Phase::Turn && awayCameraTarget_ == AwayCameraTarget::None && !curtain)
+        if (matchState_.mayResupply(viewer()) && awayCameraTarget_ == AwayCameraTarget::None) hudState.supplyFocus = supplyFocus_;
+        else if (matchEnabled_ && matchState_.activeCombatant() == viewer() && matchState_.phase() == Phase::Turn && awayCameraTarget_ == AwayCameraTarget::None)
             hudState.endTurn = CombatHud::State::EndTurn{matchState_.mayHoldGround(), mover.spottedThisTurn && !mover.firedThisTurn, endingTurn_ ? endTurnSeconds_ / kEndTurnSeconds : 0.0f};
         const auto& playerCombatState = matchState_.combatant(viewer());
+        if (hasOpponent_ && !matchState_.isGameOver()) {
+            const auto& theirs = sightings_[static_cast<size_t>(other())].known();
+            hudState.playerSeen = theirs && theirs->inView;
+        }
         hudState.playerCombat = {playerCombatState.alive, playerCombatState.health, MatchState::kMaxHealth,
                                   playerCombatState.fuelRemaining, playerCombatState.fuelCapacity,
                                   playerCombatState.shellsRemaining, playerCombatState.shellsPerTurn};
@@ -5941,7 +5936,6 @@ void Application::drawFrame() {
     hudState.items = items;
     hudState.turnLabel = turnLabelStorage;
     hudState.hitText = hitTextStorage;
-    hudState.curtain = curtainStorage;
     hudState.scoreText = scoreTextStorage;
 
     CombatHud::draw(*hud_, {extent.width, extent.height}, hudState);

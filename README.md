@@ -358,13 +358,14 @@ seconds to move again before the other's turn. The rules are the same for both s
 - **Tracks:** a direct hit low on the side leaves that tank half its fuel next turn.
 - **Sight** (`Sighting`): a side knows where the other is only while its tank has a clear line
   to it. Firing gives a tank's place away, so it pays to move afterwards. While the opponent
-  is out of sight in its turn, the camera stays with your tank.
+  is out of sight in its turn, the camera stays with your tank. An eye on your panel says
+  whether you are spotted or hidden.
 
 **Two players** (on the start menu, or `--two-player` with `--no-menu`) take turns at one
-screen, sharing the keyboard and controller or using one each. After a shot lands, a curtain
-(`HandOver`) hides everything until the next player presses `Enter` (A or cross on a
-controller), and says whether they were hit. They take it in turns to go first. Both tanks
-leave tracks, so either can be followed.
+screen, sharing the keyboard and controller or using one each. A moment after a shot lands
+the view goes straight to the other player's tank (`HandOver`) and their turn starts, saying
+whether they were hit. They take it in turns to go first. Both tanks leave tracks, so either
+can be followed.
 
 The computer (`OpponentTurn.cpp`, judgement in `OpponentAI`) finds everywhere its fuel will take
 it, round whatever is in the way (`Routes.h`), and compares those places by the shot from there

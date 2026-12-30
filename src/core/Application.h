@@ -311,14 +311,13 @@ private:
     bool twoPlayer_ = false;
     HandOver handOver_;
     CombatantId firstMover_ = CombatantId::Player;  // two players take it in turns to go first
-    bool prevReadyKeyDown_ = false;
     Tank& tankOf(CombatantId id) const { return id == CombatantId::Player ? *tank_ : *opponentTank_; }
     // The person at the screen, and their tank. With one player, always the same.
     CombatantId viewer() const { return handOver_.viewer; }
     CombatantId other() const { return viewer() == CombatantId::Player ? CombatantId::Opponent : CombatantId::Player; }
     Tank& viewersTank() const { return tankOf(viewer()); }
     bool computerDrives(CombatantId id) const { return matchPreview_ || (!twoPlayer_ && id == CombatantId::Opponent); }
-    void updateHandOver(bool wasPaused, float deltaTime);
+    void updateHandOver(float deltaTime);
     void letRest(Tank& tank, float deltaTime);
     std::string nameOf(CombatantId id) const;
     std::optional<ScreenshotRequest> screenshotRequest_;

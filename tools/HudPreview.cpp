@@ -52,7 +52,6 @@ int main(int argc,char** argv) {
     if (banner=="start") state.showMatchStartBanner=true;
     if (banner=="over") { state.showMatchOverBanner=true; state.matchOverText="YOU WIN"; }
     if (banner=="start" || banner=="over") state.scoreText="MEDIUM: 4 WON, 2 LOST";
-    if (banner=="curtain") { state.curtain="PLAYER 2'S TURN"; state.hitText="YOU WERE HIT: SIDE HIT  -33%"; state.tracksHit=true; state.scoreText="PLAYER 1: 4    PLAYER 2: 2"; }
     if (banner=="hit") { state.hitText="OPPONENT: SIDE HIT  -33%"; state.tracksHit=true; }
     state.opponent=Sighting::Known{{42,0,-38},{-.6f,0,.8f},banner!="last-seen"};
     if (banner=="sight" || banner=="on-target") { state.gunSight=true; state.rangeOnTarget=banner=="on-target"; }
@@ -72,6 +71,7 @@ int main(int argc,char** argv) {
     state.device=device;
     if (banner=="supply") { state.supplyFocus=1; state.turnLabel="YOUR TURN"; }
     if (banner=="hold" || banner=="end") { state.endTurn=CombatHud::State::EndTurn{banner=="hold",banner=="end",.4f}; state.turnLabel="YOUR TURN"; state.mustFire=banner=="end"; state.hitText="OPPONENT STAYED HIDDEN AND WILL RESUPPLY"; }
+    state.playerSeen=banner!="hold" && banner!="supply" && banner!="last-seen";
     state.items=items;
     HudGeometry hud;
     if (banner=="loading") {

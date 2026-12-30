@@ -11,26 +11,25 @@ int main() {
     constexpr float kFrame = 1 / 60.f;
     HandOver h;
     h.start(one);
-    require(h.covered() && !h.update(one, false, true, kFrame) && h.covered(), "A press at once does not lift the curtain");
-    for (int i = 0; i < 600; ++i) h.update(one, false, false, kFrame);
-    require(h.covered(), "It waits for as long as it takes");
+    require(h.viewer == one && !h.watching, "The first turn starts at once");
+    for (int i = 0; i < 600; ++i) require(!h.update(one, false, true, kFrame) && !h.watching && h.viewer == one, "Nothing changes during a turn");
+
+    // The turn passes: a moment to watch, then the other's turn with nothing to press.
+    const auto pass = [&](CombatantId from, CombatantId to, bool fired) {
+        float watched = 0;
+        while (!h.update(to, false, fired, kFrame)) {
+            require(h.viewer == from && h.watching, "The view stays while there is something to see");
+            watched += kFrame;
+            require(watched < 5, "The view passes on by itself");
+        }
+        require(h.viewer == to && !h.watching, "The other player's turn has started");
+        return watched;
+    };
+    require(pass(one, two, true) > HandOver::kWatchSeconds - .1f, "There is time to see the shot land");
+    require(pass(two, one, false) < HandOver::kQuietSeconds + .1f, "With no shot there is nothing to wait for");
+    require(pass(one, two, true) > HandOver::kWatchSeconds - .1f, "Each wait is a whole one");
+
+    // A shell that ends the match leaves the view alone.
     h.update(one, false, true, kFrame);
-    require(!h.covered() && h.viewer == one, "A press lifts it");
-    for (int i = 0; i < 600; ++i) require(!h.update(one, false, true, kFrame) && !h.covered(), "Nothing changes during a turn");
-
-    // The turn passes: a moment to watch, then the curtain, and only then the other's view.
-    float watched = 0;
-    while (!h.update(two, false, true, kFrame)) {
-        require(h.viewer == one && !h.covered(), "The view does not change before the curtain is down");
-        watched += kFrame;
-        require(watched < 5, "The curtain comes down");
-    }
-    require(h.viewer == two && h.covered(), "The view changes behind the curtain");
-    require(watched > HandOver::kWatchSeconds - .1f, "There is time to see the shot land");
-    for (int i = 0; i < 60; ++i) h.update(two, false, false, kFrame);
-    h.update(two, false, true, kFrame);
-    require(!h.covered() && h.viewer == two, "The second player's turn");
-
-    // A shell that ends the match leaves the view alone, with no curtain.
-    for (int i = 0; i < 600; ++i) require(!h.update(two, true, false, kFrame) && !h.covered() && h.viewer == two, "No curtain at the end");
+    for (int i = 0; i < 600; ++i) require(!h.update(one, true, true, kFrame) && !h.watching && h.viewer == two, "The view stays at the end");
 }

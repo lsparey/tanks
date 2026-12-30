@@ -66,10 +66,8 @@ struct State {
     // Pre-formatted by the caller (e.g. "YOUR TURN", "OPPONENT'S TURN",
     // "SHELL IN FLIGHT", "YOU WIN"), for the same reason.
     std::string_view turnLabel;
+    std::optional<bool> playerSeen;  // whether the other side can see the player's tank now
     std::string_view playerName = "YOU", opponentName = "OPPONENT";
-    // Between two players' turns: whose is next. Nothing else is drawn, and the whole window
-    // is covered, so neither sees where the other is. hitText and scoreText go on it.
-    std::string_view curtain;
     // The turn can be ended early: whether that would hold ground, or being seen
     // is what stops it, and how much of the hold is done.
     struct EndTurn { bool holdsGround = false, spotted = false; float progress = 0; };
@@ -91,7 +89,7 @@ struct State {
 
     // The latest hit on either tank, for a few seconds, e.g. "OPPONENT: REAR HIT  -50%".
     std::string_view hitText;
-    bool hitOnPlayer = false, tracksHit = false;
+    bool hitOnPlayer = false, tracksHit = false, tracksNow = false;  // now: it is that tank's turn already
 };
 
 // Full-area map seen from above: -Z is north and +X east, which puts the sun in

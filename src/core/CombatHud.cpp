@@ -67,6 +67,23 @@ void vitals(HudCanvas& c, float x, bool mirrored, std::string_view name, const S
     c.gauge(mirrored ? barX+bar-shells : barX,row-kRow,shells,9,total,float(tank.shellsRemaining)/total,white,mirrored);
 }
 
+// An open eye while the other side can see this tank, and one struck through while it cannot.
+void eye(HudCanvas& c, glm::vec2 centre, bool open, glm::vec3 color) {
+    constexpr float kHalfWidth=11, kHalfHeight=6.5f;
+    constexpr int kSteps=12;
+    std::vector<glm::vec2> lids;
+    for (int i=0;i<2*kSteps;++i) {  // over the top, then back underneath
+        const float along=i<kSteps ? -1+2.f*i/kSteps : 1-2.f*(i-kSteps)/kSteps;
+        const float bulge=1-along*along;
+        lids.push_back(centre+glm::vec2(along*kHalfWidth,(i<kSteps ? -bulge : bulge)*kHalfHeight));
+    }
+    c.path(lids,true,1.7f,color);
+    std::vector<glm::vec2> iris;
+    for (int i=0;i<16;++i) iris.push_back(centre+1.5f*glm::vec2(std::cos(i*6.2831853f/16),std::sin(i*6.2831853f/16)));
+    c.path(iris,true,3,color);
+    if (!open) c.line(centre+glm::vec2(-9,8),centre+glm::vec2(9,-8),2,color);
+}
+
 // Which way the gun points relative to the hull, which is drawn facing up.
 void turretDial(HudCanvas& c, glm::vec2 centre, float turretYaw) {
     c.path({centre+glm::vec2(-7,-12),centre+glm::vec2(7,-12),centre+glm::vec2(7,12),centre+glm::vec2(-7,12)},
@@ -320,23 +337,12 @@ void banner(HudCanvas& c, std::string_view caption, std::string_view score, std:
     if (!score.empty()) c.centered(score,x,y+66,body,white);
     if (!hint.empty()) c.centered(hint,x,y+(score.empty() ? 66 : 94),body,grey);
 }
-
-void curtain(HudCanvas& c, const State& s) {
-    const float x=c.size.x/2, y=c.size.y*.4f;
-    c.rect(0,0,c.size.x,c.size.y,panel);
-    c.centered(s.curtain,x,y,large,accent);
-    if (!s.hitText.empty()) c.centered(s.hitText,x,y+56,body,warn);
-    if (!s.hitText.empty() && s.tracksHit) c.centered("TRACKS DAMAGED: HALF FUEL THIS TURN",x,y+78,small,warn);
-    c.centered(std::string(s.device==InputDevice::Keyboard ? "ENTER" : buttonNames(s.device).select)+"  START TURN",x,y+116,body,grey);
-    if (!s.scoreText.empty()) c.centered(s.scoreText,x,c.size.y-kMargin-20,body,grey);
-}
 }  // namespace
 
 void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
     if (viewportPixels.x<=0 || viewportPixels.y<=0) return;
     HudCanvas c(hud,viewportPixels);
     const float w=c.size.x,h=c.size.y;
-    if (!s.curtain.empty()) { curtain(c,s); return; }
 
     // Top left: how to get help, and the camera when it is not the usual one.
     const ButtonNames& names=buttonNames(s.device);
@@ -369,7 +375,7 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
         if (s.endTurn && !s.showMatchStartBanner && !s.showMatchOverBanner) {
             const std::string key=std::string("HOLD ")+names.endTurn;
             const std::string_view what=s.endTurn->holdsGround ? "END TURN UNSEEN: CHOOSE A POWER-UP NEXT TURN"
-                : s.endTurn->spotted ? "END TURN (SPOTTED: NO POWER-UP)" : "END TURN";
+                : s.endTurn->spotted ? "END TURN (SEEN THIS TURN: NO POWER-UP)" : "END TURN";
             const float line=textWidth(key,small)+10+textWidth(what,small), x=w/2-line/2-kPad, width=line+2*kPad;
             c.chip(x,top,width,26);
             if (s.endTurn->progress>0) c.rect(x,top+23,width*std::min(s.endTurn->progress,1.f),3,accent);
@@ -378,7 +384,7 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
             top+=34;
         }
         if (!s.hitText.empty() && !s.showMatchStartBanner && !s.showMatchOverBanner && !s.supplyFocus) {
-            const std::string_view tracks=s.tracksHit ? "TRACKS DAMAGED: HALF FUEL NEXT TURN" : "";
+            const std::string_view tracks=!s.tracksHit ? "" : s.tracksNow ? "TRACKS DAMAGED: HALF FUEL THIS TURN" : "TRACKS DAMAGED: HALF FUEL NEXT TURN";
             const float half=std::max(textWidth(s.hitText,body),textWidth(tracks,small))/2+kPad;
             c.chip(w/2-half,top,2*half,tracks.empty() ? 30.f : 48.f);
             c.centered(s.hitText,w/2,top+9,body,s.hitOnPlayer ? warn : white);
@@ -414,6 +420,13 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
     }
     if (s.matchActive) {
         vitals(c,kMargin,false,s.playerName,s.playerCombat);
+        if (s.playerSeen) {
+            const float right=kMargin+kVitalsWidth-kPad, top=h-kMargin-kVitalsHeight+kPad;
+            const std::string_view word=*s.playerSeen ? "SPOTTED" : "HIDDEN";
+            const glm::vec3 color=*s.playerSeen ? warn : grey;
+            c.right(word,right,top,body,color);
+            eye(c,{right-textWidth(word,body)-19,top+3.5f*body},*s.playerSeen,color);
+        }
         if (s.opponentPresent) vitals(c,w-kMargin,true,s.opponentName,s.opponentCombat);
     }
 

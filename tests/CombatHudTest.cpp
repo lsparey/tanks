@@ -300,30 +300,23 @@ int main() {
         require(hud.vertices().size()>without && hud.missingGlyphs()==0,"A hit is announced");
     }
 
-    // Between two players' turns the whole window is covered, and nothing else shows.
-    for (auto extent : {glm::vec2(640,480),glm::vec2(1280,720),glm::vec2(3440,1440),glm::vec2(720,1280)}) {
-        CombatHud::State handing;
-        handing.matchActive=handing.opponentPresent=true;
-        handing.curtain="PLAYER 2'S TURN";
-        handing.hitText="YOU WERE HIT: REAR HIT  -50%";
-        handing.tracksHit=true;
-        handing.scoreText="PLAYER 1: 104    PLAYER 2: 102";
-        hud.begin();
-        CombatHud::draw(hud,extent,handing);
-        require(hud.missingGlyphs()==0,"The curtain uses only letters that exist");
-        glm::vec2 low(1), high(-1);
-        for (int i=0;i<6;++i) {
-            const auto& v=hud.vertices()[i];
-            low=glm::min(low,glm::vec2(v.position)); high=glm::max(high,glm::vec2(v.position));
-            require(v.color.a==1,"The curtain is solid");
-        }
-        require(low.x<=-.9999f && low.y<=-.9999f && high.x>=.9999f && high.y>=.9999f,"The curtain reaches every corner");
-        const size_t before=hud.vertices().size();
-        handing.opponent=Sighting::Known{{10,0,10},{0,0,1},true};
-        handing.gunSight=handing.help=true;
-        hud.begin();
-        CombatHud::draw(hud,extent,handing);
-        require(hud.vertices().size()==before,"The map and sight are not drawn over it");
+    // Whether the other side can see the player's tank is always there to read.
+    for (auto extent : {glm::vec2(640,480),glm::vec2(1280,720),glm::vec2(720,1280)}) {
+        CombatHud::State state;
+        state.matchActive=true;
+        state.playerName="PLAYER 2";
+        const auto drawn=[&] {
+            hud.begin(); CombatHud::draw(hud,extent,state);
+            require(hud.missingGlyphs()==0,"Being seen uses only letters that exist");
+            for (auto& v : hud.vertices()) require(std::abs(v.position.x)<=1.001f && std::abs(v.position.y)<=1.001f,"And stays on the screen");
+            return hud.vertices().size();
+        };
+        const auto without=drawn();
+        state.playerSeen=true;
+        const auto seen=drawn();
+        state.playerSeen=false;
+        const auto hidden=drawn();
+        require(seen>without && hidden>without && seen!=hidden,"Spotted and hidden look different");
     }
 
     // Every hint also has a controller's wording. The panels here are the widest.
@@ -340,7 +333,7 @@ int main() {
             pad.matchOverText="OPPONENT WINS";
             pad.scoreText="MEDIUM: 104 WON, 102 LOST";
             pad.hitText="OPPONENT: FRONT HIT  -17%";
-            pad.tracksHit=true;
+            pad.tracksHit=pad.tracksNow=true;
             for (auto extent : {glm::vec2(640,480),glm::vec2(1280,720),glm::vec2(720,1280)}) {
                 hud.begin();
                 CombatHud::draw(hud,extent,pad);
