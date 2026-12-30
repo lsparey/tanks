@@ -382,15 +382,15 @@ int main() {
     {
         MatchState m;
         m.armPowerUp(PowerUpType::IncreasedDamage);
-        require(!m.combatant(CombatantId::Player).armedPowerUp.has_value(),
+        require(m.combatant(CombatantId::Player).armed == decltype(MatchState::CombatantState::armed){},
                 "Arming with zero held is a no-op");
         m.collectPowerUp(CombatantId::Player, PowerUpType::IncreasedDamage);
         m.armPowerUp(PowerUpType::IncreasedDamage);
-        require(m.combatant(CombatantId::Player).armedPowerUp == PowerUpType::IncreasedDamage,
+        require(m.combatant(CombatantId::Player).isArmed(PowerUpType::IncreasedDamage),
                 "Arming with one held arms it");
         m.consumeArmedPowerUp();
         m.armPowerUp(PowerUpType::IncreasedDamage);
-        require(!m.combatant(CombatantId::Player).armedPowerUp.has_value(),
+        require(m.combatant(CombatantId::Player).armed == decltype(MatchState::CombatantState::armed){},
                 "Cannot re-arm a power-up type once its count reaches zero");
     }
 
@@ -415,7 +415,7 @@ int main() {
         require(m.combatant(CombatantId::Player).powerUps[static_cast<size_t>(PowerUpType::ExtraShell)] == 0,
                 "ExtraShell is never held in inventory");
         m.armPowerUp(PowerUpType::ExtraShell);
-        require(!m.combatant(CombatantId::Player).armedPowerUp.has_value(), "ExtraShell cannot be armed");
+        require(m.combatant(CombatantId::Player).armed == decltype(MatchState::CombatantState::armed){}, "ExtraShell cannot be armed");
         m.recordShotFired();
         m.notifyProjectilesSettled();
         require(m.activeCombatant() == CombatantId::Player && m.phase() == Phase::Turn,
@@ -452,12 +452,30 @@ int main() {
     }
     {
         MatchState m;
+        for (PowerUpType type : {PowerUpType::IncreasedDamage, PowerUpType::LargerSplash}) {
+            m.collectPowerUp(CombatantId::Player, type);
+            m.collectPowerUp(CombatantId::Player, type);
+            m.armPowerUp(type);
+        }
+        m.consumeArmedPowerUp();
+        const auto& player = m.combatant(CombatantId::Player);
+        require(player.damageMultiplier == 2.0f && player.splashRadiusMultiplier == 1.5f, "One shot can use both");
+        m.armPowerUp(PowerUpType::IncreasedDamage);
+        m.armPowerUp(PowerUpType::LargerSplash);
+        m.armPowerUp(PowerUpType::LargerSplash, false);
+        m.consumeArmedPowerUp();
+        require(player.damageMultiplier == 2.0f && player.splashRadiusMultiplier == 1.0f, "And one turned off again is kept");
+        require(player.powerUps[static_cast<size_t>(PowerUpType::LargerSplash)] == 1 &&
+                player.powerUps[static_cast<size_t>(PowerUpType::IncreasedDamage)] == 0, "Only what is used is used up");
+    }
+    {
+        MatchState m;
         require(!m.hasMortar(CombatantId::Player), "No mortar without a crate");
         m.collectPowerUp(CombatantId::Player, PowerUpType::Mortar);
         m.collectPowerUp(CombatantId::Player, PowerUpType::IncreasedDamage);
         m.armPowerUp(PowerUpType::IncreasedDamage);
         m.armPowerUp(PowerUpType::Mortar);
-        require(m.combatant(CombatantId::Player).armedPowerUp == PowerUpType::IncreasedDamage, "A mortar is not armed, and leaves what is");
+        require(m.combatant(CombatantId::Player).isArmed(PowerUpType::IncreasedDamage), "A mortar is not armed, and leaves what is");
         m.consumeArmedPowerUp();
         require(m.hasMortar(CombatantId::Player), "Firing the gun keeps the mortar");
         m.collectPowerUp(CombatantId::Player, PowerUpType::Mortar);

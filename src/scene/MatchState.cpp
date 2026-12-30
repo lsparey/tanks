@@ -68,11 +68,11 @@ void MatchState::collectPowerUp(CombatantId id, PowerUpType type) {
         case PowerUpType::MoreFuel:
             // Both the tank and the gauge: a fuel crate is fuel you can use
             // right now, not just a bigger tank next turn.
-            c.fuelCapacity += 20.0f;
-            c.fuelRemaining += 20.0f;
+            c.fuelCapacity += kFuelPerCrate;
+            c.fuelRemaining += kFuelPerCrate;
             break;
         case PowerUpType::TighterAccuracy:
-            c.accuracyBonus += 0.5f;
+            c.accuracyBonus += kAccuracyPerCrate;
             break;
         case PowerUpType::ExtraShell:
             // Straight into the tank, like fuel: an extra shot you can take
@@ -86,10 +86,10 @@ void MatchState::collectPowerUp(CombatantId id, PowerUpType type) {
     }
 }
 
-void MatchState::armPowerUp(PowerUpType type) {
-    auto& active = combatants_[static_cast<size_t>(active_)];
+void MatchState::armPowerUp(PowerUpType type, bool on) {
     if (type == PowerUpType::Mortar) return;  // fired by choosing where it lands, not armed
-    if (active.powerUps[static_cast<size_t>(type)] > 0) active.armedPowerUp = type;
+    auto& active = combatants_[static_cast<size_t>(active_)];
+    active.armed[static_cast<size_t>(type)] = on && active.powerUps[static_cast<size_t>(type)] > 0;
 }
 
 bool MatchState::hasMortar(CombatantId id) const {
@@ -108,23 +108,13 @@ void MatchState::consumeArmedPowerUp() {
     auto& active = combatants_[static_cast<size_t>(active_)];
     active.damageMultiplier = 1.0f;
     active.splashRadiusMultiplier = 1.0f;
-    if (!active.armedPowerUp) return;
-    PowerUpType type = *active.armedPowerUp;
-    active.armedPowerUp.reset();
-    int& count = active.powerUps[static_cast<size_t>(type)];
-    if (count <= 0) return;
-    --count;
-    switch (type) {
-        case PowerUpType::IncreasedDamage:
-            active.damageMultiplier = 2.0f;
-            break;
-        case PowerUpType::LargerSplash:
-            active.splashRadiusMultiplier = 1.5f;
-            break;
-        case PowerUpType::Mortar:
-        case PowerUpType::ExtraShell:
-        case PowerUpType::TighterAccuracy:
-        case PowerUpType::MoreFuel:
-            break;
-    }
+    const auto use = [&](PowerUpType type) {
+        int& count = active.powerUps[static_cast<size_t>(type)];
+        if (!active.isArmed(type) || count <= 0) return false;
+        --count;
+        return true;
+    };
+    if (use(PowerUpType::IncreasedDamage)) active.damageMultiplier = 2.0f;
+    if (use(PowerUpType::LargerSplash)) active.splashRadiusMultiplier = 1.5f;
+    active.armed.fill(false);
 }

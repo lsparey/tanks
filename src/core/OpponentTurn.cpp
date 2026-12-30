@@ -361,10 +361,8 @@ void Application::driveTankWithAI(Tank& self, const Tank& other, CombatantId sel
                 turn.stage = Stage::Begin;  // no shot from here after all
                 turn.partsPlanned = 0;
             } else {
-                if (!me.armedPowerUp) {
-                    for (PowerUpType held : {PowerUpType::IncreasedDamage, PowerUpType::LargerSplash})
-                        if (me.powerUps[static_cast<size_t>(held)] > 0) { matchState_.armPowerUp(held); break; }
-                }
+                if (turn.plan.damage > 0.0f)
+                    for (PowerUpType held : {PowerUpType::IncreasedDamage, PowerUpType::LargerSplash}) matchState_.armPowerUp(held);
                 // Rolled once a shot, or the gun would never settle.
                 const float spread = spreadFor(selfId);
                 std::uniform_real_distribution<float> error(-spread, spread);

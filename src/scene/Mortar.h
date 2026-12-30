@@ -16,13 +16,13 @@ inline constexpr float kElevation = 1.1344640f;  // 65 degrees
 // Far heavier than the gun's shells: it has to go up and come down while people watch.
 inline constexpr float kGravity = 35.0f;
 inline constexpr float kNearest = 18.0f;    // no closer than this, or it lands on its own tank
-inline constexpr float kBlastRadius = 4.5f;
-// A full hit, wherever it lands: as much as the gun does to the side.
-inline constexpr float kDamage = 1.0f;
+inline constexpr float kBlastRadius = 6.0f;
+// A full hit, wherever it lands: half a tank's health, as much as the gun does to the rear.
+inline constexpr float kDamage = 1.5f;
 
 // Metres either way. Accuracy crates close it up.
 inline float scatter(float distance, float accuracyBonus) {
-    return (1.5f + 0.03f * distance) / (1.0f + std::max(0.0f, accuracyBonus));
+    return (1.0f + 0.015f * distance) / (1.0f + std::max(0.0f, accuracyBonus));
 }
 
 inline Projectile launch(glm::vec3 from, glm::vec3 to) {

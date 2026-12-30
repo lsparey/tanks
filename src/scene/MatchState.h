@@ -53,6 +53,7 @@ public:
     // play showed turns running dry ~30% too early; the second raised it
     // further, to 40, to try out a more generous starting budget.
     static constexpr float kDefaultFuelCapacity = 40.0f;
+    static constexpr float kFuelPerCrate = 20.0f, kAccuracyPerCrate = 0.5f;
     static constexpr float kFuelPerMeter = 1.0f;
     static constexpr float kFuelPerRadian = 1.0f;
     static float movementFuelCost(float forwardSpeed, float angularSpeed, float deltaTime) {
@@ -77,7 +78,8 @@ public:
         // Power-up state -- see PowerUpType and MatchState::collectPowerUp/
         // armPowerUp/consumeArmedPowerUp.
         std::array<int, kPowerUpTypeCount> powerUps{};
-        std::optional<PowerUpType> armedPowerUp;
+        std::array<bool, kPowerUpTypeCount> armed{};  // for the next shot, any number together
+        bool isArmed(PowerUpType type) const { return armed[static_cast<size_t>(type)]; }
         bool mortarThisTurn = false;          // a mortar crate has been used, and lasts until the turn ends
         float damageMultiplier = 1.0f;        // this shot only; reset every consumeArmedPowerUp call
         float splashRadiusMultiplier = 1.0f;  // this shot only
@@ -135,9 +137,9 @@ public:
     // accumulate in powerUps[] until armed, and Mortar until fired.
     void collectPowerUp(CombatantId id, PowerUpType type);
 
-    // Arms `type` for the active combatant's next shot; no-op if none held.
-    // Only meaningful for the two that change a shot.
-    void armPowerUp(PowerUpType type);
+    // Sets whether the active combatant's next shot uses a `type`, along with any others
+    // armed; no-op if none held. Only meaningful for the two that change a shot.
+    void armPowerUp(PowerUpType type, bool on = true);
 
     // A mortar crate lasts a turn: with an extra shell, that is two mortar shots. Whatever is
     // armed adds to it.
@@ -147,7 +149,7 @@ public:
     // Not phase-gated (always called immediately before recordShotFired,
     // which is itself gated). Resets the active combatant's this-shot
     // modifiers (damageMultiplier/splashRadiusMultiplier) to their
-    // defaults, then, if something is armed and still held, consumes one
+    // defaults, then consumes one of each type armed and still held
     // and applies it: IncreasedDamage/LargerSplash set the multipliers
     // above.
     void consumeArmedPowerUp();

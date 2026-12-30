@@ -32,6 +32,7 @@ float headingDegrees(glm::vec3 direction) {
 
 namespace {
 constexpr float kMargin=20, kPad=12, kVitalsWidth=300, kVitalsHeight=88;
+constexpr float kSpeedHeight=50, kSlot=52, kBarTop=kSpeedHeight+8+kSlot+34;  // up from the margin, with its caption
 
 // A tank's condition. The opponent's is a mirror image of the player's, so the
 // two face each other across the bottom of the screen.
@@ -184,12 +185,59 @@ void mortarSight(HudCanvas& c, const State& s) {
     }
     // Clear of the speed and power-ups along the bottom.
     constexpr float kWidth=286,kHeight=46;
-    const float x=glm::clamp(p.x-kWidth/2,kMargin,c.size.x-kMargin-kWidth), y=std::min(lowest+14,c.size.y-kMargin-90-kHeight);
+    const float x=glm::clamp(p.x-kWidth/2,kMargin,c.size.x-kMargin-kWidth), y=std::min(lowest+14,c.size.y-kMargin-kBarTop-kHeight);
     c.chip(x,y,kWidth,kHeight);
     if (m.tooClose) { c.centered("TOO CLOSE TO FIRE",x+kWidth/2,y+16,body,warn); return; }
     c.reading("RANGE",fixed(m.distance)+" M",x+12,y+8);
     c.reading("FLIGHT",fixed(m.seconds,1)+" S",x+108,y+8);
     c.reading("SCATTER",fixed(m.scatter,1)+" M",x+200,y+8);
+}
+
+// What the player holds. A lit slot is part of the next shot, which is spelled out above.
+void actionBar(HudCanvas& c, const State& s) {
+    if (s.items.empty()) return;
+    constexpr float kGap=6, kApart=14, kPassive=44;
+    float width=0;
+    bool passives=false;
+    for (const auto& item : s.items) {
+        width+=(width>0 ? item.passive && !passives ? kApart : kGap : 0)+(item.passive ? kPassive : kSlot);
+        passives=passives || item.passive;
+    }
+    const float bottom=c.size.y-kMargin-kSpeedHeight-8;
+    float x=c.size.x/2-width/2;
+    std::string next;
+    int slot=0;
+    passives=false;
+    for (const auto& item : s.items) {
+        if (item.passive && !passives && slot>0) x+=kApart-kGap;
+        passives=passives || item.passive;
+        const float size=item.passive ? kPassive : kSlot, y=bottom-size;
+        const bool lit=item.active && !item.passive, held=item.count>0;
+        c.chip(x,y,size,size,item.passive ? .55f : .8f);
+        if (lit) {
+            c.rect(x,y,size,size,accent,.22f);
+            c.path({{x+1,y+1},{x+size-1,y+1},{x+size-1,y+size-1},{x+1,y+size-1}},true,2,accent);
+            next+=(next.empty() ? "" : " + ")+std::string(PowerUpIcon::name(item.type));
+        }
+        PowerUpIcon::draw(c,{x+size/2+(item.passive ? 0.f : 3.f),y+size/2+(item.passive ? -2.f : 1.f)},item.passive ? 12.f : 15.f,item.type,held ? 1.f : .22f);
+        if (!item.passive) {
+            const glm::vec3 color=held ? accent : dim;
+            if (s.device==InputDevice::Keyboard) c.text(std::to_string(slot+1),x+5,y+5,small,color);
+            else {
+                // The way to press on the D-pad: left, up, right.
+                constexpr glm::vec2 kWays[]={{-1,0},{0,-1},{1,0}};
+                const glm::vec2 way=kWays[std::min(slot,2)], side(-way.y,way.x), at(x+9,y+9);
+                c.hud.addTriangle(c.ndc(at+way*5.f),c.ndc(at-way*3.f-side*5.f),c.ndc(at-way*3.f+side*5.f),color);
+            }
+            ++slot;
+        }
+        if (item.count>1) c.right(std::to_string(item.count),x+size-5,y+size-14,small,white);
+        x+=size+kGap;
+    }
+    if (next.empty()) return;
+    const float half=textWidth(next,small)/2+kPad, top=bottom-kSlot-30;
+    c.chip(c.size.x/2-half,top,2*half,24);
+    c.centered(next,c.size.x/2,top+7,small,accent);
 }
 
 // What a crate held, on a plate over the tank with its name.
@@ -317,11 +365,12 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
 
     gunSight(c,s);
     mortarSight(c,s);
+    actionBar(c,s);
     pickup(c,s);
 
     // Bottom centre: speed and gun. The sight carries the gun's own readings.
     const bool driving=!s.gunSight;
-    const float width=driving ? 332.f : 148.f, height=50, x=w/2-width/2, y=h-kMargin-height;
+    const float width=driving ? 244.f : 148.f, height=kSpeedHeight, x=w/2-width/2, y=h-kMargin-height;
     c.chip(x,y,width,height);
     turretDial(c,{x+27,y+height/2+2},s.turretYaw);
     const int speed=int(std::round(std::abs(s.speed)*3.6f));
@@ -329,21 +378,6 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
     c.text("KM/H",x+54+textWidth(std::to_string(speed),heading)+5,y+26+7*(heading-small),small,grey);
     if (driving) {
         c.reading("GUN",signedDegrees(s.gunElevation),x+154,y+9);
-        // What fires next, and the button for the other.
-        c.reading("",s.mortar ? "MORTAR" : "GUN",x+244,y+9);
-        if (s.mortar || s.mortars!=0) {
-            const std::string other=s.mortar ? "GUN" : s.mortars>1 ? "MORTAR X"+std::to_string(s.mortars) : "MORTAR";
-            c.text(names.mortar,x+244,y+9,small,accent);
-            c.text(other,x+244+textWidth(names.mortar,small)+6,y+9,small,grey);
-        } else c.text("FIRES",x+244,y+9,small,grey);
-    }
-    if (!s.inventoryText.empty()) {
-        const float line=textWidth(s.inventoryText,small)+textWidth(names.arm,small)+10;
-        // Clear of both tanks' panels when the window is too narrow to fit between them.
-        const float top=line+2*kPad>w-2*(kMargin+kVitalsWidth+8) ? h-kMargin-kVitalsHeight-34 : y-30;
-        c.chip(w/2-line/2-kPad,top,line+2*kPad,26);
-        c.text(names.arm,w/2-line/2,top+8,small,accent);
-        c.right(s.inventoryText,w/2+line/2,top+8,small,white);
     }
     if (s.matchActive) {
         vitals(c,kMargin,false,s.playerName,s.playerCombat);

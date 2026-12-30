@@ -21,7 +21,8 @@ struct Hit { Zone zone = Zone::Side; float damage = 0; bool direct = false, trac
 // Health lost by a full hit: the front armour is thickest, the engine deck thinnest.
 // A tank has 3 (MatchState::kMaxHealth), so two hits in the rear destroy it.
 inline float damageAt(Zone zone) { return zone == Zone::Front ? .5f : zone == Zone::Side ? 1.f : 1.5f; }
-// No single shell destroys an undamaged tank, even in the rear with More Damage.
+// No shell of the gun's destroys an undamaged tank, even in the rear with More Damage. The
+// mortar can: it takes two crates together and a direct hit, which an accuracy crate all but ensures.
 inline constexpr float kMostDamage = 2.5f;
 // Within 60 degrees of straight ahead is the front; the rear is narrower, 40.
 inline constexpr float kFrontCosine = .5f, kRearCosine = .766f;
@@ -53,8 +54,8 @@ inline Hit assessMortar(const Hull& hull, glm::vec3 point, float blastRadius, fl
     Hit hit;
     const float away = distance(hull, {point.x, point.z});
     hit.zone = Zone::Top;
-    hit.damage = std::min(kMostDamage, std::max(0.f, 1 - away / blastRadius) * fullDamage);
     hit.direct = away <= .05f;
+    hit.damage = (hit.direct ? 1.f : std::max(0.f, 1 - away / blastRadius)) * fullDamage;
     return hit;
 }
 

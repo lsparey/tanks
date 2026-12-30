@@ -1593,8 +1593,8 @@ void Application::mainLoop() {
                     case CameraMode::Free: changeView(CameraMode::HullFollow); break;
                 }
             }
-            const bool mortarKeyDown = glfwGetKey(window_, GLFW_KEY_T) == GLFW_PRESS;
-            if ((mortarKeyDown && !prevMortarKeyDown_) || (gamepad_.pressed(Gamepad::RightBumper) && cameraMode_ != CameraMode::Free)) {
+            const bool mortarKeyDown = glfwGetKey(window_, GLFW_KEY_1) == GLFW_PRESS;
+            if ((mortarKeyDown && !prevMortarKeyDown_) || gamepad_.pressed(Gamepad::DpadLeft)) {
                 aimHeld_ = false;
                 if (cameraMode_ == CameraMode::Mortar) changeView(CameraMode::HullFollow);
                 else if (mayAimMortar()) openMortarView();
@@ -1753,31 +1753,18 @@ void Application::mainLoop() {
             if (!wasOutOfFuel && matchState_.combatant(mover).fuelRemaining <= 0.0f)
                 std::cout << "Fuel exhausted -- firing still available\n";
 
-            // Cycle which held power-up is armed for the next shot (see
-            // PLAN.md's "Power-up crates"), skipping types not currently
-            // held. ExtraShell/TighterAccuracy/MoreFuel are never armed --
-            // they apply immediately on collection (see
-            // MatchState::collectPowerUp).
-            bool armKeyDown = glfwGetKey(window_, GLFW_KEY_V) == GLFW_PRESS;
-            if (((armKeyDown && !prevArmPowerUpKeyDown_) || gamepad_.pressed(Gamepad::X)) && playerTurnActive && !pauseMenuOpen_) {
-                static constexpr std::array<PowerUpType, 2> kArmableTypes = {
-                    PowerUpType::IncreasedDamage, PowerUpType::LargerSplash,
-                };
-                const auto& player = matchState_.combatant(mover);
-                size_t startIndex = 0;
-                if (player.armedPowerUp) {
-                    for (size_t i = 0; i < kArmableTypes.size(); ++i)
-                        if (kArmableTypes[i] == *player.armedPowerUp) { startIndex = (i + 1) % kArmableTypes.size(); break; }
-                }
-                for (size_t offset = 0; offset < kArmableTypes.size(); ++offset) {
-                    PowerUpType candidate = kArmableTypes[(startIndex + offset) % kArmableTypes.size()];
-                    if (player.powerUps[static_cast<size_t>(candidate)] > 0) {
-                        matchState_.armPowerUp(candidate);
-                        break;
-                    }
-                }
+            // The action bar's second and third slots turn on and off, together or not. The
+            // first, the mortar, is the view it is aimed from (above). The others apply as
+            // soon as they are collected (see MatchState::collectPowerUp).
+            struct Slot { PowerUpType type; int key; Gamepad::Button button; };
+            constexpr Slot kSlots[] = {{PowerUpType::IncreasedDamage, GLFW_KEY_2, Gamepad::DpadUp},
+                                       {PowerUpType::LargerSplash, GLFW_KEY_3, Gamepad::DpadRight}};
+            for (size_t i = 0; i < std::size(kSlots); ++i) {
+                const bool down = glfwGetKey(window_, kSlots[i].key) == GLFW_PRESS;
+                if (((down && !prevItemKeyDown_[i]) || gamepad_.pressed(kSlots[i].button)) && playerTurnActive && !pauseMenuOpen_)
+                    matchState_.armPowerUp(kSlots[i].type, !matchState_.combatant(mover).isArmed(kSlots[i].type));
+                prevItemKeyDown_[i] = down;
             }
-            prevArmPowerUpKeyDown_ = armKeyDown;
         }
 
         bool fireDown = !treeLodBenchmark_ && (glfwGetMouseButton(window_, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS ||
@@ -5761,7 +5748,6 @@ void Application::drawFrame() {
     hudState.targets = boxes_;
     hudState.camera = !referenceView_.empty() ? "INSPECTION" :
         cameraMode_ == CameraMode::Free ? "FREE CAMERA" : "";
-    hudState.mortars = !matchEnabled_ ? -1 : std::max<int>(matchState_.hasMortar(viewer()), matchState_.combatant(viewer()).powerUps[static_cast<size_t>(PowerUpType::Mortar)]);
     std::vector<glm::vec4> scatterRing, blastRing;
     if (referenceView_.empty() && cameraMode_ == CameraMode::Mortar && awayCameraTarget_ == AwayCameraTarget::None && viewBlend_ >= 1.0f) {
         auto clip = [&](glm::vec3 p) { return unjitteredProj * ubo.view * glm::vec4(p, 1.0f); };
@@ -5774,7 +5760,7 @@ void Application::drawFrame() {
         sight.seconds = Mortar::flightSeconds(from, at);
         const auto& shooter = matchState_.combatant(viewer());
         sight.scatter = Mortar::scatter(sight.distance, matchEnabled_ ? shooter.accuracyBonus : 0.0f);
-        const float blast = Mortar::kBlastRadius * (matchEnabled_ && shooter.armedPowerUp == PowerUpType::LargerSplash ? 1.5f : 1.0f);
+        const float blast = Mortar::kBlastRadius * (matchEnabled_ && shooter.isArmed(PowerUpType::LargerSplash) ? 1.5f : 1.0f);
         auto ring = [&](float radius, std::vector<glm::vec4>& points) {
             constexpr int kPoints = 48;
             for (int i = 0; i < kPoints; ++i) {
@@ -5818,7 +5804,7 @@ void Application::drawFrame() {
     // match-only; both stay empty/default otherwise. Declared in this scope
     // (not a member) since hudState only borrows them as a string_view/span
     // for the immediate draw call below.
-    std::string inventoryTextStorage;
+    std::vector<CombatHud::State::Item> items;
     std::string turnLabelStorage;
     std::string hitTextStorage;
     std::string curtainStorage;
@@ -5878,16 +5864,19 @@ void Application::drawFrame() {
                                         opponentCombatState.shellsRemaining, opponentCombatState.shellsPerTurn};
         }
         const auto& player = matchState_.combatant(viewer());
-        for (PowerUpType type : {PowerUpType::IncreasedDamage, PowerUpType::LargerSplash}) {
-            int count = player.powerUps[static_cast<size_t>(type)];
-            if (count <= 0) continue;
-            if (!inventoryTextStorage.empty()) inventoryTextStorage += "    ";
-            inventoryTextStorage += PowerUpIcon::name(type);
-            if (count > 1) inventoryTextStorage += " X" + std::to_string(count);
-            if (player.armedPowerUp == type) inventoryTextStorage += " (ARMED)";
-        }
+        const auto held = [&](PowerUpType type) { return player.powerUps[static_cast<size_t>(type)]; };
+        items.push_back({PowerUpType::Mortar, std::max<int>(matchState_.hasMortar(viewer()), held(PowerUpType::Mortar)), cameraMode_ == CameraMode::Mortar});
+        for (PowerUpType type : {PowerUpType::IncreasedDamage, PowerUpType::LargerSplash}) items.push_back({type, held(type), player.isArmed(type)});
+        const auto passive = [&](PowerUpType type, float count) {
+            if (count > 0.0f) items.push_back({type, static_cast<int>(std::lround(count)), true, true});
+        };
+        passive(PowerUpType::ExtraShell, static_cast<float>(player.shellsRemaining - player.shellsPerTurn));
+        passive(PowerUpType::TighterAccuracy, player.accuracyBonus / MatchState::kAccuracyPerCrate);
+        passive(PowerUpType::MoreFuel, (player.fuelCapacity - MatchState::kDefaultFuelCapacity) / MatchState::kFuelPerCrate);
+    } else {
+        items.push_back({PowerUpType::Mortar, 1, cameraMode_ == CameraMode::Mortar});  // no limit in free play
     }
-    hudState.inventoryText = inventoryTextStorage;
+    hudState.items = items;
     hudState.turnLabel = turnLabelStorage;
     hudState.hitText = hitTextStorage;
     hudState.curtain = curtainStorage;

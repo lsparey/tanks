@@ -20,10 +20,10 @@ constexpr ControlLine kControls[] = {
     {"A/D", "STEER", false},
     {"Q/E", "TRAVERSE TURRET", false},
     {"R/F", "GUN UP / DOWN", false},
-    {"T", "AIM A MORTAR, IF YOU HOLD ONE", false},
     {"MOUSE", "MOVE THE MORTAR'S AIM", false},
     {"LMB/SPACE", "FIRE", false},
-    {"V", "ARM HELD POWER-UP", false},
+    {"1", "AIM THE MORTAR, OR BACK TO THE GUN", false},
+    {"2 / 3", "MORE DAMAGE / BIGGER BLAST", false},
     {"C", "CYCLE CAMERA", false},
     {"ARROWS", "MOVE FREE CAMERA", true},
     {"SPACE/CTRL", "FREE CAMERA UP / DOWN", true},
@@ -40,10 +40,11 @@ constexpr ControlLine kControls[] = {
 constexpr ControlLine kXboxControls[] = {
     {"LEFT STICK", "DRIVE AND STEER", false},
     {"RIGHT STICK", "TURRET AND GUN, OR MORTAR AIM", false},
-    {"RB", "AIM A MORTAR, IF YOU HOLD ONE", false},
     {"LT", "HOLD TO AIM DOWN THE GUN", false},
     {"RT", "FIRE", false},
-    {"X", "ARM HELD POWER-UP", false},
+    {"PAD LEFT", "AIM THE MORTAR, OR BACK TO THE GUN", false},
+    {"PAD UP", "USE MORE DAMAGE", false},
+    {"PAD RIGHT", "USE BIGGER BLAST", false},
     {"Y", "CYCLE CAMERA", false},
     {"STICKS", "MOVE AND LOOK IN FREE CAMERA", true},
     {"LB/RB", "FREE CAMERA DOWN / UP", true},
@@ -55,10 +56,11 @@ constexpr ControlLine kXboxControls[] = {
 constexpr ControlLine kPlayStationControls[] = {
     {"LEFT STICK", "DRIVE AND STEER", false},
     {"RIGHT STICK", "TURRET AND GUN, OR MORTAR AIM", false},
-    {"R1", "AIM A MORTAR, IF YOU HOLD ONE", false},
     {"L2", "HOLD TO AIM DOWN THE GUN", false},
     {"R2", "FIRE", false},
-    {"SQUARE", "ARM HELD POWER-UP", false},
+    {"PAD LEFT", "AIM THE MORTAR, OR BACK TO THE GUN", false},
+    {"PAD UP", "USE MORE DAMAGE", false},
+    {"PAD RIGHT", "USE BIGGER BLAST", false},
     {"TRIANGLE", "CYCLE CAMERA", false},
     {"STICKS", "MOVE AND LOOK IN FREE CAMERA", true},
     {"L1/R1", "FREE CAMERA DOWN / UP", true},
@@ -116,12 +118,16 @@ std::string graphicsValue(GraphicsRow row, const Graphics& g) {
     return "";
 }
 
-struct CrateHelp { PowerUpType type; const char* effect; bool armed = false; };
+struct CrateHelp { PowerUpType type; const char* effect; int slot = 0; };  // on the action bar, from 1
+std::string itemKey(InputDevice device, int slot) {
+    constexpr const char* kWays[] = {"LEFT", "UP", "RIGHT"};
+    return device == InputDevice::Keyboard ? "PRESS " + std::to_string(slot) : std::string("D-PAD ") + kWays[slot - 1];
+}
 constexpr CrateHelp kCrates[] = {
     {PowerUpType::ExtraShell, "ONE MORE SHOT THIS TURN. APPLIES ON PICKUP."},
-    {PowerUpType::IncreasedDamage, "NEXT SHOT DEALS DOUBLE DAMAGE.", true},
-    {PowerUpType::LargerSplash, "NEXT SHOT HAS A 1.5X BLAST RADIUS.", true},
-    {PowerUpType::Mortar, "FIRE FROM ABOVE FOR ONE TURN: IT LANDS SOMEWHERE IN THE RING."},
+    {PowerUpType::IncreasedDamage, "NEXT SHOT DEALS DOUBLE DAMAGE.", 2},
+    {PowerUpType::LargerSplash, "NEXT SHOT HAS A 1.5X BLAST RADIUS.", 3},
+    {PowerUpType::Mortar, "FIRE FROM ABOVE FOR ONE TURN. WITH MORE DAMAGE, A DIRECT HIT DESTROYS.", 1},
     {PowerUpType::TighterAccuracy, "PERMANENTLY REDUCES SHOT SCATTER."},
     {PowerUpType::MoreFuel, "20 FUEL NOW AND 20 MORE TANK CAPACITY. PERMANENT."},
 };
@@ -129,7 +135,7 @@ constexpr const char* kHowToPlay[] = {
     "TURN-BASED DUEL AGAINST ONE OTHER TANK: THE COMPUTER'S OR A SECOND PLAYER'S.",
     "ON YOUR TURN, DRIVE (EVERY METRE AND PIVOT BURNS FUEL), THEN AIM THE GUN.",
     "YOUR TURN ENDS WHEN YOU HAVE NO SHELLS LEFT.",
-    "A SIDE HIT TAKES 33% OF A TANK'S HEALTH, THE FRONT 17%, THE REAR 50%, A MORTAR 33%.",
+    "A SIDE HIT TAKES 33% OF A TANK'S HEALTH, THE FRONT 17%, THE REAR 50%, A MORTAR 50%.",
     "A LOW HIT ON THE SIDE DAMAGES THE TRACKS: HALF FUEL NEXT TURN.",
     "NEITHER TANK KNOWS WHERE THE OTHER IS UNLESS IT SEES IT. FIRING GIVES YOU AWAY,",
     "SO MOVE AFTERWARDS. THE MAP OUTLINES WHERE THE OPPONENT WAS LAST SEEN.",
@@ -266,7 +272,7 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
                 c.rect(x, top, kIconBox, kIconBox, glm::vec3(.42f, .31f, .18f));  // wood
                 PowerUpIcon::draw(c, glm::vec2(x, top) + kIconBox / 2, kIconBox * .42f, crate.type);
                 c.text(PowerUpIcon::name(crate.type), x + kIconBox + 14, y + 5, body, white);
-                const std::string effect = crate.armed ? std::string(crate.effect) + " ARM WITH " + names.arm + "." : crate.effect;
+                const std::string effect = crate.slot ? std::string(crate.effect) + " " + itemKey(s.device, crate.slot) + "." : crate.effect;
                 c.text(effect, x + kIconBox + 14, y + 22, small, grey);
                 y += kCrateRowH;
             }

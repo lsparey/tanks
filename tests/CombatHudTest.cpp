@@ -93,6 +93,25 @@ int main() {
         require(onTarget!=withSight,"Laser on target changes the sight");
     }
 
+    // The action bar: each slot shows whether it is held and lit, on every kind of controls.
+    const CombatHud::State::Item everyItem[]={{PowerUpType::Mortar,2,true},{PowerUpType::IncreasedDamage,2,true},{PowerUpType::LargerSplash,12,true},
+        {PowerUpType::ExtraShell,2,true,true},{PowerUpType::TighterAccuracy,3,true,true},{PowerUpType::MoreFuel,4,true,true}};
+    for (auto device : {InputDevice::Keyboard,InputDevice::Xbox}) {
+        CombatHud::State bar;
+        bar.device=device;
+        auto drawn=[&](std::span<const CombatHud::State::Item> items) {
+            bar.items=items;
+            hud.begin(); CombatHud::draw(hud,{1280,720},bar);
+            require(hud.missingGlyphs()==0,"The action bar uses only letters that exist");
+            return hud.vertices().size();
+        };
+        const CombatHud::State::Item off[]={{PowerUpType::Mortar,1},{PowerUpType::IncreasedDamage,1}};
+        const CombatHud::State::Item one[]={{PowerUpType::Mortar,1},{PowerUpType::IncreasedDamage,1,true}};
+        const CombatHud::State::Item both[]={{PowerUpType::Mortar,1,true},{PowerUpType::IncreasedDamage,1,true}};
+        require(drawn({})<drawn(off) && drawn(off)<drawn(one) && drawn(one)<drawn(both),"Each lit slot stands out, any number together");
+        require(drawn(both)<drawn(everyItem),"What applies by itself is shown beside them");
+    }
+
     // The mortar's sight, at every size of window, with the opponent last seen anywhere.
     {
         std::vector<glm::vec4> inner, outer;
@@ -105,7 +124,6 @@ int main() {
             for (glm::vec4 seen : {glm::vec4(.3f,.4f,0,1),glm::vec4(.999f,.999f,0,1),glm::vec4(-.999f,-.999f,0,1),glm::vec4(0,0,0,-1)}) {
                 size_t sizes[2];
                 for (bool tooClose : {false,true}) {
-                    state.mortars=2;
                     state.mortar=CombatHud::State::MortarSight{{10,0,-20},{0,0,0,1},inner,outer,84,3.3f,5.4f,tooClose,seen};
                     hud.begin(); CombatHud::draw(hud,extent,state);
                     sizes[tooClose]=hud.vertices().size();
@@ -115,7 +133,6 @@ int main() {
                 require(sizes[0]!=sizes[1],"Being too close to fire is said");
             }
         state.mortar.reset();
-        state.mortars=-1;
     }
 
     state.help=false;
@@ -127,7 +144,7 @@ int main() {
 
     // Turn/health/fuel/shells panel (see PLAN.md's "Turn camera and match
     // HUD"): gated entirely behind matchActive, same pattern as
-    // inventoryText, so free play's HUD must be byte-identical whether or
+    // the rest, so free play's HUD must be byte-identical whether or
     // not these fields happen to hold stale values.
     require(!state.matchActive,"matchActive defaults to false");
     std::vector<HudGeometry::Vertex> baselineVertices(hud.vertices().begin(),hud.vertices().end());
@@ -136,10 +153,10 @@ int main() {
     state.turnLabel="OPPONENT'S TURN";
     state.playerCombat={true,2.0f,3.0f,14.0f,20.0f,1,1};
     state.opponentCombat={false,0.0f,3.0f,0.0f,20.0f,0,1};
-    // Both an armed inventory line and the match line at once is the
+    // Both a full action bar with every slot lit and the match line at once is the
     // panel's tallest case (regression check for the anchor fix that keeps
     // its bottom edge from pushing past the canvas).
-    state.inventoryText="MORE DAMAGE X2    BIGGER BLAST X2 (ARMED)";
+    state.items=everyItem;
     hud.begin();
     CombatHud::draw(hud,{1280,720},state);
     require(hud.missingGlyphs()==0,"The match display uses only letters that exist");
@@ -173,7 +190,7 @@ int main() {
     state.matchActive=false;
     state.opponentPresent=false;
     state.turnLabel={};
-    state.inventoryText={};
+    state.items={};
     state.showMatchStartBanner=false;
     state.showMatchOverBanner=false;
     state.matchOverText={};
@@ -290,7 +307,7 @@ int main() {
         pad.help=true;
         pad.mustFire=true;
         pad.playerCombat.shellsRemaining=3;
-        pad.inventoryText="MORE DAMAGE X2    BIGGER BLAST X2 (ARMED)";
+        pad.items=everyItem;
         for (int stage : {0,1,2}) {  // free play, a match, and its end
             pad.matchActive=stage>0;
             pad.showMatchOverBanner=stage==2;
@@ -355,7 +372,7 @@ int main() {
         full.matchActive=full.opponentPresent=full.showMatchOverBanner=true;
         full.turnLabel="OPPONENT'S TURN";
         full.matchOverText="OPPONENT WINS";
-        full.inventoryText="MORE DAMAGE X2    BIGGER BLAST X2 (ARMED)";
+        full.items=everyItem;
         for (auto page : {PauseMenu::Page::Root,PauseMenu::Page::Controls,PauseMenu::Page::Graphics,PauseMenu::Page::Help}) {
             PauseMenu::State menu;
             menu.page=page;

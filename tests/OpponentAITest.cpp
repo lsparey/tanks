@@ -46,7 +46,7 @@ int main() {
         require(gunWorth(1.5f, spread, 50) > gunWorth(1, spread, 50), "A shot at the rear beats one at the side");
         auto mortar = [&](float distance, float error) { return mortarWorth(Mortar::kDamage, error, Mortar::scatter(distance, 0), distance); };
         require(mortar(100, spread) < mortar(30, spread) && mortar(60, aimSpread(kEasy, 0, 0)) < mortar(60, 0), "The mortar likewise");
-        require(mortar(60, 0) < gunWorth(1, 0, 60), "Nobody lobs a shell at a side the gun can hit");
+        require(mortar(60, 0) <= gunWorth(1.5f, 0, 60), "It is worth no more than the gun does to the rear");
     }
     // Where to fire from.
     {

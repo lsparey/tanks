@@ -550,7 +550,7 @@ private:
     // frameCounter_ this match (re)started on -- drives the brief
     // "MATCH START" HUD banner; see restartMatch().
     uint32_t matchStartFrame_ = 0;
-    bool prevArmPowerUpKeyDown_ = false;
+    std::array<bool, 2> prevItemKeyDown_{};
     // Power-up type on crate collection, and shot dispersion (see
     // MatchState::dispersionDegrees) -- seeded from worldSeed_ once in
     // initialize() so a fixed seed stays reproducible under --match,

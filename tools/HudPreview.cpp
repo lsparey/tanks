@@ -39,14 +39,16 @@ int main(int argc,char** argv) {
     state.diagnostics=state.help;
     // Illustrative --match state (see PLAN.md's "Turn camera and match
     // HUD") so this preview also covers the turn/health/fuel/shells panel.
-    state.mortars=1;
     state.matchActive=true;
     state.opponentPresent=true;
     state.turnLabel="OPPONENT'S TURN";
     state.playerCombat={true,2.0f,3.0f,14.0f,20.0f,1,1};
     state.opponentCombat={true,3.0f,3.0f,20.0f,20.0f,1,1};
-    state.inventoryText="MORE DAMAGE    BIGGER BLAST X2 (ARMED)";
     std::string banner=argc>5 ? argv[5] : "";
+    const bool lobbing=banner=="mortar" || banner=="too-close";
+    std::vector<CombatHud::State::Item> items{{PowerUpType::Mortar,1,lobbing},{PowerUpType::IncreasedDamage,1,lobbing || banner=="sight"},{PowerUpType::LargerSplash,2,lobbing},
+        {PowerUpType::ExtraShell,1,true,true},{PowerUpType::TighterAccuracy,2,true,true},{PowerUpType::MoreFuel,1,true,true}};
+    if (banner=="last-seen") items={{PowerUpType::Mortar},{PowerUpType::IncreasedDamage},{PowerUpType::LargerSplash,1}};
     if (banner=="start") state.showMatchStartBanner=true;
     if (banner=="over") { state.showMatchOverBanner=true; state.matchOverText="YOU WIN"; }
     if (banner=="start" || banner=="over") state.scoreText="MEDIUM: 4 WON, 2 LOST";
@@ -64,10 +66,11 @@ int main(int argc,char** argv) {
         state.mortar=CombatHud::State::MortarSight{{30,0,-30},{0,.05f,0,1},inner,outer,84,3.3f,4.0f,banner=="too-close",glm::vec4(-.3f,.4f,0,1)};
         state.opponent->inView=false;
     }
-    if (banner=="free") { state.matchActive=false; state.opponent.reset(); state.inventoryText={}; state.camera="FREE CAMERA"; }
+    if (banner=="free") { state.matchActive=false; state.opponent.reset(); items.resize(1); state.camera="FREE CAMERA"; }
     const std::string pad=argc>6 ? argv[6] : "";
     const InputDevice device=pad=="xbox" ? InputDevice::Xbox : pad=="playstation" ? InputDevice::PlayStation : InputDevice::Keyboard;
     state.device=device;
+    state.items=items;
     HudGeometry hud;
     if (banner=="loading") {
         LoadingScreen loading;

@@ -17,12 +17,10 @@ struct State {
     float boundaryHalfExtent = 1, fps = 0, gpuMs = 0;
     std::span<const Box> targets;
     std::optional<Sighting::Known> opponent;  // on the map: solid in view, an outline where last seen
-    // Pre-formatted by the caller (e.g. "MORE DAMAGE X2 (ARMED)") rather
-    // than typed on PowerUpType, so CombatHud stays a dumb renderer of a
-    // state struct with no MatchState dependency. Empty when there's
-    // nothing to show.
-    std::string_view inventoryText;
-    int mortars = -1;  // mortar shots held; -1 in free play, where there is no limit
+    // The action bar, in order: what can be turned on or off, each with its own key, then
+    // what applies by itself. One with a count of 0 keeps its place, dimmed.
+    struct Item { PowerUpType type; int count = 0; bool active = false, passive = false; };
+    std::span<const Item> items;
     // A power-up just collected, which the scene shows floating: where its name goes on
     // screen, and whether it is far enough out of its crate to have one.
     struct Pickup { PowerUpType type; glm::vec4 clip; bool named; };
@@ -54,7 +52,7 @@ struct State {
     bool help = false, diagnostics = false, treeLod = true, reflectionRays = true;
 
     // Per-combatant match stats -- plain data, not typed on MatchState's own
-    // CombatantState, for the same reason inventoryText is pre-formatted:
+    // CombatantState, so that
     // CombatHud stays a dumb renderer with no MatchState dependency.
     struct CombatantHud {
         bool alive = true;
@@ -66,7 +64,7 @@ struct State {
     bool opponentPresent = false;  // guards the opponent panel independent of matchActive
     CombatantHud playerCombat, opponentCombat;
     // Pre-formatted by the caller (e.g. "YOUR TURN", "OPPONENT'S TURN",
-    // "SHELL IN FLIGHT", "YOU WIN"), same reasoning as inventoryText.
+    // "SHELL IN FLIGHT", "YOU WIN"), for the same reason.
     std::string_view turnLabel;
     std::string_view playerName = "YOU", opponentName = "OPPONENT";
     // Between two players' turns: whose is next. Nothing else is drawn, and the whole window

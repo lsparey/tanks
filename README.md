@@ -299,8 +299,8 @@ settings, so results stay comparable.
 | `F4` | Reset performance samples for a new measurement |
 | `Alt`+`Enter` | Switch between full screen and a window |
 | `F12` | Save a PNG under `screenshots/` |
-| `T` | Aim a mortar, if you hold one, or go back to the gun. The mouse, or `Q` / `E` and `R` / `F`, then moves where it lands |
-| `V` | Arm a held power-up (match) |
+| `1` | Aim a mortar, if you hold one, or go back to the gun. The mouse, or `Q` / `E` and `R` / `F`, then moves where it lands |
+| `2` / `3` | Use More Damage / Bigger Blast for the next shot, or not. Any mix works together |
 | `N` | After a match: play again on a new map |
 | `M` | After a match: back to the start menu, to change level, players or map |
 | `Esc` | Pause menu: controls, graphics, help, new game and quit |
@@ -312,10 +312,10 @@ on-screen hints name the buttons of whichever was used last.
 | --- | --- |
 | Left stick | Drive and steer, faster the further it is pushed |
 | Right stick | Traverse the turret and raise or lower the gun |
-| `RB` (`R1`) | Aim a mortar, if you hold one, or go back to the gun. The right stick then moves where it lands |
 | `LT` (`L2`) | Hold to look down the gun; let go to return to driving |
 | `RT` (`R2`) | Fire |
-| `X` (Square) | Arm a held power-up (match) |
+| D-pad left | Aim a mortar, if you hold one, or go back to the gun. The right stick then moves where it lands |
+| D-pad up / right | Use More Damage / Bigger Blast for the next shot, or not |
 | `Y` (Triangle) | Cycle the camera |
 | `View` (Share) | Show/hide the in-game controls panel |
 | `Menu` (Options) | Pause menu |
@@ -340,11 +340,12 @@ A match is a turn-based duel. Each side drives on its fuel, fires its shell, and
 seconds to move again before the other's turn. The rules are the same for both sides:
 
 - **Armour** (`ArmourHit`): a full hit in the side takes a third of a tank's health, in the
-  front half that, in the rear half as much again. One shell never destroys an undamaged tank.
+  front half that, in the rear half as much again. One shell of the gun's never destroys an undamaged tank.
 - **Gun and mortar:** the gun fires flat and fast, and needs a clear line. The mortar (`Mortar.h`)
   comes in crates. One crate lasts a turn, so an extra shell is a second mortar shot, and more
-  damage or a bigger blast adds to it. It is aimed at a place on the ground from above and comes
-  down steeply, behind hills and hedges, though trees still stop it. It does a third of a tank's
+  damage or a bigger blast adds to it. With more damage, a direct hit destroys an undamaged tank;
+  a tighter accuracy crate makes one all but certain. It is aimed at a place on the ground from above and comes
+  down steeply, behind hills and hedges, though trees still stop it. It does half a tank's
   health at best wherever it hits, scatters more with distance, and cannot be fired closer than
   18 m. A tank yours cannot see is not shown from above. Tighter accuracy helps both.
 - **Tracks:** a direct hit low on the side leaves that tank half its fuel next turn.
