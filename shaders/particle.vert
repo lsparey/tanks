@@ -25,7 +25,7 @@ layout(location = 7) flat out float fragHaze;
 // How much of the particle the sun reaches. It is lit as one, so five looks at the
 // shadow map are enough.
 float sunlight(vec3 centre, float size, vec3 right, vec3 up) {
-    if (frame.windTime.z < 0.5 || frame.treeShadowParams.x < 0.5) return 1.0;
+    if (frame.windTime.z < 0.5) return 1.0;
     for (int cascade = 0; cascade < 3; ++cascade) {
         vec3 clip = (frame.treeShadowMatrices[cascade] * vec4(centre, 1)).xyz;
         if (max(abs(clip.x), abs(clip.y)) > 0.94 || clip.z <= 0.0 || clip.z >= 1.0) continue;

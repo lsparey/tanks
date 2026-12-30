@@ -28,7 +28,9 @@
 #include "../render/HudRenderer.h"
 #include "../render/Mesh.h"
 #include "../render/Pipeline.h"
+#include "SettingsProfile.h"
 #include "../render/BloomPass.h"
+#include "../render/GroundLightPass.h"
 #include "../render/ResolveTarget.h"
 #include "../render/SceneAccelerationStructure.h"
 #include "../render/Swapchain.h"
@@ -109,6 +111,8 @@ public:
     enum class TreeLodMode { Reduced, Previous, Far, Hidden, Full };
     void setTreeLodMode(TreeLodMode mode);
     void beginTreeLodBenchmark();
+    // Goes through SettingsProfile's steps, writes what they took to `report`, and stops.
+    void beginSettingsProfile(std::filesystem::path report);
     // 0: ray traced (basic.frag traces the LOD1 leaf meshes), 1: shadow maps
     // (contact-hardening PCSS cascades). The intermediate PCF "stable maps"
     // mode was dropped on 2026-09-20: same cost as PCSS, visibly worse.
@@ -152,6 +156,13 @@ public:
 
 private:
     void advanceTreeLodBenchmark();
+    void showSettingsProfileStep();
+    void advanceSettingsProfile();
+    void applyGraphics(const PauseMenu::Graphics& wanted);
+    std::optional<SettingsProfile> settingsProfile_;
+    std::optional<SettingsProfile::Timings> gpuFrameTimings_;  // of the frame last heard back about
+    std::filesystem::path settingsReport_;
+    std::string settingsReportAbout_, settingsProgress_;
     TreeLodMode treeLodMode_ = TreeLodMode::Reduced;
     TreeLodMode treeLodResumeMode_ = TreeLodMode::Reduced;
     bool treeLodBenchmark_ = false;
@@ -728,6 +739,7 @@ private:
     std::unique_ptr<ResolveTarget> velocityTarget_;
     std::unique_ptr<TonemapPass> tonemapPass_;
     std::unique_ptr<BloomPass> bloomPass_;
+    std::unique_ptr<GroundLightPass> groundLight_;
     bool glowEnabled_ = true;
     bool showVelocityDebug_ = false;
     // Ping-ponged TAA color history -- reuses HistoryBuffer verbatim (its

@@ -6,6 +6,7 @@ find_program(GLSLC_EXECUTABLE glslc HINTS "$ENV{VULKAN_SDK}/Bin" REQUIRED)
 # trigger recompilation as part of the normal build.
 function(compile_shaders TARGET_NAME)
     set(SHADER_OUTPUTS)
+    file(GLOB SHADER_INCLUDES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/shaders/*.glsl")
     foreach(SHADER_SOURCE ${ARGN})
         set(SHADER_INPUT "${CMAKE_SOURCE_DIR}/shaders/${SHADER_SOURCE}")
         set(SHADER_OUTPUT "${CMAKE_SOURCE_DIR}/shaders/${SHADER_SOURCE}.spv")
@@ -18,12 +19,7 @@ function(compile_shaders TARGET_NAME)
         add_custom_command(
             OUTPUT ${SHADER_OUTPUT}
             COMMAND ${GLSLC_EXECUTABLE} ${SHADER_OPTIONS} ${SHADER_INPUT} -o ${SHADER_OUTPUT}
-            DEPENDS ${SHADER_INPUT}
-                "${CMAKE_SOURCE_DIR}/shaders/frame.glsl"
-                "${CMAKE_SOURCE_DIR}/shaders/ground_cover.glsl"
-                "${CMAKE_SOURCE_DIR}/shaders/leaf_shape.glsl"
-                "${CMAKE_SOURCE_DIR}/shaders/tree_wind.glsl"
-                "${CMAKE_SOURCE_DIR}/shaders/tree_shadow_filter.glsl"
+            DEPENDS ${SHADER_INPUT} ${SHADER_INCLUDES}
             COMMENT "Compiling shader ${SHADER_SOURCE}"
             VERBATIM
         )
@@ -42,12 +38,7 @@ function(compile_shaders TARGET_NAME)
                 add_custom_command(
                     OUTPUT ${GI_OUTPUT}
                     COMMAND ${GLSLC_EXECUTABLE} ${SHADER_OPTIONS} ${GI_DEFINES} ${SHADER_INPUT} -o ${GI_OUTPUT}
-                    DEPENDS ${SHADER_INPUT}
-                        "${CMAKE_SOURCE_DIR}/shaders/frame.glsl"
-                        "${CMAKE_SOURCE_DIR}/shaders/ground_cover.glsl"
-                        "${CMAKE_SOURCE_DIR}/shaders/leaf_shape.glsl"
-                        "${CMAKE_SOURCE_DIR}/shaders/tree_wind.glsl"
-                        "${CMAKE_SOURCE_DIR}/shaders/tree_shadow_filter.glsl"
+                    DEPENDS ${SHADER_INPUT} ${SHADER_INCLUDES}
                     COMMENT "Compiling shader ${SHADER_SOURCE} (${VARIANT})"
                     VERBATIM
                 )

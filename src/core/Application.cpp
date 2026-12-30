@@ -397,6 +397,8 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     tonemapPass_ = std::make_unique<TonemapPass>(*context_, swapchain_->imageFormat(),
                                                   swapchain_->depthFormat());
     tonemapPass_->updateVelocityDescriptor(velocityTarget_->imageView(), velocityTarget_->sampler());
+    groundLight_ = std::make_unique<GroundLightPass>(*context_, pipeline_->sceneSetLayout(), pipeline_->materialSetLayout(), pipeline_->tlasSetLayout());
+    pipeline_->updateGroundLightDescriptor(groundLight_->imageView(), groundLight_->sampler());
     bloomPass_ = std::make_unique<BloomPass>(*context_, swapchain_->extent());
     tonemapPass_->updateGlowDescriptor(bloomPass_->imageView(), bloomPass_->sampler());
     // Per-frame-in-flight sets, written once here (and on resize), never
@@ -1258,6 +1260,7 @@ void Application::cleanup() noexcept {
     foliageHistoryBuffer_.reset();
     tonemapPass_.reset();
     bloomPass_.reset();
+    groundLight_.reset();
     particlePass_.reset();
     taaBlendPass_.reset();
     taaHistory_.reset();
@@ -1493,6 +1496,46 @@ void Application::advanceTreeLodBenchmark() {
     }
 }
 
+void Application::beginSettingsProfile(std::filesystem::path report) {
+    settingsReport_ = std::move(report);
+    performanceReporting_ = true;
+    swapchain_->setVsync(false);
+    recreateSwapchainDependentResources();
+    VkPhysicalDeviceDriverProperties driver{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
+    VkPhysicalDeviceProperties2 card{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &driver};
+    vkGetPhysicalDeviceProperties2(context_->physicalDevice(), &card);
+    std::ostringstream about;
+    about << "Tanks settings profile, version " TANKS_REVISION ", seed " << worldSeed_ << '\n' << card.properties.deviceName << ", " << driver.driverName << ' '
+          << driver.driverInfo << "\nScreen " << swapchain_->extent().width << 'x' << swapchain_->extent().height;
+#ifndef NDEBUG
+    about << "\nDEBUG BUILD: far slower than the real game";
+#endif
+    settingsReportAbout_ = about.str();
+    settingsProfile_.emplace(PauseMenu::Graphics{});
+    showSettingsProfileStep();
+}
+
+void Application::showSettingsProfileStep() {
+    referenceView_ = settingsProfile_->step().view;
+    applyGraphics(settingsProfile_->step().graphics);
+    gpuFrameTimings_.reset();
+    settingsProgress_ = "MEASURING " + std::to_string(settingsProfile_->current() + 1) + " OF " +
+                        std::to_string(settingsProfile_->steps().size()) + "  ESC STOPS";
+}
+
+void Application::advanceSettingsProfile() {
+    const VkExtent2D drawn = swapchain_->renderExtent();
+    if (!settingsProfile_->add(performanceSample_.ms[FrameProfiler::Frame], std::exchange(gpuFrameTimings_, {}), drawn.width, drawn.height)) return;
+    // Written every time, so that a crash at one setting still leaves the rest.
+    const std::string report = settingsProfile_->report(settingsReportAbout_);
+    if (!SavedSettings::saveText(settingsReport_, report))
+        throw std::runtime_error("could not write " + settingsReport_.string());
+    if (!settingsProfile_->finished()) return showSettingsProfileStep();
+    std::cout << report << "Written to " << settingsReport_.string() << '\n' << std::flush;
+    showTextFile(settingsReport_);
+    glfwSetWindowShouldClose(window_, GLFW_TRUE);
+}
+
 void Application::mainLoop() {
     fpsWindowStart_ = glfwGetTime();
     fpsWindowFrames_ = 0;
@@ -1509,7 +1552,9 @@ void Application::mainLoop() {
         bool escapeKeyDown = glfwGetKey(window_, GLFW_KEY_ESCAPE) == GLFW_PRESS;
         // B only ever goes back; Menu also opens the menu, and leaves it from any page.
         const bool back = pauseMenuOpen_ && gamepad_.pressed(Gamepad::B);
-        if (gamepad_.disconnected() && usingGamepad && !pauseMenuOpen_) {
+        if (settingsProfile_) {
+            if (escapeKeyDown) glfwSetWindowShouldClose(window_, GLFW_TRUE);
+        } else if (gamepad_.disconnected() && usingGamepad && !pauseMenuOpen_) {
             openPauseMenu();
         } else if (pauseMenuOpen_ && gamepad_.pressed(Gamepad::Menu)) {
             closePauseMenu();
@@ -1551,7 +1596,7 @@ void Application::mainLoop() {
         input_->update();
         if (pauseMenuOpen_) updatePauseMenu();
 
-        if (!treeLodBenchmark_ && !pauseMenuOpen_) {
+        if (!treeLodBenchmark_ && !settingsProfile_ && !pauseMenuOpen_) {
             bool helpKeyDown = glfwGetKey(window_, GLFW_KEY_H) == GLFW_PRESS;
             if ((helpKeyDown && !prevHudHelpKeyDown_) || gamepad_.pressed(Gamepad::View)) showHudHelp_ = !showHudHelp_;
             prevHudHelpKeyDown_ = helpKeyDown;
@@ -1623,7 +1668,7 @@ void Application::mainLoop() {
         // OS-level screenshot tool -- see ScreenshotRequest's comment for
         // why. Only arms a new request if one isn't already pending, so
         // holding the key doesn't queue up a burst of captures.
-        bool screenshotKeyDown = !treeLodBenchmark_ && glfwGetKey(window_, GLFW_KEY_F12) == GLFW_PRESS;
+        bool screenshotKeyDown = !treeLodBenchmark_ && !settingsProfile_ && glfwGetKey(window_, GLFW_KEY_F12) == GLFW_PRESS;
         if (screenshotKeyDown && !prevScreenshotKeyDown_ && !screenshotRequest_) {
             screenshotRequest_ = ScreenshotRequest{nextScreenshotPath(), frameCounter_ + 1, false};
         }
@@ -1703,7 +1748,7 @@ void Application::mainLoop() {
             bool playerTurnActive = !choosing && (!matchEnabled_ ||
                 (!cameraTransitioning_ && matchState_.activeCombatant() == mover &&
                  !matchState_.isGameOver()));
-            if (!treeLodBenchmark_) {
+            if (!treeLodBenchmark_ && !settingsProfile_) {
             // Standing-water depth at the hull centre -- wading drag inside
             // Tank::update, wake placement in updateTrackMarks.
             glm::vec3 hullPosition = tank.position();
@@ -1779,7 +1824,7 @@ void Application::mainLoop() {
             updateEndTurn(matchEnabled_ && playerTurnActive && !pauseMenuOpen_ && matchState_.phase() == Phase::Turn, deltaTime);
         }
 
-        bool fireDown = !treeLodBenchmark_ && (glfwGetMouseButton(window_, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS ||
+        bool fireDown = !treeLodBenchmark_ && !settingsProfile_ && (glfwGetMouseButton(window_, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS ||
                         glfwGetKey(window_, GLFW_KEY_SPACE) == GLFW_PRESS || gamepad_.down(Gamepad::Fire));
         // Firing is available any time during the player's own turn --
         // driving and firing are independent (see driveEnabled's own fuel
@@ -1959,15 +2004,16 @@ void Application::mainLoop() {
             else profiler_.add(performanceSample_);
         }
         if (treeLodBenchmark_ && performanceFrameValid_) advanceTreeLodBenchmark();
+        if (settingsProfile_ && performanceFrameValid_) advanceSettingsProfile();
         // Reports and title updates are deliberately outside the measured
         // frame. This is CPU loop wall time, not display/presentation latency.
-        if (performanceReporting_ && !glfwWindowShouldClose(window_) &&
+        if (performanceReporting_ && !settingsProfile_ && !glfwWindowShouldClose(window_) &&
             glfwGetTime() - lastPerformanceReport_ >= 1.0) {
             reportPerformance();
             lastPerformanceReport_ = glfwGetTime();
         }
     }
-    if (performanceReporting_) reportPerformance();
+    if (performanceReporting_ && !settingsProfile_) reportPerformance();
 }
 
 bool Application::advanceMatchTrial() {
@@ -2180,21 +2226,26 @@ void Application::activatePauseMenuItem(int item) {
 void Application::useGraphics(const PauseMenu::Graphics& start, const PauseMenu::Graphics& saved, std::filesystem::path savedTo) {
     savedGraphics_ = saved;
     settingsFile_ = std::move(savedTo);
-    if (start.shadows != shadowsEnabled_) toggleShadows();
-    setTreeShadowMode(start.treeShadowMode);
-    setRayQuality(start.rayQuality);
-    if (start.renderScale != renderScale_) setRenderScale(start.renderScale);
-    setBouncedLight(start.bouncedLight);
-    if (start.ambientOcclusion != aoEnabled_) toggleAmbientOcclusion();
-    if (start.fullTreeDetail) setTreeLodMode(TreeLodMode::Full);
-    if (start.reflections != reflectionRaysEnabled_) toggleReflections();
-    if (start.antiAliasing != taaEnabled_) toggleAntiAliasing();
-    glowEnabled_ = start.glow;
+    applyGraphics(start);
     if (start.sound) {
         audio_->setEnabled(true);
         soundEnabled_ = audio_->enabled();
     }
     rememberDisplay();  // it can be switched from the start menu, before this
+}
+
+// All but the display and the sound.
+void Application::applyGraphics(const PauseMenu::Graphics& wanted) {
+    if (wanted.shadows != shadowsEnabled_) toggleShadows();
+    setTreeShadowMode(wanted.treeShadowMode);
+    setRayQuality(wanted.rayQuality);
+    if (wanted.renderScale != renderScale_) setRenderScale(wanted.renderScale);
+    setBouncedLight(wanted.bouncedLight);
+    if (wanted.ambientOcclusion != aoEnabled_) toggleAmbientOcclusion();
+    if (wanted.fullTreeDetail != (treeLodMode_ == TreeLodMode::Full)) toggleTreeDetail();
+    if (wanted.reflections != reflectionRaysEnabled_) toggleReflections();
+    if (wanted.antiAliasing != taaEnabled_) toggleAntiAliasing();
+    glowEnabled_ = wanted.glow;
 }
 
 void Application::rememberDisplay() {
@@ -3680,7 +3731,7 @@ void Application::restartMatch() {
 }
 
 void Application::buildSolidReach() {
-    SolidReach reach(terrain_->worldSize() * 0.5f, [this](float x, float z) { return terrain_->heightAt(x, z); }, -weather().sunlight);
+    SolidReach reach(terrain_->worldSize() * 0.5f, [this](float x, float z) { return terrain_->heightAt(x, z); }, -weather().sunlight, weather().atmosphere.w);
     for (size_t i = 0; i + 2 < cragTriangles_.size(); i += 3)
         reach.addTriangle(cragTriangles_[i], cragTriangles_[i + 1], cragTriangles_[i + 2]);
     cragTriangles_ = {};
@@ -3901,7 +3952,7 @@ void Application::appendTankRayInstances(CombatantId id, std::vector<Acceleratio
 std::vector<AccelerationStructure::Instance> Application::gatherRayTracingInstances() {
     std::vector<AccelerationStructure::Instance> instances;
     using RayInstance = AccelerationStructure::Instance;
-    instances.push_back({terrain_->blasAddress(), glm::mat4(1.0f), RayInstance::kSolidMask,
+    instances.push_back({terrain_->blasAddress(), glm::mat4(1.0f), RayInstance::kSolidMask | RayInstance::kFixedMask,
                          RayInstance::kTerrain});
     // The land beyond the map, for the lakes to reflect. Nothing else may hit it.
     if (reflectionRaysEnabled_) {
@@ -3958,11 +4009,11 @@ std::vector<AccelerationStructure::Instance> Application::gatherRayTracingInstan
         }
     }
     if (cragBLAS_)
-        instances.push_back({cragBLAS_->deviceAddress(), glm::mat4(1.0f), RayInstance::kSolidMask,
+        instances.push_back({cragBLAS_->deviceAddress(), glm::mat4(1.0f), RayInstance::kSolidMask | RayInstance::kFixedMask,
                              RayInstance::kRock});
     for (const auto& rock : rocks_) {
         instances.push_back({rockBLAS_[rock.meshVariant]->deviceAddress(), rock.worldMatrix(),
-                             RayInstance::kSolidMask, RayInstance::kRock});
+                             RayInstance::kSolidMask | RayInstance::kFixedMask, RayInstance::kRock});
     }
     for (CombatantId id : {CombatantId::Player, CombatantId::Opponent})
         if ((id == CombatantId::Player || hasOpponent_) && !(id == other() && hidesOther())) appendTankRayInstances(id, instances);
@@ -4517,7 +4568,7 @@ void Application::drawFrame() {
             gpuHudMs_ = glm::mix(gpuHudMs_, hudMs, blend);
             gpuTotalMs_ = glm::mix(gpuTotalMs_, totalMs, blend);
             gpuTimingInitialized_ = true;
-
+            gpuFrameTimings_ = {totalMs, tlasMs, elapsedMs(1, 11), terrainMs, foregroundMs, sceneryMs, effectsMs, hudMs};
         }
     }
 
@@ -5009,7 +5060,7 @@ void Application::drawFrame() {
     // LOD. A tree shares one placement across all of its bough draw ranges.
     std::array<std::vector<InstanceBatch>, TreeShadowCascades::kCount> shadowBatches;
     std::array<std::vector<InstanceBatch>, TreeShadowCascades::kCount> shadowFoliageBatches;
-    if (shadowsEnabled_ && treeShadowMode_ != 0) {
+    if (shadowsEnabled_) {
         for (uint32_t cascade=0; cascade<TreeShadowCascades::kCount; ++cascade) {
             // Skipped cascades keep their previous map contents (and their
             // rendered matrix in the UBO), so they need no caster batches.
@@ -5048,7 +5099,7 @@ void Application::drawFrame() {
     // Bushes and reeds near enough for their shadows to show.
     std::array<std::vector<InstanceBatch>, TreeShadowCascades::kCount> shadowShrubBatches, shadowReedBatches,
         shadowHedgeBatches, shadowWeedBatches;
-    if (shadowsEnabled_ && treeShadowMode_ != 0) {
+    if (shadowsEnabled_) {
         for (uint32_t cascade = 0; cascade < TreeShadowCascades::kCount; ++cascade) {
             if (!cascadeUpdates[cascade]) continue;
             auto casters = [&](const auto& plants, int variants, float radius) {
@@ -5117,9 +5168,12 @@ void Application::drawFrame() {
     vkCmdWriteTimestamp2(frame.commandBuffer, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                          gpuTimestampPool_, timestampBase + 1);
 
+    if (giPipelineActive() && !groundLight_->finished())
+        groundLight_->render(frame.commandBuffer, pipeline_->descriptorSet(currentFrame_), pipeline_->tlasDescriptorSet(currentFrame_));
+
     // Initialize once in legacy/off mode too, so the bound descriptor
     // always refers to an image in its declared readable layout.
-    if ((shadowsEnabled_ && treeShadowMode_ != 0) || !treeShadowMap_->initialized()) {
+    if (shadowsEnabled_ || !treeShadowMap_->initialized()) {
         treeShadowMap_->begin(frame.commandBuffer);
         VkDescriptorSet shadowFrameSet = pipeline_->descriptorSet(currentFrame_);
         vkCmdBindDescriptorSets(frame.commandBuffer,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline_->layout(),
@@ -5132,7 +5186,7 @@ void Application::drawFrame() {
             // with undefined contents.
             if (!cascadeUpdates[cascade]) continue;
             treeShadowMap_->beginCascade(frame.commandBuffer,cascade);
-            if (shadowsEnabled_ && treeShadowMode_ != 0) {
+            if (shadowsEnabled_) {
                 Pipeline::PushConstants shadowPc{};
                 shadowPc.unlit = float(cascade);
                 shadowPc.isInstanced = 1.f;
@@ -5901,7 +5955,7 @@ void Application::drawFrame() {
     hudState.gunElevation = tank.gunElevation();
     hudState.boundaryHalfExtent = boundaryHalfExtent_;
     hudState.targets = boxes_;
-    hudState.camera = !referenceView_.empty() ? "INSPECTION" :
+    hudState.camera = settingsProfile_ ? std::string_view(settingsProgress_) : !referenceView_.empty() ? "INSPECTION" :
         cameraMode_ == CameraMode::Free ? "FREE CAMERA" : "";
     std::vector<glm::vec4> scatterRing, blastRing;
     if (referenceView_.empty() && cameraMode_ == CameraMode::Mortar && awayCameraTarget_ == AwayCameraTarget::None && viewBlend_ >= 1.0f) {

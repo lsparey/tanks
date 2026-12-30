@@ -17,7 +17,7 @@ option(TANKS_BUILD_GAME "Build the Vulkan game and its renderer/gameplay tests" 
 find_package(glm CONFIG REQUIRED)
 find_package(Threads REQUIRED)
 
-add_library(combat_hud STATIC src/core/CombatHud.cpp src/core/PowerUpIcon.cpp src/core/PauseMenu.cpp src/core/SavedSettings.cpp src/core/MatchScore.cpp src/core/LoadingScreen.cpp
+add_library(combat_hud STATIC src/core/CombatHud.cpp src/core/PowerUpIcon.cpp src/core/PauseMenu.cpp src/core/SavedSettings.cpp src/core/SettingsProfile.cpp src/core/MatchScore.cpp src/core/LoadingScreen.cpp
     src/core/TerrainMenuScreen.cpp src/render/HudGeometry.cpp
     src/scene/CrateTextureGenerator.cpp)
 target_include_directories(combat_hud PUBLIC src)
@@ -78,6 +78,9 @@ if(BUILD_TESTING)
     add_executable(saved_settings_test tests/SavedSettingsTest.cpp)
     target_link_libraries(saved_settings_test PRIVATE combat_hud)
     add_test(NAME saved_settings COMMAND saved_settings_test)
+    add_executable(settings_profile_test tests/SettingsProfileTest.cpp)
+    target_link_libraries(settings_profile_test PRIVATE combat_hud)
+    add_test(NAME settings_profile COMMAND settings_profile_test)
     add_executable(loading_screen_test tests/LoadingScreenTest.cpp)
     target_link_libraries(loading_screen_test PRIVATE combat_hud)
     add_test(NAME loading_screen COMMAND loading_screen_test)
@@ -194,6 +197,7 @@ add_executable(tanks
     src/render/ParticlePass.cpp
     src/render/TonemapPass.cpp
     src/render/BloomPass.cpp
+    src/render/GroundLightPass.cpp
     src/render/TaaBlendPass.cpp
     src/render/Texture.cpp
     src/render/SingleTimeCommands.cpp
@@ -267,7 +271,15 @@ if(WIN32)
 endif()
 
 include(cmake/CompileShaders.cmake)
-compile_shaders(tanks basic.vert basic.frag grass.vert tree_shadow.vert foliage_depth.vert foliage_depth.frag leaf_cutout.frag hud.vert hud.frag tonemap.vert tonemap.frag bloom.frag taa_blend.frag particle.vert particle.frag)
+compile_shaders(tanks basic.vert basic.frag grass.vert tree_shadow.vert foliage_depth.vert foliage_depth.frag leaf_cutout.frag hud.vert hud.frag tonemap.vert tonemap.frag bloom.frag ground_light.frag taa_blend.frag particle.vert particle.frag)
+
+# For --measure's report. Taken when CMake runs, so only sure to be right in a fresh build.
+execute_process(COMMAND git describe --tags --always WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+                OUTPUT_VARIABLE TANKS_REVISION OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+if(NOT TANKS_REVISION)
+    set(TANKS_REVISION unknown)
+endif()
+set_source_files_properties(src/core/Application.cpp PROPERTIES COMPILE_DEFINITIONS "TANKS_REVISION=\"${TANKS_REVISION}\"")
 
 # "cpack" in the build folder makes a zip that runs from wherever it is unpacked.
 install(TARGETS tanks RUNTIME DESTINATION .)

@@ -32,6 +32,9 @@ int main() {
             require(empty.contact(x, z) == false && (std::max(std::abs(x), std::abs(z)) > 85 || !empty.sun(x, z)),
                     "open flat ground needs no rays");
 
+    const Reach evening{SolidReach(90, flat, {1, 0.2f, 0})};
+    require(!evening.sun(0, 0) && !evening.sun(-40, 30), "nor does it under a low sun");
+
     SolidReach withRock(90, flat, toSun);
     withRock.addSolid({10, 5}, 1, 3);
     withRock.addContact({-40, -40}, 0.3f);
@@ -40,6 +43,12 @@ int main() {
     require(!rock.sun(0, 5) && !rock.sun(13, 5) && !rock.sun(6, 8.5f), "ground beyond the shadow is not");
     require(rock.contact(11.3f, 5) && rock.contact(10, 3.7f) && !rock.contact(12.5f, 5), "only ground beside the rock is touched");
     require(rock.contact(-40, -39.4f) && !rock.sun(-40, -40) && !rock.contact(-40, -38), "a trunk touches the ground without a solid shadow");
+
+    // Overcast's sun is wide, so shadows start sooner and end later, the more the higher the thing.
+    SolidReach wide(90, flat, toSun, 0.12f);
+    wide.addSolid({10, 5}, 1, 6);
+    const Reach soft(wide);
+    require(soft.sun(-3.5f, 5) && soft.sun(4, 6.9f) && !soft.sun(-20, 5), "a wide sun's soft edges are traced");
 
     // A cliff 4 m high along x = 20 shades 8 m of the ground below it.
     const Reach cliff{SolidReach(90, [](float x, float) { return x > 20 ? 4.0f : 0.0f; }, toSun)};

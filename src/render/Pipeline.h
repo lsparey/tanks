@@ -290,8 +290,9 @@ public:
     // The terrain's layered materials (GroundMaterials), as arrays.
     void updateGroundDescriptor(const Texture& colour, const Texture& surface);
     // What grass.vert plants blades on; see GrassField.
-    void updateCountrysideDescriptor(const Texture& shade) { updateFrameTexture(8, shade); }
-    void updateSolidReachDescriptor(const Texture& reach) { updateFrameTexture(9, reach); }
+    void updateCountrysideDescriptor(const Texture& shade) { updateFrameTexture(8, shade.view(), shade.sampler()); }
+    void updateSolidReachDescriptor(const Texture& reach) { updateFrameTexture(9, reach.view(), reach.sampler()); }
+    void updateGroundLightDescriptor(VkImageView view, VkSampler sampler) { updateFrameTexture(10, view, sampler); }
     void updateGrassDescriptor(const Buffer& heights, const Buffer& pressed);
     VkPipeline grassDepthHandle() const { return grassDepthPipeline_; }
     // Both leaf depth pipelines read Mesh::Stream::Positions.
@@ -319,6 +320,8 @@ public:
                                 [static_cast<size_t>(surface)];
     }
     VkDescriptorSetLayout sceneSetLayout() const { return descriptorSetLayout_; }
+    VkDescriptorSetLayout materialSetLayout() const { return materialSetLayout_; }
+    VkDescriptorSetLayout tlasSetLayout() const { return tlasSetLayout_; }
     VkPipelineLayout layout() const { return pipelineLayout_; }
     VkDescriptorSet descriptorSet(size_t frameIndex) const { return descriptorSets_[frameIndex]; }
     VkDescriptorSet tlasDescriptorSet(size_t frameIndex) const { return tlasDescriptorSets_[frameIndex]; }
@@ -335,7 +338,7 @@ private:
     void createPipelineLayout();
     void createPipeline(VkFormat colorFormat, VkFormat depthFormat, VkFormat historyFormat,
                         VkFormat foliageHistoryFormat, VkFormat velocityFormat);
-    void updateFrameTexture(uint32_t binding, const Texture& texture);
+    void updateFrameTexture(uint32_t binding, VkImageView view, VkSampler sampler);
     VkShaderModule loadShaderModule(const char* relativePath);
 
     VulkanContext& ctx_;

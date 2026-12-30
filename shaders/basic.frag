@@ -130,112 +130,7 @@ layout(location = 2) out vec4 outRayHistory;
 // prevClip reprojection block, which this reuses.
 layout(location = 3) out vec2 outVelocity;
 
-// The one ray query object, shared by every trace below. They run one after
-// another, never nested, so each re-initialises it. Do not give a trace its own
-// object: once a shader holds three, Mesa 26.2 on Intel spills hundreds of
-// registers (water grows from 3,800 to 14,500 instructions), which made whole
-// frames 5-18 times slower than on Mesa 26.0.
-rayQueryEXT rayQuery;
-
-// Hard visibility test via a single ray query: 1.0 if nothing occludes the
-// path from `origin` toward `direction`, 0.0 if something does.
-// TerminateOnFirstHit since this is a boolean visibility test, not a
-// closest-hit lookup -- any hit at all means occluded.
-float traceShadow(vec3 origin, vec3 direction, float tMax, uint mask) {
-    rayQueryInitializeEXT(rayQuery, sceneTLAS, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT,
-                           mask, origin, 0.001, direction, tMax);
-    while (rayQueryProceedEXT(rayQuery)) {}
-    return rayQueryGetIntersectionTypeEXT(rayQuery, true) == gl_RayQueryCommittedIntersectionNoneEXT
-               ? 1.0
-               : 0.0;
-}
-
-// Plain two-tone sky gradient, no clouds -- factored out of skyColor below
-// (further down, alongside the cloud-texture sampling it needs) so distance
-// fog and traceReflection/the ambient helper below, which don't need clouds,
-// can use just the smooth gradient. Using the full cloud-textured skyColor
-// for fog made the cloud pattern visibly bleed onto nearby opaque geometry
-// (tree trunks, rocks) any time that fragment's camera-to-surface direction
-// pointed even slightly upward, since fog blends in this color starting
-// close to the camera.
-vec3 skyGradient(vec3 dir) {
-    // Horizon haze stays pale, including for slightly downward fog rays.
-    // Exponent 0.42 (was 0.55) pulls the zenith blue further down toward
-    // the horizon: gameplay cameras mostly see sky at 10-40 degrees
-    // elevation, and with the slower curve that band stayed a pale wash
-    // instead of the clearly blue sky of the sunny-day reference.
-    vec3 sky = mix(frame.skyHorizon.rgb, frame.skyZenith.rgb,
-                   pow(clamp(dir.y, 0.0, 1.0), 0.42));
-    // A low sun warms its own side of the sky, most of all near the ground.
-    if (frame.lightDir.w > 0.0) {
-        float near = 0.5 - 0.5 * dot(dir, frame.lightDir.xyz);
-        sky = mix(sky, frame.sunColor.rgb * frame.sunColor.rgb * 0.85, frame.lightDir.w * near * near * near * (1.0 - clamp(dir.y, 0.0, 1.0)));
-    }
-    return sky;
-}
-
-// Directional ambient fill sourced from the same sky gradient the visible
-// dome/fog use, replacing what used to be a flat frame.ambientColor tint
-// applied identically regardless of surface orientation. A surface facing
-// mostly up toward the sky (grass, a tank's turret roof) now skews toward
-// the zenith tone; a surface facing sideways toward the horizon band skews
-// toward the horizon tone -- the same "which patch of sky does this surface
-// mostly see" idea skyGradient already uses for view rays, applied to
-// surface normals instead. Luma-matched to the old flat ambientColor.rgb so
-// the overall fill brightness this scene was tuned against doesn't shift --
-// only its color and per-surface directional variation do.
-//
-// kSkyTintStrength keeps that variation partial rather than a full swap: a
-// straight-up normal maps to raw skyZenith, which is a much more saturated
-// blue than the pale constant it replaces (a real hemisphere of sky is
-// mostly mid-elevation tones, not the exact zenith point, so going all the
-// way there overstates it). Even after re-matching luma, that lost too much
-// red relative to blue and, after the ACES tonemap, read as a visibly
-// cooler/duller image rather than an equally-bright, differently-tinted one
-// -- confirmed by comparing mean scene luminance before/after (changed by
-// under 0.3/255, i.e. not a real brightness drop) against the same
-// screenshots' visual "darker" impression, which tracked the red/blue
-// channel shift instead. Blending back toward the original tone keeps the
-// sky-tied directional effect visible while keeping most of the original
-// warmth.
-const float kSkyTintStrength = 0.4;
-//
-// The zenith/horizon blend is NOT a straight remap of n.y. What this term
-// wants is the average sky a surface sees over its whole visible hemisphere,
-// cosine-weighted -- and even a surface pointing straight up sees mostly
-// mid-elevation sky, not the zenith point. Integrating skyGradient's
-// pow(dir.y, 0.42) against a cosine lobe over the upper hemisphere gives
-// (1/2.42)/(1/2) = 0.83, not 1.0, so mapping an up-facing normal to raw
-// skyZenith overstated the deepest, most saturated blue on the dome. That
-// showed up directly in shaded grass, which lost most of its red and read as
-// a flat dark blue-green rather than the cool but still clearly green shade
-// of the reference photographs. The endpoints below are that integral's
-// value at each extreme; the shape between them stays the original linear
-// ramp, which is close enough for a fill term.
-vec3 skyAmbientTint(vec3 n) {
-    vec3 skyMix = mix(frame.skyHorizon.rgb, frame.skyZenith.rgb,
-                      mix(0.30, 0.83, n.y * 0.5 + 0.5));
-    vec3 luma = vec3(0.299, 0.587, 0.114);
-    float skyLuma = dot(skyMix, luma);
-    float baseLuma = dot(frame.ambientColor.rgb, luma);
-    vec3 tinted = skyMix * (baseLuma / max(skyLuma, 0.001));
-    return mix(frame.ambientColor.rgb, tinted, kSkyTintStrength);
-}
-
-// Approximate diffuse albedo of whatever a bounce or reflection ray hit, chosen by the
-// instance's material class (AccelerationStructure::Instance::Material).
-// Deliberately coarse: a bounce's colour matters, its texture does not.
-// Terrain is taken as grass -- the turf picture's mean (GroundMaterials)
-// deepened by kTurfDepth and its blades' own shade -- since pasture dominates every map; soil and
-// rock patches bounce a little too green as a result, which is invisible in
-// practice against the sun-lit direct term.
-vec3 indirectHitAlbedo(uint material) {
-    if (material == 1u) return vec3(0.068, 0.117, 0.019);  // terrain (grass)
-    if (material == 2u) return vec3(0.085, 0.150, 0.028);  // foliage
-    if (material == 3u) return vec3(0.14, 0.10, 0.07);     // bark
-    if (material == 4u) return vec3(0.17, 0.17, 0.13);     // boulders, part mossy
-    return vec3(0.30);                                     // tank, crates, shells
-}
+#include "light_rays.glsl"
 
 // Traces a closest-hit reflection ray (no TerminateOnFirstHit -- reflections
 // need the *nearest* surface along the ray, not just any occluder). On a
@@ -493,15 +388,6 @@ float tankSpecularGrain(vec2 uv) {
            valueNoise2D(uv * 90.0 + vec2(41.2, 3.9)) * 0.4;
 }
 
-// Orthonormal basis around `n`, used to jitter a ray direction within a
-// small cone (soft shadows) or hemisphere (AO) instead of a single fixed
-// direction.
-void buildBasis(vec3 n, out vec3 t, out vec3 b) {
-    vec3 up = abs(n.y) < 0.999 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
-    t = normalize(cross(up, n));
-    b = cross(n, t);
-}
-
 const int kShadowSamples = 3;
 // Extra rays spent only on pixels the first kShadowSamples already show to
 // be in a penumbra (partially occluded) -- that's where few-sample noise is
@@ -664,20 +550,6 @@ const float kAOStrength = 0.55; // how much a fully-occluded point can darken am
                                  // back up (0.35 read as barely-there); the extra samples above
                                  // keep the per-frame noise-only swing small enough for the
                                  // dead-zone blend below to still tell it apart from a real change
-// Cosine-weighted hemisphere sample around `n` -- standard importance
-// sampling for a diffuse (Lambertian) AO/GI estimate, so more samples land
-// near the normal (where they matter most) than near the horizon.
-vec3 cosineSampleHemisphere(vec3 n, float u1, float u2) {
-    float r = sqrt(u1);
-    float theta = 6.2831853 * u2;
-    float x = r * cos(theta);
-    float y = r * sin(theta);
-    float z = sqrt(max(0.0, 1.0 - u1));
-    vec3 t, b;
-    buildBasis(n, t, b);
-    return normalize(x * t + y * b + z * n);
-}
-
 // Whether a sun ray or a contact ray from here could hit anything solid. Over most
 // of the ground neither can, and leaving them out there changes nothing.
 void solidsInReach(vec3 from, vec3 toLight, out bool sun, out bool contact) {
@@ -708,204 +580,19 @@ float traceAO(vec3 origin, vec3 normal, float seedBase, int sampleCount, float r
     return 1.0 - strength * (occlusion / float(sampleCount));
 }
 
-// ---------------------------------------------------------------------------
-// One-bounce indirect lighting (the "GI mode", frame.skyZenith.w).
-//
-// Replaces the analytic ambient term with a real cosine-weighted hemisphere
-// gather: each ray that escapes returns the sky's radiance in that direction
-// (so sky occlusion by a crown or a wall is measured, not guessed), and each
-// ray that lands on geometry returns that surface's sun-lit radiance -- its
-// approximate albedo times the direct sun it receives, decided by a second
-// shadow ray from the hit point. That second ray is what makes this a real
-// bounce rather than a tinted AO: ground next to a sunlit lawn receives warm
-// green bounce, ground under the same tree's shadow does not, because the
-// hit points there are themselves in shade.
-//
-// This is exactly the term the reference photographs were missing from the
-// analytic model. Their shaded turf is a cool but clearly *green* colour with
-// far more red in it than sky light alone can supply; that red is sunlit
-// grass a few metres away bouncing into the shade.
-
-// Radiance of the sky along an escaping ray. skyGradient is the dome's
-// colour as *drawn*; scaled here so that a flat, unoccluded surface gathers
-// the same total fill the analytic ambient term (skyAmbientTint *
-// ambientColor.w) gave it -- the whole scene's exposure was calibrated
-// against that level, and the point of this term is to redistribute the
-// fill by visibility and colour, not to change its overall amount. The
-// denominator is skyGradient's cosine-weighted hemisphere mean for an
-// up-facing normal (see skyAmbientTint's comment for that 0.83).
-//
-// Colour is tinted the same way skyAmbientTint tints the analytic fill --
-// only kSkyTintStrength of the way from ambientColor's tone toward the
-// dome's own colour -- not taken raw from skyGradient. The first version
-// used the raw dome colour and cooled the entire scene: shaded turf lost
-// red (R/G 0.37 -> 0.29 against the reference photos' ~0.47) and even
-// sunlit midtones picked up blue. That is the same finding skyAmbientTint's
-// comment records for the analytic term: the drawn dome is a saturated
-// zenith-to-horizon gradient, but the light a surface actually receives is
-// washed by the sun's aureole and horizon haze and is far less blue.
-vec3 skyRadiance(vec3 dir) {
-    const vec3 luma = vec3(0.299, 0.587, 0.114);
-    float baseLuma = dot(frame.ambientColor.rgb, luma);
-    vec3 hemisphereMean = mix(frame.skyHorizon.rgb, frame.skyZenith.rgb, 0.83);
-    // Directional brightness: this direction's share of the dome relative to
-    // the hemisphere mean, so a ray toward the bright horizon band gathers
-    // more than one toward the dark zenith, at unchanged total.
-    float directional = dot(skyGradient(dir), luma) / max(dot(hemisphereMean, luma), 0.001);
-    // Chroma: the dome colour luma-matched to ambientColor, then blended
-    // back toward ambientColor by the shared tint strength.
-    vec3 skyChroma = skyGradient(dir) * (baseLuma / max(dot(skyGradient(dir), luma), 0.001));
-    vec3 tinted = mix(frame.ambientColor.rgb, skyChroma, kSkyTintStrength);
-    return tinted * directional * frame.ambientColor.w;
-}
-
-// How far a bounce ray looks before treating the direction as open. Well
-// past contact range so a crown 15m overhead still registers as sky
-// occlusion, but bounded: what matters for bounce is nearby sunlit ground,
-// and the far field is what the horizon fallback below stands in for.
-const float kIndirectRange = 30.0;
-// Fraction of direct sun a thin leaf passes to its underside as a warm
-// glow -- lets the underside of a canopy read as lit foliage rather than a
-// black ceiling when a bounce ray hits it from below.
-const float kLeafUndersideTransmit = 0.40;
-// Diffuse skylight a crown passes through to the ground beneath it. The hull
-// the gather rays hit is opaque, but a real canopy is not: leaves transmit a
-// good fraction of the sky above them, green-shifted, and that is most of
-// the light in a tree's shade on an overcast-bright day. Without this term
-// deep shade under the copse measured ~0.10 of sunlit turf against the
-// reference photos' ~0.15, and read as a grey-black pit rather than shade.
-const float kCanopySkyTransmit = 0.60;
-const vec3 kCanopyTransmitTint = vec3(0.72, 1.0, 0.55);
-
 #ifdef GLOBAL_ILLUMINATION
-// Structured as two sequential passes over a small fixed-size hit list
-// rather than one loop that traces a bounce ray and then immediately a
-// shadow ray from its hit point. The one-loop form has two rayQueryEXT
-// objects live at the same time, and on the Intel driver that made the
-// WHOLE shader ~30x slower for every pixel -- including pixels that never
-// took this branch. With the phases separated, each loop body holds
-// exactly one query, like every other trace helper in this file.
-const int kMaxIndirectSamples = 4;
+#include "bounced_light.glsl"
 
-// The n-th of a sequence of points that fills a square evenly however many are taken
-// (Roberts' R2), so each frame's rays go where earlier frames' did not.
-vec2 indirectPoint(vec2 start, int n) {
-    return fract(start + float(n) * vec2(0.7548776662, 0.5698402910));
+// Bounced light where the ground is, worked out once and kept (see ground_light.frag). Grass
+// and bushes take the ground's. Open country beyond the map has only sky over it.
+layout(set = 0, binding = 10) uniform sampler2D groundLightTex;
+vec3 groundLight(vec3 at, vec3 normal) {
+    float inside = 0.5 * kTerrainWorldSize - max(abs(at.x), abs(at.z));
+    vec3 open = skyAmbientTint(normal) * frame.ambientColor.w;
+    if (inside <= 0.0) return open;
+    return mix(open, textureLod(groundLightTex, at.xz / kTerrainWorldSize + 0.5, 0.0).rgb, smoothstep(0.0, 6.0, inside));
 }
-
-const float kLaterBounces = 1.6;
-// What a bounce ray sees the ground as: the mixture of grasses growing there.
-vec3 indirectAlbedoAt(uint material, vec3 position) {
-    // With what later bounces would add, which are not followed.
-    vec3 albedo = indirectHitAlbedo(material) * kLaterBounces;
-    if (material == 1u && max(abs(position.x), abs(position.z)) < 0.5 * kTerrainWorldSize)
-        albedo *= swardAt(position.xz).tint;
-    return albedo;
-}
-
-// start: where in the sequence's square this pixel begins; first: how many of its
-// points have been used. SECOND_BOUNCE follows the light back one more surface.
-vec3 traceIndirect(vec3 origin, vec3 normal, vec2 start, int first, int sampleCount) {
-    vec3 toLight = normalize(-frame.lightDir.xyz);
-    sampleCount = min(sampleCount, kMaxIndirectSamples);
-
-    // Phase 1: hemisphere rays. Escapes are resolved immediately; hits are
-    // recorded for phase 2.
-    vec3 sum = vec3(0.0);
-    vec3 hitPos[kMaxIndirectSamples];
-    vec3 hitNormal[kMaxIndirectSamples];
-    vec3 hitAlbedo[kMaxIndirectSamples];
-    float hitLeaf[kMaxIndirectSamples];
-    bool hit[kMaxIndirectSamples];
-    for (int i = 0; i < kMaxIndirectSamples; ++i) {
-        hit[i] = false;
-        if (i >= sampleCount) continue;
-        vec2 u = indirectPoint(start, first + i);
-        vec3 dir = cosineSampleHemisphere(normal, u.x, u.y);
-
-        rayQueryInitializeEXT(rayQuery, sceneTLAS, gl_RayFlagsOpaqueEXT, 0x07u, origin, 0.001, dir,
-                              kIndirectRange);
-        while (rayQueryProceedEXT(rayQuery)) {}
-        if (rayQueryGetIntersectionTypeEXT(rayQuery, true) == gl_RayQueryCommittedIntersectionNoneEXT) {
-            if (dir.y >= 0.0) {
-                sum += skyRadiance(dir);
-            } else {
-                // Escaped downward: distant open ground beyond the range.
-                // Treat it as flat sunlit grass under this same sky.
-                sum += indirectHitAlbedo(1u) *
-                       (frame.sunColor.rgb * frame.sunColor.w * max(toLight.y, 0.0) +
-                        skyAmbientTint(vec3(0.0, 1.0, 0.0)) * frame.ambientColor.w);
-            }
-            continue;
-        }
-        vec3 positions[3];
-        rayQueryGetIntersectionTriangleVertexPositionsEXT(rayQuery, true, positions);
-        mat4x3 objectToWorld = rayQueryGetIntersectionObjectToWorldEXT(rayQuery, true);
-        vec3 p0 = objectToWorld * vec4(positions[0], 1.0);
-        vec3 p1 = objectToWorld * vec4(positions[1], 1.0);
-        vec3 p2 = objectToWorld * vec4(positions[2], 1.0);
-        vec3 n = normalize(cross(p1 - p0, p2 - p0));
-        // Face the surface toward the arriving ray: the triangle winding of
-        // a hull or a leaf lamina says nothing about which side we came from.
-        if (dot(n, dir) > 0.0) n = -n;
-        uint material = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rayQuery, true));
-        hit[i] = true;
-        hitPos[i] = origin + dir * rayQueryGetIntersectionTEXT(rayQuery, true);
-        hitNormal[i] = n;
-        hitAlbedo[i] = indirectAlbedoAt(material, hitPos[i]);
-        hitLeaf[i] = material == 2u ? 1.0 : 0.0;
-        // Sky seen through a crown, attenuated -- see kCanopySkyTransmit.
-        if (material == 2u && dir.y > 0.0)
-            sum += skyRadiance(dir) * kCanopySkyTransmit * kCanopyTransmitTint;
-    }
-
-    // Between them: what light reaches each hit from everything else. One more ray says
-    // whether that is sky or another surface; otherwise assume open sky.
-    vec3 hitFill[kMaxIndirectSamples];
-    for (int i = 0; i < kMaxIndirectSamples; ++i) {
-        hitFill[i] = vec3(0.0);
-        if (!hit[i]) continue;
-        hitFill[i] = skyAmbientTint(hitNormal[i]) * frame.ambientColor.w;
-#ifdef SECOND_BOUNCE
-        vec2 u = indirectPoint(start.yx + 0.37, first + i);
-        vec3 dir = cosineSampleHemisphere(hitNormal[i], u.x, u.y);
-        rayQueryInitializeEXT(rayQuery, sceneTLAS, gl_RayFlagsOpaqueEXT, 0x07u, hitPos[i] + hitNormal[i] * 0.02,
-                              0.001, dir, kIndirectRange);
-        while (rayQueryProceedEXT(rayQuery)) {}
-        if (rayQueryGetIntersectionTypeEXT(rayQuery, true) == gl_RayQueryCommittedIntersectionNoneEXT) {
-            hitFill[i] = dir.y >= 0.0 ? skyRadiance(dir)
-                       : indirectHitAlbedo(1u) * (frame.sunColor.rgb * frame.sunColor.w * max(toLight.y, 0.0) + hitFill[i]);
-        } else {
-            // No more rays from here: ground is mostly in the sun, and other things about
-            // half of the time.
-            uint material = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rayQuery, true));
-            vec3 sun = frame.sunColor.rgb * frame.sunColor.w * max(toLight.y, 0.0);
-            vec3 there = indirectAlbedoAt(material, hitPos[i] + dir * rayQueryGetIntersectionTEXT(rayQuery, true)) *
-                         (sun * (material == 1u ? 0.6 : 0.3) + hitFill[i] * 0.6);
-            if (material == 2u && dir.y > 0.0) there += skyRadiance(dir) * kCanopySkyTransmit * kCanopyTransmitTint;
-            hitFill[i] = there;
-        }
 #endif
-    }
-
-    // Phase 2: shade each hit point -- N.L, then a shadow ray to find out
-    // whether it is actually lit. Skipped when the point faces away from
-    // the sun; the answer is already zero.
-    for (int i = 0; i < kMaxIndirectSamples; ++i) {
-        if (!hit[i]) continue;
-        float ndl = max(dot(hitNormal[i], toLight), 0.0);
-        float lit = ndl > 0.0 ? traceShadow(hitPos[i] + hitNormal[i] * 0.02, toLight, 500.0, 0x07u) : 0.0;
-        vec3 direct = frame.sunColor.rgb * frame.sunColor.w * ndl * lit;
-        // Thin foliage seen from below: sunlight on the far side leaks
-        // through as a warm glow. The canopy above is its own occluder here,
-        // so no shadow ray is needed for this part.
-        direct += hitLeaf[i] * frame.sunColor.rgb * frame.sunColor.w * kLeafUndersideTransmit *
-                  max(dot(-hitNormal[i], toLight), 0.0);
-        sum += hitAlbedo[i] * (direct + hitFill[i]);
-    }
-    return sum / float(sampleCount);
-}
-#endif  // GLOBAL_ILLUMINATION
 
 // This shader writes raw linear HDR color (no tonemap, no exposure) into a
 // ResolveTarget; shaders/tonemap.frag is now the single place that maps the
@@ -1739,8 +1426,9 @@ void main() {
     // query plus, on a hit, a shadow ray. Four per pixel near, two far, with
     // the temporal filter doing the rest.
     bool giEnabled = kGlobalIllumination && shadowsEnabled && frame.skyZenith.w > 0.5;
-    // Blades of grass are too thin to show the noise of one ray each.
-    int giSamples = !giEnabled ? 0 : isDynamicObject > 0.5 ? 4 : thinPlant ? 1 : currentViewDist < 45.0 ? 3 : 2;
+    // The ground's is looked up, and what grows on it takes the same.
+    bool giStored = giEnabled && (kSurface == kSurfaceTerrain || kSurface == kSurfaceWater || thinPlant);
+    int giSamples = !giEnabled || giStored ? 0 : isDynamicObject > 0.5 ? 4 : currentViewDist < 45.0 ? 3 : 2;
     // Tree leaves in the mapped-shadow modes skip their per-pixel ray
     // queries entirely: canopy self-shadowing (the dominant lighting cue on
     // foliage) already comes from mappedTreeShadow below, and leaves are
@@ -1749,9 +1437,10 @@ void main() {
     // inside a crown) don't read at gameplay distance. Measured ~3.5ms of an
     // 18ms foliage-lighting pass on the Arc A370M target. kSurface is a
     // specialization constant, so the main pipeline compiles this away and
-    // every other material's rays are untouched; the legacy ray mode
-    // also keeps the full ray path for comparison.
-    bool foliageRaysSkipped = kSurface == kSurfaceTreeFoliage && frame.treeShadowParams.x > .5;
+    // every other material's rays are untouched. So do they in the ray-traced mode: a ray
+    // from inside a crown meets the crown's own hull, which cost a third of the frame to
+    // turn trees dark.
+    bool foliageRaysSkipped = kSurface == kSurfaceTreeFoliage;
     // Skip the ray queries entirely rather than just discarding their
     // result -- the point of the toggle is to measure/avoid their cost, not
     // just their visual effect.
@@ -1781,10 +1470,12 @@ void main() {
     // Contact AO is subsumed by the indirect gather when that is on: a
     // bounce ray that lands on the tank's underside a few centimetres away
     // returns that dark surface's radiance instead of sky, which is the
-    // same darkening measured properly rather than as a scalar.
-    float rawAO = shadowsEnabled && contactRay && !foliageRaysSkipped && !giEnabled && frame.treeShadowParams.w > .5
+    // same darkening measured properly rather than as a scalar. The stored light of the
+    // ground knows nothing of tanks, so that keeps its contact rays.
+    float rawAO = shadowsEnabled && contactRay && !foliageRaysSkipped && (!giEnabled || giStored) && frame.treeShadowParams.w > .5
         ? traceAO(rayOrigin, rayNormal, aoSeed, aoSamples, kAORadius, kAOStrength) : 1.0;
     vec3 rawIndirect = vec3(0.0);
+    bool giTurn = true;
 #ifdef GLOBAL_ILLUMINATION
     // Full bounced light takes twice the rays and follows them further.
 #ifdef SECOND_BOUNCE
@@ -1792,7 +1483,20 @@ void main() {
 #else
     const int passes = 1;
 #endif
-    if (giEnabled && !foliageRaysSkipped) {
+    // Blocks of pixels take turns, and keep what they had in between. Blocks, as a graphics
+    // card runs neighbouring pixels together and saves nothing until all of them rest.
+    // Anything with nothing to keep, just come into view or moving by itself, never waits.
+    if (giEnabled && !giStored && isDynamicObject < 0.5 && frame.treeShadowParams.z < 0.5) {
+        ivec2 block = ivec2(gl_FragCoord.xy) / 8;
+        int turn = (block.x & 1) == (block.y & 1) ? (block.y & 1) : 2 + (block.y & 1);
+        vec4 was = frame.prevViewProj * vec4(fragPrevWorldPos, 1.0);
+        vec2 at = vec2(was.x, -was.y) / max(was.w, 0.001) * 0.5 + 0.5;
+        float expected = length(frame.prevCameraPos.xyz - fragPrevWorldPos);
+        bool kept = was.w > 0.001 && all(greaterThanEqual(at, vec2(0.0))) && all(lessThanEqual(at, vec2(1.0))) &&
+                    abs(textureLod(historyShadow, at, 0.0).z - expected) < max(0.05 * expected, 0.15);
+        giTurn = !kept || turn == (int(frame.cameraPos.w) & 3);
+    }
+    if (giEnabled && giTurn && !giStored && !foliageRaysSkipped) {
         vec2 start = vec2(interleavedGradientNoise(gl_FragCoord.xy), interleavedGradientNoise(gl_FragCoord.yx + vec2(113.0, 47.0)));
         int used = int(frame.cameraPos.w) * giSamples * passes;
         for (int pass = 0; pass < passes; ++pass)
@@ -2058,7 +1762,8 @@ void main() {
 #ifdef GLOBAL_ILLUMINATION
                 // Bounced light varies gently, so neighbours on the same surface help
                 // settle it. (Shadows must not be spread like this; see above.)
-                if (giEnabled) {
+                giAlpha = !giTurn ? 0.0 : isTank ? giAlpha : 0.16;
+                if (giEnabled && giTurn && !giStored) {
                     vec2 texel = 1.0 / vec2(textureSize(historyShadow, 0));
                     float angle = 6.2831853 * noiseSeed, weight = 1.0;
                     vec2 reach = vec2(cos(angle), sin(angle)) * (currentViewDist < 20.0 ? 3.5 : 2.0);
@@ -2076,12 +1781,15 @@ void main() {
             }
         }
     }
+#ifdef GLOBAL_ILLUMINATION
+    if (giStored) indirect = groundLight(fragWorldPos, rayNormal);
+#endif
     // Shape the accumulated occlusion fraction into an actual sunlight
     // transmission, once, after all temporal averaging -- see
     // foliageTransmission's comment for why the order matters.
     float foliageFactor = foliageTransmission(foliageOcclusion);
     // Current-frame mapped visibility never enters screen-space history.
-    if (frame.treeShadowParams.x > .5)
+    if (frame.treeShadowParams.x > .5 || kSurface == kSurfaceTreeFoliage)
         foliageFactor = shadowsEnabled ? mappedTreeShadow(fragWorldPos, normal, toLight) : 1.0;
     if (frame.treeShadowParams.w < .5) aoFactor = 1.0;
     float shadowFactor = solidFactor * foliageFactor;
@@ -2174,7 +1882,7 @@ void main() {
     // comment) instead of a flat constant, so a fragment's fill light now
     // visibly relates to the sky above it -- the same procedural sky the
     // dome, fog and reflections all already read from.
-    vec3 ambientFill = giEnabled ? indirect
+    vec3 ambientFill = giStored ? indirect * aoFactor : giEnabled ? indirect
                                  : skyAmbientTint(litNormal) * frame.ambientColor.w * aoFactor;
     // Hollows and ledges of a boulder see less of the sky.
     if (rockMaterial) ambientFill *= fragUV.x;

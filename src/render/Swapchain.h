@@ -19,6 +19,9 @@ public:
     Swapchain& operator=(const Swapchain&) = delete;
 
     void recreate();
+    // Off for measuring: a graphics card that waits for the screen slows itself down. Takes
+    // effect at the next recreate().
+    void setVsync(bool on) { vsync_ = on; }
 
     VkSwapchainKHR handle() const { return swapchain_; }
     VkExtent2D extent() const { return extent_; }
@@ -56,6 +59,7 @@ private:
     VulkanContext& ctx_;
     GLFWwindow* window_;
 
+    bool vsync_ = true;
     VkSwapchainKHR swapchain_ = VK_NULL_HANDLE;
     std::vector<VkImage> images_;
     std::vector<VkImageView> imageViews_;

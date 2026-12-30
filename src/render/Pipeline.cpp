@@ -91,7 +91,7 @@ void Pipeline::updateFoliageDraws(size_t frameIndex, const std::vector<VkDrawInd
 }
 
 void Pipeline::createDescriptorSetLayout() {
-    VkDescriptorSetLayoutBinding bindings[10]{};
+    VkDescriptorSetLayoutBinding bindings[11]{};
     bindings[0].binding = 0;
     bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
     bindings[0].descriptorCount = 1;
@@ -123,12 +123,12 @@ void Pipeline::createDescriptorSetLayout() {
         bindings[i].binding = i;
     }
     // 8 the shade of the woods and hedges beyond the map, 9 where rays can hit
-    // anything solid (see SolidReach).
-    for (uint32_t i = 8; i < 10; ++i) {
+    // anything solid (see SolidReach), 10 the ground's bounced light.
+    for (uint32_t i = 8; i < 11; ++i) {
         bindings[i] = bindings[2];
         bindings[i].binding = i;
     }
-    layoutInfo.bindingCount = 10;
+    layoutInfo.bindingCount = 11;
     layoutInfo.pBindings = bindings;
 
     VK_CHECK(
@@ -208,7 +208,7 @@ void Pipeline::createDescriptorPoolAndSet() {
     poolSizes[1].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     // Each history set carries two bindings (shadow/AO buffer,
     // foliage-transmission) and each frame set five (createDescriptorSetLayout).
-    poolSizes[1].descriptorCount = kMaxMaterialSets * kMaterialBindings + kHistorySets * 2 + 6 * kFrameSets;
+    poolSizes[1].descriptorCount = kMaxMaterialSets * kMaterialBindings + kHistorySets * 2 + 7 * kFrameSets;
     poolSizes[2].type = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
     poolSizes[2].descriptorCount = kTLASSets;
     poolSizes[3].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
@@ -364,8 +364,8 @@ void Pipeline::updateGroundDescriptor(const Texture& colour, const Texture& surf
     }
 }
 
-void Pipeline::updateFrameTexture(uint32_t binding, const Texture& texture) {
-    VkDescriptorImageInfo image{texture.sampler(), texture.view(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+void Pipeline::updateFrameTexture(uint32_t binding, VkImageView view, VkSampler sampler) {
+    VkDescriptorImageInfo image{sampler, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     for (VkDescriptorSet set : descriptorSets_) {
         VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         write.dstSet = set;

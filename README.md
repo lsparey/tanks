@@ -503,6 +503,16 @@ restarts warmup. `F4` clears CPU samples and pending GPU timing results. Use
 the same optimized build, window size, camera, and power settings when
 comparing results; Debug timings are not representative of release speed.
 
+To compare the graphics settings on a computer you cannot sit in front of, `--measure` does it
+alone: full screen (or `--windowed`), without waiting for the screen, it draws two views with one
+setting changed at a time and stops after a few minutes. `Esc` stops it sooner. The times go to
+`settings-profile.txt` beside the saved settings (`%LOCALAPPDATA%\Tanks` on Windows, where it
+also opens when done). For an installed game, press Windows+R and enter:
+
+```
+"%LOCALAPPDATA%\Programs\Tanks\tanks.exe" --measure
+```
+
 Use these short scenarios, allowing the sample window to fill after `F4`:
 
 1. **Stationary:** leave the tank and hull camera at spawn for an idle baseline.
@@ -632,11 +642,11 @@ Most open ground needs no shadow or AO rays at all: `SolidReach` works out while
 loading where terrain, rock or a trunk could be hit, and tanks, crates and shells
 are checked every frame. Anything new that casts ray-traced shadows must be added
 to one or the other (`buildSolidReach`, `gatherMovingSolids`), or its shadow will
-be missing from the ground. The ray-traced mode still traces everywhere.
+be missing from the ground. On the ground, the ray-traced mode still traces everywhere.
 
 TREE SHADOWS on the Graphics page switches between the two tree-shadow modes: contact-hardening
-PCSS shadow maps (the default) and fully ray-traced shadows, which trace the
-same LOD1 leaf meshes the cascades draw. Alternatively, launch with
+PCSS shadow maps (the default) and ray-traced shadows, which trace the
+same LOD1 leaf meshes the cascades draw. Leaves themselves use the maps in both. Alternatively, launch with
 `--tree-shadows maps` or `--tree-shadows rays` (`soft` is still accepted as an
 alias for `maps`). Switching resets performance warmup and lighting history. AMBIENT
 OCCLUSION helps separate AO noise from sun shadows; SHADOWS switches both off.
@@ -669,8 +679,14 @@ See [the redesign and validation notes](docs/archive/SHADOW_REDESIGN.md).
 **Bounced light** (BOUNCED LIGHT on the Graphics page, `--gi` or `--gi-full`) traces
 the light that surfaces pass to each other, so shade picks up colour from what is around
 it. It works with either kind of tree shadow, and leaves the crowns of trees out. FULL follows
-light for a second bounce with twice the rays, and needs a much faster graphics card. On open
-ground neither looks very different from OFF.
+light for a second bounce with twice the rays. On open ground neither looks very different
+from OFF.
+
+The sun and the scenery stay put for a whole game, so the light bounced onto the ground is
+worked out once, over the first 48 frames, and kept in a map (`GroundLightPass`,
+`ground_light.frag`) that grass and bushes share. Trunks, rocks and crates that stand still
+trace theirs one frame in four. On the Arc A370M at 1280x720 that took a match's opening
+view from 40 to 19 ms with ON and from 101 to 28 ms with FULL, where OFF is 16.
 
 ## Following camera
 

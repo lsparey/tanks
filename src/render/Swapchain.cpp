@@ -45,7 +45,10 @@ VkSurfaceFormatKHR chooseSurfaceFormat(const std::vector<VkSurfaceFormatKHR>& fo
     return formats[0];
 }
 
-VkPresentModeKHR choosePresentMode(const std::vector<VkPresentModeKHR>& /*modes*/) {
+VkPresentModeKHR choosePresentMode(const std::vector<VkPresentModeKHR>& modes, bool vsync) {
+    if (!vsync)
+        for (VkPresentModeKHR free : {VK_PRESENT_MODE_IMMEDIATE_KHR, VK_PRESENT_MODE_MAILBOX_KHR})
+            if (std::find(modes.begin(), modes.end(), free) != modes.end()) return free;
     // FIFO is guaranteed to be available and gives stable, vsynced frame
     // pacing, which is all this prototype needs.
     return VK_PRESENT_MODE_FIFO_KHR;
@@ -95,7 +98,7 @@ void Swapchain::recreate() {
 void Swapchain::create() {
     SwapchainSupport support = querySwapchainSupport(ctx_.physicalDevice(), ctx_.surface());
     VkSurfaceFormatKHR surfaceFormat = chooseSurfaceFormat(support.formats);
-    VkPresentModeKHR presentMode = choosePresentMode(support.presentModes);
+    VkPresentModeKHR presentMode = choosePresentMode(support.presentModes, vsync_);
     VkExtent2D extent = chooseExtent(support.capabilities, window_);
 
     uint32_t imageCount = support.capabilities.minImageCount + 1;

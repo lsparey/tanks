@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <random>
 #include <memory>
 #include <cstdlib>
@@ -48,7 +49,7 @@ int main(int argc, char** argv) {
         bool shadowPreview = false, freezeWind = false, drivePreview = false;
         std::optional<TankDirt> tankDirt;
         std::optional<Application::TreeLodMode> treeLodMode;
-        bool treeLodBenchmark = false;
+        bool treeLodBenchmark = false, measure = false;
         std::optional<uint32_t> seed;
         std::string view;
         bool originalTankModel = false;
@@ -80,6 +81,7 @@ int main(int argc, char** argv) {
         std::optional<int> refinementPasses;
         for (int i = 1; i < argc; ++i) {
             if (std::strcmp(argv[i], "--tree-lod-benchmark") == 0) treeLodBenchmark = true;
+            if (std::strcmp(argv[i], "--measure") == 0) measure = true;
             if (std::strcmp(argv[i], "--tree-lod") == 0) {
                 if (++i >= argc) throw std::runtime_error("--tree-lod requires reduced, previous, far, hidden, or full");
                 if (std::strcmp(argv[i], "reduced") == 0) treeLodMode = Application::TreeLodMode::Reduced;
@@ -207,7 +209,7 @@ int main(int argc, char** argv) {
             }
         }
         bool automated = weaponPreview || drivePreview || shadowPreview || matchPreview ||
-                         treeLodBenchmark || !view.empty() || parseScreenshotRequest(argc, argv).has_value();
+                         treeLodBenchmark || measure || !view.empty() || parseScreenshotRequest(argc, argv).has_value();
         if (noMenu || automated) showTerrainMenu = false;
         // Checks and measurements start the same way every time, whatever was last chosen.
         const bool remember = !automated && !profile;
@@ -243,6 +245,13 @@ int main(int argc, char** argv) {
         if (treeLodBenchmark && (weaponPreview || showTerrainMenu || parseScreenshotRequest(argc,argv)))
             throw std::runtime_error("--tree-lod-benchmark cannot be combined with menu, weapon preview or screenshot capture");
         if (treeLodBenchmark && view.empty()) view = "trees";
+        if (measure) {
+            if (matchEnabled || weaponPreview || treeLodBenchmark || parseScreenshotRequest(argc, argv))
+                throw std::runtime_error("--measure cannot be combined with a match, another benchmark, a preview or screenshots");
+            view = "tank-side";
+            // As it is played, and nothing else gets to share the screen.
+            fullScreen = std::none_of(argv, argv + argc, [](const char* a) { return std::strcmp(a, "--windowed") == 0; });
+        }
         if (!view.empty() && !seed) seed = 7331;
         GameSession session;
         GameSetup& setup = session.setup;
@@ -283,6 +292,7 @@ int main(int argc, char** argv) {
             app->setMatchTrial(matchTrial, playerDifficulty.value_or(aiDifficulty));
             if (treeLodMode) app->setTreeLodMode(*treeLodMode);
             if (treeLodBenchmark) app->beginTreeLodBenchmark();
+            if (measure) app->beginSettingsProfile(SavedSettings::file(isPackagedGame()).replace_filename("settings-profile.txt"));
             app->run();
             // Another game carries on with whatever was changed in this one.
             graphics = app->chosenGraphics();

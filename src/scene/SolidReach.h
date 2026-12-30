@@ -20,8 +20,8 @@ public:
     static constexpr float kContact = 0.35f;  // basic.frag's kAORadius
 
     // ground: terrain height, asked only within halfMap of the centre.
-    // toSun: direction to the sun.
-    SolidReach(float halfMap, const std::function<float(float x, float z)>& ground, glm::vec3 toSun);
+    // toSun: direction to the sun. sunRadius: half the angle it fills, in radians.
+    SolidReach(float halfMap, const std::function<float(float x, float z)>& ground, glm::vec3 toSun, float sunRadius = 0.006f);
 
     // An upright solid that reaches from the ground to `top`.
     void addSolid(glm::vec2 centre, float radius, float top);
@@ -37,7 +37,10 @@ private:
     static float centre(int cell) { return (float(cell) + 0.5f) * kCell - 0.5f * kWidth; }
     template <class Visit> static void cellsNear(glm::vec2 low, glm::vec2 high, Visit&& visit);
 
+    float penumbra(float height) const;
+
     glm::vec3 toSun_;
+    float sunRadius_;
     std::vector<float> ground_, top_;  // far below everything where there is none
     std::vector<uint8_t> contact_;
     float lowest_, highest_;

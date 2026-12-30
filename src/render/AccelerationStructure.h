@@ -44,6 +44,8 @@ public:
         static constexpr uint8_t kFoliageMask = 0x02;
         static constexpr uint8_t kTreeBarkMask = 0x04;
         static constexpr uint8_t kReflectionMask = 0x08;
+        // Also set on solid things that never move, for ground_light.frag.
+        static constexpr uint8_t kFixedMask = 0x10;
         // Coarse surface class, carried to the shader as the instance's
         // custom index so basic.frag's one-bounce indirect rays can pick an
         // approximate albedo for whatever they hit without any per-BLAS
