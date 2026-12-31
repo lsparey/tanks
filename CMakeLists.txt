@@ -296,7 +296,8 @@ set_source_files_properties(src/core/Application.cpp PROPERTIES COMPILE_DEFINITI
 # "cpack" in the build folder makes a zip that runs from wherever it is unpacked.
 install(TARGETS tanks RUNTIME DESTINATION .)
 install(DIRECTORY shaders/ DESTINATION shaders FILES_MATCHING PATTERN "*.spv")
-install(DIRECTORY assets/ DESTINATION assets)
+# The original tank is only for comparing (--model original).
+install(DIRECTORY assets/ DESTINATION assets PATTERN "tank.x" EXCLUDE)
 install(FILES LICENSE.md DESTINATION .)
 install(FILES third_party/fsr3/LICENSE.txt DESTINATION licenses RENAME amd-fsr.txt)
 # The libraries built into the program ask for their licences to go with it.

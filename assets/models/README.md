@@ -22,7 +22,8 @@ barrel geometry automatically. Adjust `TURRET_RISE` in the generator to tune it.
 The [British Army's Challenger 2 overview](https://www.army.mod.uk/learn-and-explore/equipment/combat-vehicles/challenger-2/)
 provides additional vehicle context. No third-party mesh or texture is incorporated.
 
-The original `tank.x` is unmodified. Compare with `--model original` or
+The original `tank.x`, made by Luke for this game, is unmodified. Installed copies leave it
+out, as nothing in the game uses it. From the source folder, compare with `--model original` or
 `--model refined` using the same seed and view. Try `--view tank-side` and
 `--view tank-front`, `--view tank-rear` and `--view tank-top` to inspect the model.
 
