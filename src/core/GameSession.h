@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <stdexcept>
 
 #include <glm/glm.hpp>
@@ -12,18 +13,22 @@
 #include "../scene/Weather.h"
 #include "InputDevice.h"
 #include "MatchScore.h"
+#include "PauseMenu.h"
 
 struct GLFWwindow;
 
 // What to play: from the start menu, or the command line. These are the choices the menu opens on.
 struct GameSetup {
-    bool showMenu = false;  // let the player change the rest first
+    enum class Menu { None, Main, Setup };
+    Menu menu = Menu::None;  // let the player change the rest first; Main leads to Setup
     uint32_t seed = 0;
     bool valleyTerrain = false;
     MacroTerrain::Landform landform = MacroTerrain::Landform::Mixed;
     int terrainResolution = 257;
     int refinementPasses = 0;
     Weather::Kind weather = Weather::Clear;
+    bool randomWeather = true;  // any of them instead, by the seed
+    Weather::Kind sky() const { return randomWeather ? Weather::bySeed(seed) : weather; }
     bool match = true;
     bool twoPlayer = false;
     OpponentAI::Difficulty difficulty = OpponentAI::kMedium;
@@ -42,6 +47,10 @@ struct GameSession {
     InputDevice inputDevice = InputDevice::Keyboard;
     GamepadPicker::Owned controllers{-1, -1};  // whose is whose, with two players and two of them
     MatchScore score;
+    // What to start with: the saved choices, changed by any command-line options. Later choices
+    // are added to savedGraphics and written to settingsFile; an empty path saves nothing.
+    PauseMenu::Graphics graphics, savedGraphics;
+    std::filesystem::path settingsFile;
 
     GameSession() = default;
     ~GameSession();  // closes the window

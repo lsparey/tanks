@@ -321,7 +321,7 @@ the swapchain and dependent render targets are recreated automatically.
 
 ### Settings
 
-Graphics and sound are set on the pause menu's Graphics and Sound and Vibration pages (`Esc`), and only there, apart
+Graphics and sound are set on the Graphics and Sound and Vibration pages under **Options**, in the main menu and the pause menu (`Esc`), and only there, apart
 from `Alt`+`Enter`. Choices are remembered between runs in a small text file:
 `%LOCALAPPDATA%\Tanks\settings.txt` on Windows and `~/.config/tanks/settings.txt` on Linux.
 Delete it to go back to the defaults. A build folder's game keeps its own
@@ -595,16 +595,17 @@ measured rendering cost. All retain 257-sample erosion. Compare the same seed
 and `--view terrain`; see the [refinement results](docs/archive/TERRAIN_REFINEMENT.md)
 and the [513/1025 test procedure](docs/archive/TERRAIN_REFINEMENT_4X.md).
 
-Plain `./build/tanks` opens a menu before the loading screen with two
+Plain `./build/tanks` opens the main menu, which has the same settings and help as the
+pause menu. **New Game** there leads to the choice of level, before the loading screen, with two
 generators: the original fast heightmap and the advanced eroded terrain
 (selected by default). Choose a landform and seed and click **Start Game**.
 Click the landform to cycle it; click the seed to replace it, or use
 **Random**. Tab/arrow keys move focus, Enter activates a control, and Escape
-quits. Invalid seeds disable Start Game.
+goes back to the main menu, as **Back to Main Menu** on the pause menu does. Invalid seeds disable Start Game.
 See the [menu preview](docs/archive/terrain-menu.png).
 
 Sound is on unless **SOUND** on the pause menu's Sound and Vibration page is switched off. That page also sets how loud everything is, and
-the engines and all else apart. There is an engine modelled on the Challenger 2's CV12 diesel (its firing
+the engines (at half to begin with) and all else apart. There is an engine modelled on the Challenger 2's CV12 diesel (its firing
 and its turbo), the 120 mm
 gun, shells bursting in earth, on trees and boulders or on armour, splashes, crates
 breaking, and power-ups being stowed. In a match the opponent's engine is heard too.
@@ -625,8 +626,8 @@ Within the advanced generator, `--landform mixed` (the default) chooses hills,
 ridges, plains, basins or a valley from the seed. Add `--landform hills` (or
 `ridges`, `plain`, `basin`, `valley`) to choose a family. Landform, resolution
 and refinement options require the advanced generator.
-WEATHER on the start menu, or `--weather clear` (the default), `evening`, `overcast`,
-`mist` or `rain`, sets the sky, sun and haze for the whole game, on either terrain
+WEATHER on the New Game page (RANDOM to begin with), or `--weather clear` (the default without
+the menu), `evening`, `overcast`, `mist`, `rain` or `random` (picked by the seed, so each new map draws again), sets the sky, sun and haze for the whole game, on either terrain
 (`src/scene/Weather.h`). It is only for show: the computer sees as well in mist as in sun.
 Rain (`shaders/rain.glsl`, `rain.vert`) wets the ground, plants and tanks, stands in puddles,
 and is drawn over the finished picture so that smoothing between frames does not wipe it out.

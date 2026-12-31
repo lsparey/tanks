@@ -20,8 +20,8 @@ struct Rect {
 // Controls in keyboard-focus order.
 enum Item {
     ItemOriginal, ItemAdvanced, ItemLandform, ItemSeed, ItemRandom,
-    ItemClear, ItemEvening, ItemOvercast, ItemMist, ItemRain, ItemFreeroam, ItemMatch, ItemTwoPlayer,
-    ItemEasy, ItemMedium, ItemHard, ItemStart, ItemQuit, ItemCount
+    ItemClear, ItemEvening, ItemOvercast, ItemMist, ItemRain, ItemAnyWeather, ItemFreeroam, ItemMatch, ItemTwoPlayer,
+    ItemEasy, ItemMedium, ItemHard, ItemStart, ItemBack, ItemCount
 };
 const std::array<Rect, ItemCount>& controls();
 // Where a controller's d-pad goes from an item: to the nearest one in the row
@@ -38,7 +38,7 @@ struct State {
     bool seedSelected = false, seedValid = true;
     int focus = ItemStart, hovered = -1;
     InputDevice device = InputDevice::Keyboard;
-    int weather = 0;  // a Weather::Kind
+    int weather = 0;  // a Weather::Kind, or Weather::Count for a random one
 };
 void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& state);
 

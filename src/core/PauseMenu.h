@@ -12,14 +12,14 @@
 #include "InputDevice.h"
 #include "../render/HudGeometry.h"
 
-// In-game pause menu (Escape), drawn through the same HudGeometry/HudCanvas
+// The main menu and the in-game pause menu (Escape), which share their pages, drawn through the same HudGeometry/HudCanvas
 // path as the combat HUD so it can be laid out and previewed headlessly
 // (tools/HudPreview.cpp) and structurally tested. Like CombatHud this is a
 // dumb renderer of a State struct: Application owns the state, feeds input
 // through layout()'s hit rectangles and applies the results (toggling
 // renderer options, quitting) itself.
 namespace PauseMenu {
-enum class Page { Root, Controls, Graphics, Sound, Help, Credits, Dlss };
+enum class Page { Root, Options, Controls, Graphics, Sound, Help, Credits, Dlss };
 
 // One row of the Graphics page; the order here is the order drawn.
 enum class GraphicsRow { Display, Dlss, Fsr, Resolution, Shadows, TreeShadows, BouncedLight, RayQuality, AmbientOcclusion, TreeDetail, Reflections, AntiAliasing, Glow, Count };
@@ -41,7 +41,7 @@ struct Graphics {
     uint32_t fsrModes = 0;
     bool glow = true;
     bool sound = true;
-    int masterVolume = 100, engineVolume = 100, effectsVolume = 100;  // percent, in steps of kVolumeStep
+    int masterVolume = 100, engineVolume = 50, effectsVolume = 100;  // percent, in steps of kVolumeStep
     int vibration = 100;  // of a controller, likewise
 };
 
@@ -55,7 +55,7 @@ const char* fsrName(int mode);  // and Fsr::Mode's
 
 // Item ids reported by layout(). Graphics rows are ItemGraphicsRow +
 // int(GraphicsRow), and Sound rows likewise.
-enum Item : int { ItemControls, ItemGraphics, ItemSound, ItemHelp, ItemCredits, ItemNewGame, ItemQuit, ItemBack, ItemLicences,
+enum Item : int { ItemOptions, ItemControls, ItemGraphics, ItemSound, ItemHelp, ItemCredits, ItemNewGame, ItemMainMenu, ItemQuit, ItemBack, ItemLicences,
                    ItemDlssText, ItemDlssAccept, ItemDlssFile, ItemDlssStop, ItemDlssAgain, ItemGraphicsRow, ItemSoundRow = ItemGraphicsRow + int(GraphicsRow::Count) };
 
 // NVIDIA DLSS where the card could use it but NVIDIA's files are not there yet. Its row then leads
@@ -75,6 +75,7 @@ int sheets(const DlssOffer& offer);
 
 struct State {
     Page page = Page::Root;
+    bool mainMenu = false;  // before a game, rather than during one
     int focus = 0;     // index into layout()'s buttons (keyboard)
     int hovered = -1;  // likewise, for the mouse; -1 when over nothing
     bool matchActive = false;  // hides free-camera controls, same as the H overlay
@@ -95,6 +96,10 @@ struct Button { Rect rect; int item; };
 // under --match, where the free camera is unreachable.
 struct ControlLine { const char* key; const char* action; bool freeCameraOnly; };
 std::span<const ControlLine> controlLines(InputDevice device);
+
+// Where BACK goes from a page, and the item there that led to it.
+struct Parent { Page page; int item; };
+Parent parentOf(Page page);
 
 // The current page's buttons in logical pixels (HudStyle::canvasScale) in
 // keyboard-focus order; empty on pages with nothing to activate.

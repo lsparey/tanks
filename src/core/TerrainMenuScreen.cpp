@@ -15,7 +15,7 @@ constexpr Choice kChoices[ItemCount] = {
     {"ORIGINAL TERRAIN", "ROLLING HILLS AND A WINDING RIVER. LOADS QUICKLY."},
     {"ADVANCED TERRAIN", "RAIN-WORN HILLS, ROCK FACES, RIVERS AND LAKES. SLOWER."},
     {}, {}, {},
-    {}, {}, {}, {}, {},
+    {}, {}, {}, {}, {}, {},
     {"FREEROAM", "DRIVE AND EXPLORE. NO OPPONENT AND NO TURNS."},
     {"1V1 MATCH", "TURN-BASED DUEL AGAINST THE COMPUTER."},
     {"TWO PLAYERS", "THE SAME DUEL, TAKING TURNS AT THIS SCREEN."},
@@ -30,7 +30,7 @@ const std::array<Rect, ItemCount>& controls() {
     static const std::array<Rect, ItemCount> rects = {{
         {kLeft, 126, kFull, 50}, {kLeft, 182, kFull, 50},
         {kLeft, 262, 264, 38}, {504, 262, 176, 38}, {688, 262, 104, 38},
-        {kLeft, 330, 105.6f, 38}, {345.6f, 330, 105.6f, 38}, {459.2f, 330, 105.6f, 38}, {572.8f, 330, 105.6f, 38}, {686.4f, 330, 105.6f, 38},
+        {kLeft, 330, 88.33f, 38}, {326.33f, 330, 88.33f, 38}, {420.67f, 330, 88.33f, 38}, {515.00f, 330, 88.33f, 38}, {609.33f, 330, 88.33f, 38}, {703.67f, 330, 88.33f, 38},
         {kLeft, 432, kFull, 50}, {kLeft, 488, kFull, 50}, {kLeft, 544, kFull, 50},
         {kLeft, 630, 182, 50}, {421, 630, 182, 50}, {610, 630, 182, 50},
         {kLeft, 722, 448, 48}, {688, 722, 104, 48},
@@ -92,14 +92,14 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
         c.rect(seed.x + 14, seed.y + 9, textWidth(s.seed, body) + 8, 20, accent, .35f);
     c.text(s.seed.empty() ? "-" : s.seed, seed.x + 18, seed.y + 14, body, white);
     label(ItemRandom, "RANDOM", white);
-    constexpr const char* kWeathers[] = {"CLEAR", "EVENING", "OVERCAST", "MIST", "RAIN"};
+    constexpr const char* kWeathers[] = {"CLEAR", "EVENING", "OVERCAST", "MIST", "RAIN", "RANDOM"};
     for (int i = 0; i < int(std::size(kWeathers)); ++i) label(ItemClear + i, kWeathers[i], i == s.weather ? accent : white);
     label(ItemStart, "START GAME", s.seedValid ? panel : dim);
-    label(ItemQuit, "QUIT", white);
+    label(ItemBack, "BACK", white);
     const ButtonNames& names = buttonNames(s.device);
     if (s.seedValid && s.device != InputDevice::Keyboard)
-        c.text(std::string(names.move) + "  MOVE      " + names.select + "  SELECT", kLeft, 794, small, grey);
-    else if (s.seedValid) c.text("TAB OR ARROWS  MOVE      ENTER  SELECT      ESC  QUIT", kLeft, 794, small, grey);
+        c.text(std::string(names.move) + "  MOVE      " + names.select + "  SELECT      " + names.back + "  BACK", kLeft, 794, small, grey);
+    else if (s.seedValid) c.text("TAB OR ARROWS  MOVE      ENTER  SELECT      ESC  BACK", kLeft, 794, small, grey);
     else c.text("ENTER A SEED FROM 0 TO 4294967295", kLeft, 794, small, warn);
 }
 

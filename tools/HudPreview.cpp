@@ -3,13 +3,14 @@
 #include "core/LoadingScreen.h"
 #include "core/PauseMenu.h"
 #include "core/TerrainMenuScreen.h"
+#include "scene/Weather.h"
 #include <fstream>
 #include <iostream>
 #include <string>
 #include <vector>
 
 int main(int argc,char** argv) {
-    if (argc<2) { std::cerr<<"Usage: hud_preview output.svg [width height] [help] [start|over|menu|controls|graphics|help-page|sound|credits|dlss|dlss-licence|dlss-download|dlss-done|dlss-failed|fsr|splash|loading|new-game|join|sight|on-target|mortar|too-close|free|out-of-sight|supply|hold|end|-] [xbox|playstation]\n"; return 1; }
+    if (argc<2) { std::cerr<<"Usage: hud_preview output.svg [width height] [help] [start|over|menu|main-menu|options|main-options|controls|graphics|help-page|sound|credits|dlss|dlss-licence|dlss-download|dlss-done|dlss-failed|fsr|splash|loading|new-game|join|sight|on-target|mortar|too-close|free|out-of-sight|supply|hold|end|-] [xbox|playstation]\n"; return 1; }
     float width=argc>2 ? std::stof(argv[2]) : 1280;
     float height=argc>3 ? std::stof(argv[3]) : 720;
     if (width<=0 || height<=0) return 1;
@@ -95,9 +96,11 @@ int main(int argc,char** argv) {
     } else if (banner=="new-game") {
         TerrainMenuScreen::State start;
         start.seed="7331";
+        start.weather=Weather::Count;
         start.device=device;
         TerrainMenuScreen::draw(hud,{width,height},start);
-    } else CombatHud::draw(hud,{width,height},state);
+    } else if (banner=="main-menu" || banner=="main-options") hud.begin();
+    else CombatHud::draw(hud,{width,height},state);
     // Pause menu pages overlay the HUD exactly as in game.
     PauseMenu::State menu;
     menu.matchActive=true;
@@ -106,6 +109,8 @@ int main(int argc,char** argv) {
     menu.about=about;
     bool showMenu=true;
     if (banner=="menu") menu.page=PauseMenu::Page::Root;
+    else if (banner=="main-menu") menu.mainMenu=true;
+    else if (banner=="options" || banner=="main-options") { menu.page=PauseMenu::Page::Options; menu.mainMenu=banner=="main-options"; }
     else if (banner=="controls") menu.page=PauseMenu::Page::Controls;
     else if (banner=="graphics") menu.page=PauseMenu::Page::Graphics;
     else if (banner=="sound") { menu.page=PauseMenu::Page::Sound; menu.graphics.masterVolume=70; menu.graphics.engineVolume=40; }

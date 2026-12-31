@@ -365,13 +365,14 @@ int main() {
     // Pause menu: every page draws complete, finite, in-viewport geometry at
     // the smallest and an oversized viewport, its hit rectangles stay inside
     // the logical canvas, and every button is reachable by focus index.
-    for (auto page : {PauseMenu::Page::Root,PauseMenu::Page::Controls,PauseMenu::Page::Graphics,PauseMenu::Page::Sound,PauseMenu::Page::Help,PauseMenu::Page::Credits}) {
+    for (auto page : {PauseMenu::Page::Root,PauseMenu::Page::Options,PauseMenu::Page::Controls,PauseMenu::Page::Graphics,PauseMenu::Page::Sound,PauseMenu::Page::Help,PauseMenu::Page::Credits}) {
         for (int variant=0;variant<6;++variant) {
             const bool match=variant%2;
             PauseMenu::State menu;
             menu.page=page;
             menu.device=InputDevice(variant/2);
             menu.matchActive=match;
+            menu.mainMenu=variant%2;
             menu.about={"v12.34.56-123-gabcdef0",!match};
             if (!match) menu.graphics.dlssModes=0x7e;
             menu.graphics.fsrModes=0x3e;
@@ -481,6 +482,27 @@ int main() {
         }
         require(PauseMenu::volumeAt(row,row.x)==0 && before==100,"A volume can be turned right down and right up");
     }
+    // A new game is the first thing on the main menu; a game offers the way back there instead.
+    {
+        PauseMenu::State menu;
+        const auto paused=PauseMenu::layout({1920,1080},menu);
+        menu.mainMenu=true;
+        const auto first=PauseMenu::layout({1920,1080},menu);
+        auto has=[](const auto& buttons, int item) { return std::any_of(buttons.begin(),buttons.end(),[&](const auto& b) { return b.item==item; }); };
+        require(first.front().item==PauseMenu::ItemNewGame && !has(first,PauseMenu::ItemMainMenu),"The main menu begins with a new game");
+        require(has(paused,PauseMenu::ItemMainMenu) && !has(paused,PauseMenu::ItemNewGame),"The pause menu goes back to the main menu");
+        require(first.back().item==PauseMenu::ItemQuit && paused.back().item==PauseMenu::ItemQuit,"Either can quit");
+        // BACK leads to the page and the item each page was opened from.
+        using Page=PauseMenu::Page;
+        for (bool main : {false,true})
+            for (Page page : {Page::Options,Page::Controls,Page::Graphics,Page::Sound,Page::Help,Page::Credits,Page::Dlss}) {
+                const auto from=PauseMenu::parentOf(page);
+                menu.mainMenu=main;
+                menu.page=from.page;
+                menu.graphics.dlssModes=0x7e;
+                require(has(PauseMenu::layout({1920,1080},menu),from.item),"Every page is reached from the one before it");
+            }
+    }
     require(PauseMenu::layout({0,0},PauseMenu::State{}).empty(),"Minimized viewport has no pause menu buttons");
 
     // The menu is drawn over the display into the same buffer, with every panel open.
@@ -495,7 +517,7 @@ int main() {
         full.turnLabel="OPPONENT'S TURN";
         full.matchOverText="OPPONENT WINS";
         full.items=everyItem;
-        for (auto page : {PauseMenu::Page::Root,PauseMenu::Page::Controls,PauseMenu::Page::Graphics,PauseMenu::Page::Sound,PauseMenu::Page::Help,PauseMenu::Page::Credits}) {
+        for (auto page : {PauseMenu::Page::Root,PauseMenu::Page::Options,PauseMenu::Page::Controls,PauseMenu::Page::Graphics,PauseMenu::Page::Sound,PauseMenu::Page::Help,PauseMenu::Page::Credits}) {
             PauseMenu::State menu;
             menu.page=page;
             hud.begin();
@@ -514,7 +536,7 @@ int main() {
                 if (std::find(reached.begin(),reached.end(),next)==reached.end()) reached.push_back(next);
         require(reached.size()==ItemCount,"Every start menu item can be reached");
         require(neighbour(ItemTwoPlayer,1)==ItemMedium && neighbour(ItemMedium,-1)==ItemTwoPlayer,"Down goes to the row below");
-        require(neighbour(ItemHard,1)==ItemQuit && neighbour(ItemQuit,1)==ItemOriginal,"Rows keep their side and wrap");
+        require(neighbour(ItemHard,1)==ItemBack && neighbour(ItemBack,1)==ItemOriginal,"Rows keep their side and wrap");
         require(beside(ItemEasy,1)==ItemMedium && beside(ItemHard,1)==ItemHard,"Sideways stays in the row");
     }
 
@@ -538,7 +560,7 @@ int main() {
         for (int focus=0;focus<TerrainMenuScreen::ItemCount;++focus) {
             const bool odd=focus%2;
             hud.begin();
-            TerrainMenuScreen::draw(hud,extent,{odd,TerrainMenuScreen::ItemFreeroam+focus%3,focus%6,focus%3,odd ? "4294967295" : "",true,odd,focus,focus,InputDevice(focus%3),focus%5});
+            TerrainMenuScreen::draw(hud,extent,{odd,TerrainMenuScreen::ItemFreeroam+focus%3,focus%6,focus%3,odd ? "4294967295" : "",true,odd,focus,focus,InputDevice(focus%3),focus%6});
             require(hud.missingGlyphs()==0,"The start menu uses only letters that exist");
             for (auto& v : hud.vertices())
                 require(std::abs(v.position.x)<=1.001f && std::abs(v.position.y)<=1.001f,"Start menu stays in viewport");

@@ -76,6 +76,7 @@ int main(int argc, char** argv) {
         std::optional<bool> fullScreen;
         std::optional<MacroTerrain::Landform> landform;
         Weather::Kind weather = Weather::Clear;
+        bool randomWeather = false;
         uint32_t terrainAttempts = 1;
         std::optional<int> terrainResolution;
         std::optional<int> refinementPasses;
@@ -206,8 +207,9 @@ int main(int argc, char** argv) {
                 valleyTerrain = std::strcmp(argv[i], "legacy") != 0;
             } else if (std::strcmp(argv[i], "--weather") == 0) {
                 const auto parsed = ++i < argc ? Weather::parse(argv[i]) : std::nullopt;
-                if (!parsed) throw std::runtime_error("--weather requires clear, evening, overcast, mist or rain");
-                weather = *parsed;
+                randomWeather = i < argc && std::strcmp(argv[i], "random") == 0;
+                if (!parsed && !randomWeather) throw std::runtime_error("--weather requires clear, evening, overcast, mist, rain or random");
+                weather = parsed.value_or(weather);
             } else if (std::strcmp(argv[i], "--landform") == 0) {
                 if (++i >= argc) throw std::runtime_error("--landform requires a name");
                 landform = MacroTerrain::parseLandform(argv[i]);
@@ -288,8 +290,11 @@ int main(int argc, char** argv) {
         if (!view.empty() && !seed) seed = 7331;
         GameSession session;
         GameSetup& setup = session.setup;
-        setup.showMenu = showTerrainMenu;
+        setup.menu = showTerrainMenu ? GameSetup::Menu::Main : GameSetup::Menu::None;
         session.backdrop = remember;
+        session.graphics = graphics;
+        session.savedGraphics = saved;
+        session.settingsFile = settingsFile;
         setup.seed = seed.value_or(std::random_device{}());
         // The menu opens on its own choices, whatever the other options say.
         if (!showTerrainMenu) {
@@ -298,6 +303,7 @@ int main(int argc, char** argv) {
             setup.terrainResolution = terrainResolution.value_or(setup.terrainResolution);
             setup.refinementPasses = *refinementPasses;
             setup.weather = weather;
+            setup.randomWeather = randomWeather;
             setup.match = matchEnabled;
             setup.twoPlayer = twoPlayer;
             setup.difficulty = aiDifficulty;
@@ -318,7 +324,6 @@ int main(int argc, char** argv) {
                     setup.seed = std::random_device{}();
                 }
             }
-            app->useGraphics(graphics, saved, settingsFile);
             app->setShadowPreview(shadowPreview,freezeWind);
             if (tankDirt) app->setTankDirt(*tankDirt);
             app->setDrivePreview(drivePreview);
@@ -328,9 +333,6 @@ int main(int argc, char** argv) {
             if (treeLodBenchmark) app->beginTreeLodBenchmark();
             if (measure) app->beginSettingsProfile(SavedSettings::file(isPackagedGame()).replace_filename("settings-profile.txt"));
             app->run();
-            // Another game carries on with whatever was changed in this one.
-            graphics = app->chosenGraphics();
-            saved = app->savedGraphics();
             treeLodMode.reset();
             anySeed = true;
         } while (session.playOn);

@@ -9,6 +9,63 @@
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 
+bool Application::showMenus(GameSetup& setup) {
+    if (setup.menu == GameSetup::Menu::Setup && selectTerrain(setup)) return true;
+    while (mainMenu())
+        if (selectTerrain(setup)) return true;
+    return false;
+}
+
+bool Application::mainMenu() {
+    if (glfwWindowShouldClose(window_)) return false;
+    pauseMenu_.mainMenu = true;
+    pauseMenu_.page = PauseMenu::Page::Root;
+    pauseMenu_.focus = 0;
+    newGameChosen_ = false;
+    gamepadDevice_.setOwned({-1, -1});  // anyone may use the menu
+    // What asked for this menu may still be down, and is not for it.
+    glfwPollEvents();
+    updateGamepad(0.0f);
+    prevMenuEnterDown_ = prevMenuUpDown_ = prevMenuDownDown_ = prevMenuLeftDown_ = prevMenuRightDown_ = prevMenuMouseDown_ = true;
+    bool escapeWasDown = true;
+    double lastPoll = glfwGetTime();
+    std::cout << "Main menu ready\n" << std::flush;
+    while (!glfwWindowShouldClose(window_) && !newGameChosen_) {
+        glfwPollEvents();
+        applyFullScreenRequest();
+        rememberDisplay();
+        const double pollTime = glfwGetTime();
+        updateGamepad(static_cast<float>(pollTime - lastPoll));
+        lastPoll = pollTime;
+        int width, height;
+        glfwGetFramebufferSize(window_, &width, &height);
+        if (!width || !height) { glfwWaitEventsTimeout(.05); continue; }
+        if (framebufferResized_) {
+            recreateSwapchainDependentResources();
+            framebufferResized_ = false;
+        }
+        const bool escape = glfwGetKey(window_, GLFW_KEY_ESCAPE) == GLFW_PRESS;
+        // There is nothing behind the first page, and leaving the game takes choosing QUIT.
+        if (((escape && !escapeWasDown) || gamepad_.pressed(Gamepad::B)) && pauseMenu_.page != PauseMenu::Page::Root)
+            activatePauseMenuItem(PauseMenu::ItemBack);
+        escapeWasDown = escape;
+        updatePauseMenu();
+        updateVibration();  // a sample of it, on the page that sets it
+        pauseMenu_.graphics = graphicsOptions();
+        pauseMenu_.about = about();
+        presentOverlay([&] {
+            const VkExtent2D extent = swapchain_->extent();
+            PauseMenu::draw(*hud_, {extent.width, extent.height}, pauseMenu_);
+        });
+        glfwWaitEventsTimeout(1.0 / 60.0);
+    }
+    // Loading comes next, when nothing would stop a motor.
+    rumble_ = {};
+    updateVibration();
+    pauseMenu_.mainMenu = false;
+    return newGameChosen_;
+}
+
 bool Application::selectTerrain(GameSetup& setup) {
     using namespace TerrainMenuScreen;
     constexpr float width = kWidth, height = kHeight;
@@ -33,7 +90,7 @@ bool Application::selectTerrain(GameSetup& setup) {
     int selected = setup.valleyTerrain ? ItemAdvanced : ItemOriginal, focus = ItemStart;
     int form = int(std::find(std::begin(forms), std::end(forms), setup.landform) - std::begin(forms)) % 6;
     int game = !setup.match ? ItemFreeroam : setup.twoPlayer ? ItemTwoPlayer : ItemMatch;
-    int difficultySelected = 1, weather = setup.weather;
+    int difficultySelected = 1, weather = setup.randomWeather ? int(Weather::Count) : int(setup.weather);
     for (int i = 0; i < 3; ++i) if (std::string_view(difficulties[i].name) == setup.difficulty.name) difficultySelected = i;
     std::string seed = std::to_string(worldSeed_);
     bool selectSeed = false;
@@ -54,11 +111,12 @@ bool Application::selectTerrain(GameSetup& setup) {
     while (!glfwWindowShouldClose(window_)) {
         glfwPollEvents();
         applyFullScreenRequest();
+        rememberDisplay();
+        if (dlssDownload_) updateDlssOffer();  // it goes on while they choose
         const double pollTime = glfwGetTime();
         updateGamepad(static_cast<float>(pollTime - lastPoll));
         lastPoll = pollTime;
         if (glfwWindowShouldClose(window_)) break;
-        if (key(GLFW_KEY_ESCAPE)) { glfwSetWindowShouldClose(window_, GLFW_TRUE); break; }
         int fbWidth, fbHeight;
         glfwGetFramebufferSize(window_, &fbWidth, &fbHeight);
         if (!fbWidth || !fbHeight) { glfwWaitEventsTimeout(.05); continue; }
@@ -100,7 +158,7 @@ bool Application::selectTerrain(GameSetup& setup) {
         if (activated == ItemOriginal || activated == ItemAdvanced) selected = activated;
         if (activated == ItemLandform && selected != 0) form = (form + 1) % 6;
         if (activated == ItemRandom) { seed = std::to_string(std::random_device{}()); selectSeed = false; }
-        if (activated >= ItemClear && activated <= ItemRain) weather = activated - ItemClear;
+        if (activated >= ItemClear && activated <= ItemAnyWeather) weather = activated - ItemClear;
         if (activated >= ItemFreeroam && activated <= ItemTwoPlayer) game = activated;
         if (activated >= ItemEasy && activated <= ItemHard && game == ItemMatch) difficultySelected = activated - ItemEasy;
         if (focus == ItemSeed) {
@@ -120,7 +178,22 @@ bool Application::selectTerrain(GameSetup& setup) {
         uint32_t parsedSeed = 0;
         auto parsed = std::from_chars(seed.data(), seed.data() + seed.size(), parsedSeed);
         bool validSeed = parsed.ec == std::errc{} && parsed.ptr == seed.data() + seed.size();
-        if (activated == ItemQuit) { glfwSetWindowShouldClose(window_, GLFW_TRUE); break; }
+        const auto keepChoices = [&] {
+            setup.valleyTerrain = selected != 0;
+            setup.terrainResolution = modes[selected].erosion;
+            setup.refinementPasses = modes[selected].passes;
+            setup.landform = forms[form];
+            if (validSeed) setup.seed = worldSeed_ = parsedSeed;
+            setup.randomWeather = weather == Weather::Count;
+            if (!setup.randomWeather) setup.weather = Weather::Kind(weather);
+            setup.match = game != ItemFreeroam;
+            setup.twoPlayer = game == ItemTwoPlayer;
+            setup.difficulty = difficulties[difficultySelected];
+        };
+        if (activated == ItemBack || key(GLFW_KEY_ESCAPE) || gamepad_.pressed(Gamepad::B)) {
+            keepChoices();  // for when they come here again
+            break;
+        }
         if (activated == ItemStart && validSeed && game == ItemTwoPlayer && !chooseControllers(gamepad_.pressed(Gamepad::A))) {
             // Back here. What was pressed there is not also for this menu.
             for (int i = GLFW_KEY_SPACE; i <= GLFW_KEY_LAST; ++i) keys[i] = glfwGetKey(window_, i) == GLFW_PRESS;
@@ -129,15 +202,7 @@ bool Application::selectTerrain(GameSetup& setup) {
             continue;
         }
         if (activated == ItemStart && validSeed) {
-            setup.valleyTerrain = selected != 0;
-            setup.terrainResolution = modes[selected].erosion;
-            setup.refinementPasses = modes[selected].passes;
-            setup.landform = forms[form];
-            setup.seed = worldSeed_ = parsedSeed;
-            setup.weather = Weather::Kind(weather);
-            setup.match = game != ItemFreeroam;
-            setup.twoPlayer = game == ItemTwoPlayer;
-            setup.difficulty = difficulties[difficultySelected];
+            keepChoices();
             glfwSetCharCallback(window_, nullptr);
             return true;
         }

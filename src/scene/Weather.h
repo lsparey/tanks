@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include <optional>
 #include <string_view>
 
@@ -48,6 +49,13 @@ struct Weather {
              {28.0f, 0.0068f, 0.25f, 0.14f}, 1.0f},
         }};
         return all[static_cast<size_t>(kind)];
+    }
+
+    // Any of them, as likely as each other, and always the same one for a seed.
+    static Kind bySeed(uint32_t seed) {
+        seed = (seed ^ seed >> 16) * 0x45d9f3bu;
+        seed = (seed ^ seed >> 16) * 0x45d9f3bu;
+        return Kind((seed ^ seed >> 16) % uint32_t(Count));
     }
 
     static std::optional<Kind> parse(std::string_view name) {

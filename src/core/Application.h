@@ -134,11 +134,6 @@ public:
     void setUpscaling(int dlss, int fsr);
     // 0 off, 1 one bounce, 2 full: two bounces and twice the rays. Either needs shadows on.
     void setBouncedLight(int level);
-    // Starts with `start`: the saved choices, changed by any command-line options. Later
-    // choices are added to `saved` and written to savedTo; an empty path saves nothing.
-    void useGraphics(const PauseMenu::Graphics& start, const PauseMenu::Graphics& saved, std::filesystem::path savedTo);
-    PauseMenu::Graphics chosenGraphics() const;
-    const PauseMenu::Graphics& savedGraphics() const { return savedGraphics_; }
     // The GI pipeline variants only do anything in the ray-traced tree
     // shadow mode (basic.frag gates on both), so don't pay for them elsewhere.
     bool giPipelineActive() const { return bouncedLight_ > 0 && shadowsEnabled_; }
@@ -183,7 +178,14 @@ private:
     };
 
     void initialize(bool animateTracks, bool weaponPreview, uint32_t terrainAttempts);
-    bool selectTerrain(GameSetup& setup);  // the start menu; false to quit
+    // The menus before a game. Each is false if the player went back or closed the window.
+    bool showMenus(GameSetup& setup);
+    bool mainMenu();
+    bool selectTerrain(GameSetup& setup);
+    bool newGameChosen_ = false;
+    void useGraphics();   // starts with what the session says to
+    void carryOver();     // leaves the session what the next Application needs
+    PauseMenu::Graphics chosenGraphics() const;
     // Player/opponent spawn pair for an accepted playability result: tries
     // TerrainPlayability::randomSpawnPair first (seeded from worldSeed_) so
     // spawns vary between matches instead of always landing at the same
@@ -207,7 +209,7 @@ private:
 
     GLFWwindow* window_ = nullptr;
     GameSession& session_;
-    const Weather& weather() const { return Weather::of(session_.setup.weather); }
+    const Weather& weather() const { return Weather::of(session_.setup.sky()); }
     bool makingMap_ = false;  // a failure now is this seed's
     uint32_t worldSeed_ = 0;
     std::string referenceView_;
@@ -408,7 +410,8 @@ private:
     // Vibration, by whose tank it is. Only felt() when that player has a controller to hand.
     std::array<Rumble, 2> rumble_;
     Rumble* felt(CombatantId id);
-    void updateVibration(float deltaTime);
+    void updateVibration();
+    double lastVibration_ = 0.0;
     InputDevice inputDevice_ = InputDevice::Keyboard;  // names the buttons in hints
     std::unique_ptr<AudioEngine> audio_;
     Camera camera_;
@@ -889,7 +892,7 @@ private:
     // once matchState_.isGameOver(), via the N key in mainLoop.
     void restartMatch();
     // Ends this game for another on a new map, by way of the start menu to change settings.
-    void playAnother(bool changeSettings);
+    void playAnother(GameSetup::Menu menu);
     // Player call site is fireProjectile(*tank_, CombatantId::Player);
     // opponent AI calls fireProjectile(*opponentTank_, CombatantId::Opponent).
     // With somewhere to land, it is the mortar that fires.

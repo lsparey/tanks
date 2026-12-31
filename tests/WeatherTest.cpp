@@ -1,6 +1,8 @@
 #include "scene/Weather.h"
 
 #include <algorithm>
+#include <array>
+#include <cstdint>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -22,6 +24,9 @@ int main() {
         require(haze < 0.75f, "Haze leaves the far side of the map in sight");
         require(w.skyHorizon.w >= 0.0f && w.skyHorizon.w <= 1.0f, "Cloud covers a share of the sky");
     }
+    std::array<int, Weather::Count> drawn{};
+    for (uint32_t seed = 0; seed < 5000; ++seed) ++drawn.at(Weather::bySeed(seed));
+    require(*std::min_element(drawn.begin(), drawn.end()) > 850, "Random weather draws each about as often");
     require(!Weather::parse("snow"), "Unknown weather is refused");
     require(Weather::of(Weather::Clear).rain == 0.0f && Weather::of(Weather::Rain).rain > 0.0f, "It rains only when it should");
 }

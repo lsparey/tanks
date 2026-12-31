@@ -417,10 +417,20 @@ void Application::initialize(bool animateTracks, bool weaponPreview, uint32_t te
     }
     if (session_.backdrop && swapchain_->canCopyTo())
         backdrop_ = std::make_unique<Backdrop>(*context_, *commands_, gameFile("/assets/screens/splash.jpg"));
-    if (session_.setup.showMenu) {
+    const bool menus = session_.setup.menu != GameSetup::Menu::None;
+    if (menus) {
+        useGraphics();  // the menus show and change them
         if (backdrop_ && !std::exchange(session_.splashShown, true)) showSplash();
-        if (!selectTerrain(session_.setup)) return;
-        session_.setup.showMenu = false;
+        const bool play = showMenus(session_.setup);
+        carryOver();
+        if (!play) return;
+        session_.setup.menu = GameSetup::Menu::None;
+        if (dlssDownload_ && dlssDownload_->stage() == DlssFiles::Download::Stage::Done) {
+            // It takes a Vulkan started anew, so a new Application plays what was chosen.
+            updateDlssOffer();
+            session_.playOn = true;
+            return;
+        }
         // Time spent choosing settings is not loading time.
         loadingStart_ = std::chrono::steady_clock::now();
     }
@@ -1098,6 +1108,7 @@ void Application::initialize(bool animateTracks, bool weaponPreview, uint32_t te
         vkDeviceWaitIdle(context_->device());
         backdrop_.reset();
     }
+    if (!menus) useGraphics();
     input_ = std::make_unique<InputManager>(window_);
     lastFrameTime_ = glfwGetTime();
     std::cout << "Loading complete: " << std::chrono::duration<double, std::milli>(
@@ -1943,8 +1954,8 @@ void Application::mainLoop() {
         // stay on their map (see restartMatch).
         const bool againKey = glfwGetKey(window_, GLFW_KEY_N) == GLFW_PRESS, changeKey = glfwGetKey(window_, GLFW_KEY_M) == GLFW_PRESS;
         if (!pauseMenuOpen_ && matchEnabled_ && hasOpponent_ && matchState_.isGameOver()) {
-            if ((againKey && !prevAgainKeyDown_) || gamepad_.pressed(Gamepad::A)) playAnother(false);
-            else if ((changeKey && !prevChangeKeyDown_) || gamepad_.pressed(Gamepad::X)) playAnother(true);
+            if ((againKey && !prevAgainKeyDown_) || gamepad_.pressed(Gamepad::A)) playAnother(GameSetup::Menu::None);
+            else if ((changeKey && !prevChangeKeyDown_) || gamepad_.pressed(Gamepad::X)) playAnother(GameSetup::Menu::Setup);
         }
         prevAgainKeyDown_ = againKey;
         prevChangeKeyDown_ = changeKey;
@@ -1967,7 +1978,7 @@ void Application::mainLoop() {
         audio_->setRain(weather().rain);
         engineSound(AudioEngine::kPlayer, tank_.get(), CombatantId::Player);
         engineSound(AudioEngine::kOpponent, matchEnabled_ && hasOpponent_ ? opponentTank_.get() : nullptr, CombatantId::Opponent);
-        updateVibration(deltaTime);
+        updateVibration();
 
         // The other tank: the computer's, or resting until its player's turn.
         if (hasOpponent_) {
@@ -2171,7 +2182,10 @@ Rumble* Application::felt(CombatantId id) {
     return id == viewer() && inputDevice_ != InputDevice::Keyboard ? &rumble_[static_cast<size_t>(id)] : nullptr;
 }
 
-void Application::updateVibration(float deltaTime) {
+void Application::updateVibration() {
+    // By the clock, since a shake must die away while the game is paused too.
+    const double now = glfwGetTime();
+    const float deltaTime = static_cast<float>(now - std::exchange(lastVibration_, now));
     std::array<Rumble::Motors, GamepadPicker::kSlots> wanted{};
     const auto& owned = gamepadDevice_.owned();
     const bool each = twoPlayer_ && owned[0] >= 0 && owned[1] >= 0;
@@ -2360,6 +2374,7 @@ void Application::updatePauseMenu() {
 void Application::activatePauseMenuItem(int item) {
     auto open = [&](PauseMenu::Page page) { pauseMenu_.page = page; pauseMenu_.focus = 0; pauseMenu_.hovered = -1; };
     switch (item) {
+        case PauseMenu::ItemOptions: open(PauseMenu::Page::Options); return;
         case PauseMenu::ItemControls: open(PauseMenu::Page::Controls); return;
         case PauseMenu::ItemGraphics: open(PauseMenu::Page::Graphics); return;
         case PauseMenu::ItemSound: open(PauseMenu::Page::Sound); return;
@@ -2369,9 +2384,17 @@ void Application::activatePauseMenuItem(int item) {
             // Working on the game, there is only its own to show.
             showTextFile(gameFile(isPackagedGame() ? "/LICENCES.txt" : "/LICENSE.md"));
             return;
-        case PauseMenu::ItemNewGame: playAnother(true); return;
+        case PauseMenu::ItemNewGame: newGameChosen_ = true; return;
+        case PauseMenu::ItemMainMenu: playAnother(GameSetup::Menu::Main); return;
         case PauseMenu::ItemQuit: glfwSetWindowShouldClose(window_, GLFW_TRUE); return;
-        case PauseMenu::ItemBack: open(pauseMenu_.page == PauseMenu::Page::Dlss ? PauseMenu::Page::Graphics : PauseMenu::Page::Root); return;
+        case PauseMenu::ItemBack: {
+            const auto [page, from] = PauseMenu::parentOf(pauseMenu_.page);
+            open(page);
+            const VkExtent2D extent = swapchain_->extent();
+            const auto buttons = PauseMenu::layout({extent.width, extent.height}, pauseMenu_);
+            for (size_t i = 0; i < buttons.size(); ++i) if (buttons[i].item == from) pauseMenu_.focus = int(i);
+            return;
+        }
         case PauseMenu::ItemDlssText: pauseMenu_.dlss.sheet = (pauseMenu_.dlss.sheet + 1) % PauseMenu::sheets(pauseMenu_.dlss); return;
         case PauseMenu::ItemDlssAccept: dlssDownload_->accept(); pauseMenu_.focus = 0; return;
         case PauseMenu::ItemDlssFile: showTextFile(dlssDownload_->licenceFile()); return;
@@ -2434,9 +2457,10 @@ void Application::activatePauseMenuItem(int item) {
     saveGraphics();
 }
 
-void Application::useGraphics(const PauseMenu::Graphics& start, const PauseMenu::Graphics& saved, std::filesystem::path savedTo) {
-    savedGraphics_ = saved;
-    settingsFile_ = std::move(savedTo);
+void Application::useGraphics() {
+    const PauseMenu::Graphics& start = session_.graphics;
+    savedGraphics_ = session_.savedGraphics;
+    settingsFile_ = session_.settingsFile;
     applyGraphics(start);
     volumes_ = start;
     useVolumes();
@@ -2444,7 +2468,7 @@ void Application::useGraphics(const PauseMenu::Graphics& start, const PauseMenu:
         audio_->setEnabled(true);
         soundEnabled_ = audio_->enabled();
     }
-    rememberDisplay();  // it can be switched from the start menu, before this
+    rememberDisplay();  // it can be switched while loading, before this
 }
 
 // All but the display and the sound.
@@ -4052,16 +4076,22 @@ void Application::updateHandOver(float deltaTime) {
     if (matchState_.combatant(other()).resupply) heldGroundAge_ = 0.0f;
 }
 
-void Application::playAnother(bool changeSettings) {
+void Application::playAnother(GameSetup::Menu menu) {
     GameSetup& next = session_.setup;
-    next.showMenu = changeSettings;
+    next.menu = menu;
     next.seed = std::random_device{}();
     // Two players take it in turns to go first.
     if (matchState_.isGameOver()) next.firstMover = firstMover_ == CombatantId::Player ? CombatantId::Opponent : CombatantId::Player;
+    carryOver();
+    session_.playOn = true;
+}
+
+void Application::carryOver() {
     session_.windowedPlace = windowedPlace_;
     session_.inputDevice = inputDevice_;
     session_.controllers = gamepadDevice_.owned();
-    session_.playOn = true;
+    session_.graphics = chosenGraphics();
+    session_.savedGraphics = savedGraphics_;
 }
 
 void Application::restartMatch() {

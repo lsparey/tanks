@@ -76,16 +76,29 @@ constexpr ControlLine kPlayStationControls[] = {
     {"OPTIONS", "PAUSE MENU", false},
 };
 
-struct RootOption { const char* title; const char* description; };
-constexpr RootOption kRootOptions[] = {
-    {"CONTROLS", "WHAT EACH KEY OR BUTTON DOES"},
-    {"GRAPHICS", "DISPLAY, SHADOWS, DETAIL AND REFLECTIONS"},
-    {"SOUND AND VIBRATION", "HOW LOUD, AND HOW HARD THE CONTROLLER SHAKES"},
-    {"HELP", "HOW TO PLAY AND WHAT THE CRATES HOLD"},
-    {"CREDITS", "WHO MADE IT, AND LICENCES"},
-    {"NEW GAME", "CHANGE THE LEVEL, PLAYERS OR MAP"},
-    {"QUIT", "EXIT TO DESKTOP"},
+struct Option { int item; const char* title; const char* description; };
+constexpr Option kRootOptions[] = {
+    {ItemNewGame, "NEW GAME", "CHOOSE THE LEVEL, PLAYERS AND WEATHER"},
+    {ItemOptions, "OPTIONS", "GRAPHICS, SOUND, VIBRATION AND CONTROLS"},
+    {ItemHelp, "HELP", "HOW TO PLAY AND WHAT THE CRATES HOLD"},
+    {ItemCredits, "CREDITS", "WHO MADE IT, AND LICENCES"},
+    {ItemMainMenu, "BACK TO MAIN MENU", "LEAVE THIS GAME"},
+    {ItemQuit, "QUIT", "EXIT TO DESKTOP"},
 };
+constexpr Option kOptions[] = {
+    {ItemGraphics, "GRAPHICS", "DISPLAY, SHADOWS, DETAIL AND REFLECTIONS"},
+    {ItemSound, "SOUND AND VIBRATION", "HOW LOUD, AND HOW HARD THE CONTROLLER SHAKES"},
+    {ItemControls, "CONTROLS", "WHAT EACH KEY OR BUTTON DOES"},
+};
+// What the Root and Options pages lead to. A new game is started from the main menu, and a
+// game goes back there.
+std::vector<Option> optionsOn(const State& s) {
+    if (s.page == Page::Options) return {std::begin(kOptions), std::end(kOptions)};
+    std::vector<Option> options;
+    for (const Option& option : kRootOptions)
+        if (option.item != (s.mainMenu ? ItemMainMenu : ItemNewGame)) options.push_back(option);
+    return options;
+}
 
 const char* graphicsLabel(GraphicsRow row) {
     switch (row) {
@@ -221,8 +234,10 @@ Frame frame(glm::vec2 canvas, const State& s) {
     Frame f;
     float contentH = 0;
     const std::vector<GraphicsRow> rows = graphicsRows(s.graphics, s.dlss);
+    const std::vector<Option> options = optionsOn(s);
     switch (s.page) {
-        case Page::Root: contentH = std::size(kRootOptions) * (kButtonH + kButtonGap) - kButtonGap; break;
+        case Page::Root: contentH = options.size() * (kButtonH + kButtonGap) - kButtonGap; break;
+        case Page::Options: contentH = (options.size() + 1) * (kButtonH + kButtonGap) - kButtonGap; break;
         case Page::Controls: contentH = visibleControlCount(s) * kLineH + kButtonGap + kButtonH; break;
         case Page::Graphics: contentH = rows.size() * (kRowH + kRowGap) - kRowGap + kButtonGap + kButtonH; break;
         case Page::Sound: contentH = int(SoundRow::Count) * (kRowH + kRowGap) - kRowGap + kButtonGap + kButtonH; break;
@@ -233,14 +248,17 @@ Frame frame(glm::vec2 canvas, const State& s) {
         case Page::Dlss: contentH = s.dlss.stage == DlssOffer::Stage::Licence ? kSheetH + 2 * kButtonH + kButtonGap : 90 + 2 * kButtonH + kButtonGap; break;
     }
     float panelH = kTitleH + contentH + kPad + kFooterH;
-    f.panel = {canvas.x / 2 - kPanelW / 2, (canvas.y - panelH) * .4f, kPanelW, panelH};
+    // The main menu keeps to the left, clear of the tank in the picture behind it.
+    const float middle = (canvas.x - kPanelW) / 2;
+    f.panel = {s.mainMenu ? std::min(middle, 72.0f) : middle, (canvas.y - panelH) * .4f, kPanelW, panelH};
     f.contentY = f.panel.y + kTitleH;
     float bx = f.panel.x + kPad, bw = kPanelW - kPad * 2;
     auto back = [&](float y) { f.buttons.push_back({{bx, y, bw, kButtonH}, ItemBack}); };
     switch (s.page) {
-        case Page::Root:
-            for (size_t i = 0; i < std::size(kRootOptions); ++i)
-                f.buttons.push_back({{bx, f.contentY + i * (kButtonH + kButtonGap), bw, kButtonH}, ItemControls + int(i)});
+        case Page::Root: case Page::Options:
+            for (size_t i = 0; i < options.size(); ++i)
+                f.buttons.push_back({{bx, f.contentY + i * (kButtonH + kButtonGap), bw, kButtonH}, options[i].item});
+            if (s.page == Page::Options) back(f.contentY + options.size() * (kButtonH + kButtonGap));
             break;
         case Page::Controls:
             back(f.contentY + visibleControlCount(s) * kLineH + kButtonGap);
@@ -286,6 +304,7 @@ Frame frame(glm::vec2 canvas, const State& s) {
 const char* pageTitle(Page page) {
     switch (page) {
         case Page::Root: return "PAUSED";
+        case Page::Options: return "OPTIONS";
         case Page::Controls: return "CONTROLS";
         case Page::Graphics: return "GRAPHICS";
         case Page::Sound: return "SOUND AND VIBRATION";
@@ -369,6 +388,20 @@ std::span<const ControlLine> controlLines(InputDevice device) {
     return kControls;
 }
 
+Parent parentOf(Page page) {
+    switch (page) {
+        case Page::Options: return {Page::Root, ItemOptions};
+        case Page::Controls: return {Page::Options, ItemControls};
+        case Page::Graphics: return {Page::Options, ItemGraphics};
+        case Page::Sound: return {Page::Options, ItemSound};
+        case Page::Help: return {Page::Root, ItemHelp};
+        case Page::Credits: return {Page::Root, ItemCredits};
+        case Page::Dlss: return {Page::Graphics, ItemGraphicsRow + int(GraphicsRow::Dlss)};
+        case Page::Root: break;
+    }
+    return {Page::Root, ItemQuit};
+}
+
 std::vector<Button> layout(glm::vec2 viewportPixels, const State& s) {
     if (viewportPixels.x <= 0 || viewportPixels.y <= 0) return {};
     return frame(viewportPixels / canvasScale(viewportPixels), s).buttons;
@@ -379,9 +412,10 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
     HudCanvas c(hud, viewportPixels);
     const ButtonNames& names = buttonNames(s.device);
     Frame f = frame(c.size, s);
-    c.rect(0, 0, c.size.x, c.size.y, panel, .55f);
+    c.rect(0, 0, c.size.x, c.size.y, panel, s.mainMenu ? .25f : .55f);
     c.rect(f.panel.x, f.panel.y, f.panel.w, f.panel.h, panel, .95f);
-    c.text(pageTitle(s.page), f.panel.x + kPad, f.panel.y + 22, heading, white);
+    const bool mainRoot = s.mainMenu && s.page == Page::Root;
+    c.text(mainRoot ? "TANKS" : pageTitle(s.page), f.panel.x + kPad, f.panel.y + 22, heading, white);
     for (size_t i = 0; i < f.buttons.size(); ++i) {
         const Rect& r = f.buttons[i].rect;
         c.button(r.x, r.y, r.w, r.h, int(i) == s.focus, int(i) == s.hovered);
@@ -389,14 +423,16 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
 
     float x = f.panel.x + kPad, y = f.contentY;
     switch (s.page) {
-        case Page::Root:
-            for (size_t i = 0; i < std::size(kRootOptions); ++i) {
+        case Page::Root: case Page::Options: {
+            const std::vector<Option> options = optionsOn(s);
+            for (size_t i = 0; i < options.size(); ++i) {
                 const Rect& r = f.buttons[i].rect;
                 bool active = int(i) == s.focus;
-                c.text(kRootOptions[i].title, r.x + 18, r.y + 10, body, active ? accent : white);
-                c.text(kRootOptions[i].description, r.x + 18, r.y + 29, small, grey);
+                c.text(options[i].title, r.x + 18, r.y + 10, body, active ? accent : white);
+                c.text(options[i].description, r.x + 18, r.y + 29, small, grey);
             }
             break;
+        }
         case Page::Controls:
             for (const auto& line : controlLines(s.device)) {
                 if (s.matchActive && line.freeCameraOnly) continue;
@@ -489,7 +525,7 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
                         const size_t line = size_t(sheet * kSheetLines + i);
                         if (line < offer.lines.size()) c.text(offer.lines[line], x + 12, y + i * kSheetLineH, small, white);
                     }
-                    c.centered("PAGE " + std::to_string(sheet + 1) + " OF " + std::to_string(sheets(offer)), c.size.x / 2, y + kSheetLines * kSheetLineH + 2, small, accent);
+                    c.centered("PAGE " + std::to_string(sheet + 1) + " OF " + std::to_string(sheets(offer)), f.panel.x + kPanelW / 2, y + kSheetLines * kSheetLineH + 2, small, accent);
                     label(ItemDlssAccept, "ACCEPT THE LICENCE AND DOWNLOAD");
                     label(ItemDlssFile, "OPEN IT AS A FILE");
                     break;
@@ -524,7 +560,7 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
     }
     const Rect& back = f.buttons.back().rect;
     if (s.page != Page::Root) c.centered("BACK", back.x + back.w / 2, back.y + 18, body, white);
-    const std::string hint = std::string(names.back) + (s.page == Page::Root ? "  RESUME      " : "  BACK      ") +
+    const std::string hint = (mainRoot ? std::string() : std::string(names.back) + (s.page == Page::Root ? "  RESUME      " : "  BACK      ")) +
                              names.move + "  MOVE      " + (s.page == Page::Sound ? "LEFT / RIGHT  CHANGE      "
                               : s.page == Page::Dlss && s.dlss.stage == DlssOffer::Stage::Licence ? "LEFT / RIGHT  TURN PAGE      " : "") + names.select + "  SELECT";
     c.text(hint, f.panel.x + kPad, f.panel.y + f.panel.h - kFooterH + 8, small, grey);
