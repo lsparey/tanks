@@ -133,3 +133,9 @@ NVIDIA DLSS, for players with an RTX card who choose to download it. The picture
 A main menu, weather that changes from map to map, and a controller that shakes when you fire or are hit. The picture is an evening it picked by itself.
 
 ![v0.1.9](history/v0.1.9.jpg)
+
+## v0.1.10: 31 December
+
+Menus that hide the cursor when you play with a controller, and screenshots that no longer replace older ones. The picture is a misty lake.
+
+![v0.1.10](history/v0.1.10.jpg)
