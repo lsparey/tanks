@@ -51,6 +51,7 @@
 #include "../scene/DebrisParticle.h"
 #include "../scene/DynamicLight.h"
 #include "../scene/GamepadDevice.h"
+#include "../scene/InputMode.h"
 #include "../scene/InputManager.h"
 #include "../scene/KeyRamp.h"
 #include "../scene/MatchState.h"
@@ -350,7 +351,7 @@ private:
     void letRest(Tank& tank, float deltaTime);
     std::string nameOf(CombatantId id) const;
     std::optional<ScreenshotRequest> screenshotRequest_;
-    int screenshotCounter_ = 0;  // suffixes F12-triggered screenshot filenames
+    int screenshotCounter_ = 0;  // the last F12 screenshot's number
     glm::mat4 prevViewProj_{1.0f};
     glm::vec3 prevCameraPos_{0.0f};
     bool firstFrame_ = true;
@@ -412,7 +413,14 @@ private:
     Rumble* felt(CombatantId id);
     void updateVibration();
     double lastVibration_ = 0.0;
-    InputDevice inputDevice_ = InputDevice::Keyboard;  // names the buttons in hints
+    InputMode inputMode_;
+    InputDevice inputDevice_ = InputDevice::Keyboard;  // as inputMode_ says; names the buttons in hints
+    std::array<bool, 512> keysHeld_{};  // by GLFW's numbers, as of the last updateGamepad
+    std::array<bool, 8> mouseHeld_{};
+    glm::ivec2 cursorWindow_{0};    // the window's size then
+    bool cursorCaptured_ = false;   // playing, rather than in a menu
+    void updateCursor();
+    bool cursorPoints_ = false;     // at whatever is under it in a menu
     std::unique_ptr<AudioEngine> audio_;
     Camera camera_;
 

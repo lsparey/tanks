@@ -296,6 +296,7 @@ Application::Application(GameSession& session, std::optional<ScreenshotRequest> 
     startFullScreen_ = fullScreen;
     windowedPlace_ = session.windowedPlace;
     inputDevice_ = session.inputDevice;
+    inputMode_ = InputMode(inputDevice_ != InputDevice::Keyboard);
     gamepadDevice_.setOwned(session.controllers);
     try {
         initialize(animateTracks, weaponPreview, terrainAttempts);
@@ -1110,6 +1111,8 @@ void Application::initialize(bool animateTracks, bool weaponPreview, uint32_t te
     }
     if (!menus) useGraphics();
     input_ = std::make_unique<InputManager>(window_);
+    cursorCaptured_ = true;
+    updateCursor();
     lastFrameTime_ = glfwGetTime();
     std::cout << "Loading complete: " << std::chrono::duration<double, std::milli>(
         std::chrono::steady_clock::now() - loadingStart_).count() << " ms\n";
@@ -1454,7 +1457,8 @@ void Application::cleanup() noexcept {
 void Application::initWindow() {
     if (!session_.window) openWindow();
     window_ = session_.window;
-    glfwSetInputMode(window_, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+    cursorCaptured_ = false;
+    updateCursor();
     glfwSetWindowUserPointer(window_, this);
     glfwSetFramebufferSizeCallback(window_, framebufferResizeCallback);
     glfwSetKeyCallback(window_, keyCallback);
@@ -2164,14 +2168,44 @@ void Application::updateGamepad(float deltaTime) {
     const bool passedOn = gamepadDevice_.passedOn();
     if (passedOn) gamepad_.expectHeld();
     gamepad_.update(raw, deltaTime);
-    if (gamepad_.inUse() || passedOn) {
-        inputDevice_ = gamepadDevice_.isPlayStation() ? InputDevice::PlayStation : InputDevice::Xbox;
-        return;
+
+    InputMode::Seen seen;
+    seen.now = glfwGetTime();
+    seen.passedOn = passedOn;
+    for (int button = 0; button <= GLFW_MOUSE_BUTTON_LAST; ++button) {
+        const bool down = glfwGetMouseButton(window_, button) == GLFW_PRESS;
+        seen.key |= down && !mouseHeld_[static_cast<size_t>(button)];
+        mouseHeld_[static_cast<size_t>(button)] = down;
     }
-    bool typing = glfwGetMouseButton(window_, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
-    for (int key = GLFW_KEY_SPACE; key <= GLFW_KEY_LAST && !typing; ++key)
-        typing = glfwGetKey(window_, key) == GLFW_PRESS;
-    if (typing || gamepad_.disconnected()) inputDevice_ = InputDevice::Keyboard;
+    for (int key = GLFW_KEY_SPACE; key <= GLFW_KEY_LAST; ++key) {
+        const bool down = glfwGetKey(window_, key) == GLFW_PRESS;
+        seen.key |= down && !keysHeld_[static_cast<size_t>(key)];
+        keysHeld_[static_cast<size_t>(key)] = down;
+    }
+    glm::ivec2 size(0);
+    glfwGetWindowSize(window_, &size.x, &size.y);
+    if (size != std::exchange(cursorWindow_, size)) inputMode_.cursorJumps(seen.now);
+    // Driving, the mouse does nothing, so a knock to it says nothing either.
+    const bool mouseUsed = !cursorCaptured_ || cameraMode_ == CameraMode::Free || cameraMode_ == CameraMode::Mortar;
+    if (mouseUsed && glfwGetWindowAttrib(window_, GLFW_FOCUSED)) {
+        double x, y;
+        glfwGetCursorPos(window_, &x, &y);
+        seen.cursor = glm::vec2(static_cast<float>(x), static_cast<float>(y));
+    }
+    inputMode_.update(gamepad_, seen);
+    inputDevice_ = !inputMode_.controller() ? InputDevice::Keyboard
+                 : gamepadDevice_.isPlayStation() ? InputDevice::PlayStation : InputDevice::Xbox;
+    // The click that brings the cursor back only does that: until then nobody could see where it was.
+    if (inputMode_.controller() || inputMode_.switched()) cursorPoints_ = false;
+    else if (std::find(mouseHeld_.begin(), mouseHeld_.end(), true) == mouseHeld_.end()) cursorPoints_ = true;
+    updateCursor();
+}
+
+void Application::updateCursor() {
+    const int wanted = cursorCaptured_ ? GLFW_CURSOR_DISABLED : inputMode_.controller() ? GLFW_CURSOR_HIDDEN : GLFW_CURSOR_NORMAL;
+    if (glfwGetInputMode(window_, GLFW_CURSOR) == wanted) return;
+    glfwSetInputMode(window_, GLFW_CURSOR, wanted);
+    inputMode_.cursorJumps(glfwGetTime());
 }
 
 Rumble* Application::felt(CombatantId id) {
@@ -2270,12 +2304,14 @@ void Application::openPauseMenu() {
     pauseMenu_.page = PauseMenu::Page::Root;
     pauseMenu_.focus = 0;
     pauseMenu_.hovered = -1;
-    glfwSetInputMode(window_, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+    cursorCaptured_ = false;
+    updateCursor();
 }
 
 void Application::closePauseMenu() {
     pauseMenuOpen_ = false;
-    glfwSetInputMode(window_, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+    cursorCaptured_ = true;
+    updateCursor();
     // The cursor jumps when re-captured; don't let that read as mouse look.
     input_->resetMouse();
 }
@@ -2334,7 +2370,8 @@ void Application::updatePauseMenu() {
     if (windowW > 0 && windowH > 0) cursor *= viewport / glm::vec2{float(windowW), float(windowH)};
     cursor /= HudStyle::canvasScale(viewport);
     pauseMenu_.hovered = -1;
-    for (size_t i = 0; i < buttons.size(); ++i) if (buttons[i].rect.contains(cursor)) pauseMenu_.hovered = int(i);
+    if (cursorPoints_)
+        for (size_t i = 0; i < buttons.size(); ++i) if (buttons[i].rect.contains(cursor)) pauseMenu_.hovered = int(i);
 
     bool up = glfwGetKey(window_, GLFW_KEY_UP) == GLFW_PRESS, down = glfwGetKey(window_, GLFW_KEY_DOWN) == GLFW_PRESS;
     bool enter = !altHeld() && (glfwGetKey(window_, GLFW_KEY_ENTER) == GLFW_PRESS || glfwGetKey(window_, GLFW_KEY_KP_ENTER) == GLFW_PRESS);
@@ -4458,10 +4495,12 @@ std::vector<AccelerationStructure::Instance> Application::gatherRayTracingInstan
 }
 
 std::string Application::nextScreenshotPath() {
-    ++screenshotCounter_;
+    // After any from earlier runs, which are the player's to keep.
+    const std::string folder = gameFile("/screenshots");
+    screenshotCounter_ = std::max(screenshotCounter_, highestNumbered(folder, "screenshot_", ".png")) + 1;
     char suffix[16];
     std::snprintf(suffix, sizeof(suffix), "%04d", screenshotCounter_);
-    return gameFile("/screenshots/screenshot_" + std::string(suffix) + ".png");
+    return folder + "/screenshot_" + suffix + ".png";
 }
 
 void Application::recreateSwapchainDependentResources() {

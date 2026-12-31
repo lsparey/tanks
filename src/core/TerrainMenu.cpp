@@ -147,7 +147,8 @@ bool Application::selectTerrain(GameSetup& setup) {
         float x = (float(mx) - (windowWidth - width * scale) * .5f) / scale;
         float y = (float(my) - (windowHeight - height * scale) * .5f) / scale;
         int hovered = -1;
-        for (int i = 0; i < kControlCount; ++i) if (controls[i].contains(x, y)) hovered = i;
+        if (cursorPoints_)
+            for (int i = 0; i < kControlCount; ++i) if (controls[i].contains(x, y)) hovered = i;
         bool mouseDown = glfwGetMouseButton(window_, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
         int activated = -1;
         if (mouseDown && !mouseWasDown && hovered >= 0) {

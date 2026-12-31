@@ -1,5 +1,7 @@
 #include "GameFiles.h"
 
+#include <algorithm>
+#include <charconv>
 #include <filesystem>
 #include <system_error>
 
@@ -40,4 +42,20 @@ bool isPackagedGame() {
 std::string gameFile(const std::string& path) {
     static const std::string root = isPackagedGame() ? packageRoot() : ASSET_ROOT;
     return root + path;
+}
+
+int highestNumbered(const std::filesystem::path& folder, std::string_view start, std::string_view end) {
+    int highest = 0;
+    std::error_code error;
+    std::filesystem::directory_iterator file(folder, error);
+    for (; !error && file != std::filesystem::directory_iterator(); file.increment(error)) {
+        const auto wide = file->path().filename().u8string();  // string() may throw on Windows
+        const std::string name(wide.begin(), wide.end());
+        if (name.size() <= start.size() + end.size() || !name.starts_with(start) || !name.ends_with(end)) continue;
+        const char* const last = name.data() + name.size() - end.size();
+        int number = 0;
+        const auto read = std::from_chars(name.data() + start.size(), last, number);
+        if (read.ec == std::errc{} && read.ptr == last) highest = std::max(highest, number);
+    }
+    return highest;
 }

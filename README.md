@@ -346,7 +346,7 @@ settings, so results stay comparable.
 | `F3` | Toggle HUD diagnostics, performance summary in the window title, and detailed terminal reports |
 | `F4` | Reset performance samples for a new measurement |
 | `Alt`+`Enter` | Switch between full screen and a window |
-| `F12` | Save a PNG under `screenshots/` |
+| `F12` | Save a PNG under `screenshots/`, numbered after those already there |
 | `1` | Aim a mortar, if you hold one, or go back to the gun. The mouse, or `Q` / `E` and `R` / `F`, then moves where it lands |
 | `2` / `3` / `4` | Use More Damage / Bigger Blast / an Extra Shell for the next shot, or not. Any mix works together |
 | Hold `G` | End the turn (match). Without having fired or been seen, that holds ground |
@@ -385,7 +385,9 @@ The turret, gun and mortar aiming keys start slowly and reach full speed after a
 second, so tap them to aim finely and hold them for large changes. `src/scene/KeyRamp.h`
 holds the timings.
 
-The mouse cursor is captured while the application is running. In free-camera
+The game follows whichever you used last, the controller or the keyboard and mouse: hints name
+its buttons, and the menus show a cursor only for the mouse. A click that brings the cursor back
+does nothing else. While playing, the cursor is captured. In free-camera
 mode, `Space` both raises the camera and fires because firing remains active.
 
 ## Matches

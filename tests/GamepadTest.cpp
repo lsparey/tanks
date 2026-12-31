@@ -1,6 +1,7 @@
 #include "scene/ControllerMotors.h"
 #include "scene/Gamepad.h"
 #include "scene/GamepadPicker.h"
+#include "scene/InputMode.h"
 #include "scene/KeyRamp.h"
 #include "scene/Steering.h"
 
@@ -264,5 +265,71 @@ int main() {
         slots[5] = {};
         numbers.update(slots, state);
         require(numbers.of(5) == -1 && numbers.of(7) == 0, "Unplugged, the other keeps its own");
+    }
+
+    // Controller or keyboard and mouse: whichever did something new last.
+    {
+        InputMode mode;
+        Gamepad used;
+        Gamepad::Raw now;
+        now.connected = true;
+        double time = 0;
+        glm::vec2 cursor(100);
+        auto step = [&](bool key = false, bool mouse = true, bool passedOn = false) {
+            time += kFrame;
+            used.update(now, kFrame);
+            InputMode::Seen seen;
+            seen.now = time;
+            seen.key = key;
+            if (mouse) seen.cursor = cursor;
+            seen.passedOn = passedOn;
+            mode.update(used, seen);
+            return mode.controller();
+        };
+        require(!step() && !mode.switched(), "It starts with the keyboard");
+        now.buttons[Gamepad::A] = true;
+        require(step() && mode.switched(), "A button takes the controller");
+        require(step() && !mode.switched(), "Which is news once");
+        require(!step(true) && mode.switched(), "A key takes the keyboard back");
+        require(!step(), "A button still held is not pressed again");
+        now.buttons[Gamepad::A] = false;
+        require(!step(), "Nor is letting it go");
+
+        now.axes[0] = 1;
+        require(step(), "A stick takes the controller");
+        cursor.x += 20;
+        require(!step(), "The mouse takes it back while the stick is held");
+        require(!step(), "And keeps it");
+        now.axes[0] = 0;
+        require(!step(), "Letting the stick go is not using it");
+        now.axes[0] = -1;
+        require(step(), "Pushing it again is");
+        now.axes[0] = 0;
+
+        cursor.x += 3;
+        require(step(), "A knock to the mouse is ignored");
+        for (int i = 0; i < 120; ++i) { cursor.x += i % 2 ? 3.0f : -3.0f; require(step(), "However long it trembles"); }
+        for (int i = 0; i < 20 && mode.controller(); ++i) { cursor.x += 1; step(); }
+        require(!mode.controller(), "Moving it slowly is enough");
+
+        now.axes[0] = 0.27f;  // a worn stick
+        require(!step(), "A stick resting off centre is not in use");
+        now.axes[0] = 0;
+        now.buttons[Gamepad::B] = true;
+        step();
+        now.buttons[Gamepad::B] = false;
+        mode.cursorJumps(time);
+        cursor = {700, 20};
+        require(step(), "The cursor being put elsewhere is not the player moving it");
+        for (int i = 0; i < 30; ++i) step();
+        require(mode.controller(), "Nor is it later");
+        cursor.x += 50;
+        require(step(false, false) && step(), "It does not count while the mouse does nothing");
+        cursor.x += 50;
+        require(!step(), "It does again afterwards");
+        require(step(false, true, true), "A controller handed the turn is in use");
+        now.connected = false;
+        require(!step(), "Unplugged, there is the keyboard");
+        require(InputMode(true).controller(), "It can carry on from the last game");
     }
 }
