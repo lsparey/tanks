@@ -121,3 +121,9 @@ And rain.
 An old dry stone wall on each map with room for it, foxgloves, cow parsley and brambles, and tracks that slip.
 
 ![v0.1.7](history/v0.1.7.jpg)
+
+## v0.1.8: 31 December
+
+NVIDIA DLSS, for players with an RTX card who choose to download it. The picture is without it: a river valley on an advanced map.
+
+![v0.1.8](history/v0.1.8.jpg)
