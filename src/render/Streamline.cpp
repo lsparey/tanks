@@ -34,6 +34,7 @@ constexpr const char* kEngineVersion = "1.0";
 
 void* library = nullptr;
 bool started = false;
+bool toStop = false;  // even a start that failed has to be, or the next one is told that all is well
 bool filesGood = false;  // so that they are read through only once
 std::string state = "NVIDIA's files have not been downloaded";
 sl::FeatureRequirements needs;
@@ -167,6 +168,7 @@ void load() {
     preferences.engineVersion = kEngineVersion;
     preferences.projectId = kProject;
     preferences.renderAPI = sl::RenderAPI::eVulkan;
+    toStop = true;
     sl::Result result = init(preferences, sl::kSDKVersion);
     started = result == sl::Result::eOk;
     needs = {};
@@ -183,8 +185,8 @@ void load() {
 }
 
 void unload() {
-    if (started) get<PFun_slShutdown>("slShutdown")();
-    started = false;
+    if (toStop) get<PFun_slShutdown>("slShutdown")();
+    started = toStop = false;
     current = kPlain;
     needs = {};
     if (library) close(library);

@@ -125,8 +125,8 @@ sl::Result slInit(const sl::Preferences& p, uint64_t version) {
     if (p.renderAPI != sl::RenderAPI::eVulkan || !(p.flags & sl::PreferenceFlags::eUseManualHooking)) complain("not started for Vulkan by hand");
     if (p.flags & (sl::PreferenceFlags::eAllowOTA | sl::PreferenceFlags::eLoadDownloadedPlugins)) complain("allowed to fetch things by itself");
     if (p.numFeaturesToLoad != 1 || p.featuresToLoad[0] != sl::kFeatureDLSS || p.numPathsToPlugins != 1) complain("asked for the wrong things");
+    initialised = true;  // as the real one is, even when it fails
     if (fails("init")) return sl::Result::eErrorNoPlugins;
-    initialised = true;
     std::cerr << "[stand-in] started" << std::endl;
     return sl::Result::eOk;
 }

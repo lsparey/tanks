@@ -48,11 +48,14 @@ int main() {
             require(!DlssFiles::installed(folder), "A spoilt file was not noticed");
             require(!DlssFiles::signedByNvidia(library), "A spoilt file still counts as signed");
         }
+        std::string first;
         for (int turn = 0; turn < 3; ++turn) {
             Streamline::load();
             std::cout << "Start " << turn + 1 << ": " << Streamline::status() << '\n';
             require(!Streamline::missing(), "It was not tried");
             require(Streamline::status() != "its library could not be loaded", "The library does not load");
+            if (!turn) first = Streamline::status();
+            require(Streamline::status() == first, "It does not start afresh each time");
             for (const auto& name : Streamline::instanceExtensions()) std::cout << "  wants " << name << '\n';
             Streamline::unload();
             Streamline::tryAgain();  // no card was connected, so it never got to say that it worked
