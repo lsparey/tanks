@@ -460,6 +460,7 @@ void Tank::simulateMovement(
     // See hullCapsule() -- also used by distanceToHull() for shell hit/
     // splash detection, so that can never disagree with this shape.
     HullCapsule capsule = hullCapsule();
+    const glm::vec2 velocityBeforeBump = velocity_;
     CollisionSystem::CapsuleCollisionResult collision =
         CollisionSystem::resolveCapsuleCircleCollisions(
             capsule.position, velocity_, capsule.axis,
@@ -493,6 +494,7 @@ void Tank::simulateMovement(
     }
 
     const bool held = collision.collided || unclamped != glm::vec2(position_.x, position_.z);
+    if (held) bump_ = std::max(bump_, glm::length(velocityBeforeBump - velocity_));
 
     groundNormal = terrain.normalAt(position_.x, position_.z);
     if (groundNormal.y < kMinimumClimbNormalY) {

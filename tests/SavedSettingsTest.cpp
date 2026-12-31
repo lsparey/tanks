@@ -33,6 +33,7 @@ int main() {
         opposite.masterVolume = 70;
         opposite.engineVolume = 0;
         opposite.effectsVolume = 40;
+        opposite.vibration = 30;
 
         // Every row comes back, from either set of defaults.
         for (const Graphics& wanted : {Graphics{}, opposite}) {
@@ -45,7 +46,7 @@ int main() {
                         g.reflections == wanted.reflections && g.antiAliasing == wanted.antiAliasing &&
                         g.glow == wanted.glow && g.dlss == wanted.dlss && g.fsr == wanted.fsr && g.sound == wanted.sound &&
                         g.masterVolume == wanted.masterVolume && g.engineVolume == wanted.engineVolume &&
-                        g.effectsVolume == wanted.effectsVolume, "Every setting survives being saved");
+                        g.effectsVolume == wanted.effectsVolume && g.vibration == wanted.vibration, "Every setting survives being saved");
             }
         }
 

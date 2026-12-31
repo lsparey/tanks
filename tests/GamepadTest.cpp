@@ -1,3 +1,4 @@
+#include "scene/ControllerMotors.h"
 #include "scene/Gamepad.h"
 #include "scene/GamepadPicker.h"
 #include "scene/KeyRamp.h"
@@ -201,5 +202,67 @@ int main() {
         pads[6] = {};
         join.update(pads, {});
         require(join.joined == GamepadPicker::Owned{-1, 1}, "Unplugged, it leaves");
+    }
+
+    // Vibration.
+    {
+        Rumble rumble;
+        require(rumble.update(kFrame) == Rumble::Motors{}, "Nothing happening, it is still");
+        rumble.jolt(Rumble::kShot, 0.3f);
+        const auto first = rumble.update(0.1f), later = rumble.update(0.1f);
+        require(first == Rumble::kShot && later.deep < first.deep && later.deep > 0, "A jolt is strongest at once, then dies away");
+        rumble.update(0.2f);
+        require(rumble.update(kFrame) == Rumble::Motors{}, "And ends");
+        rumble.jolt({0.2f, 0.9f}, 1);
+        rumble.hit(5);
+        rumble.blast(0, 2);
+        const auto many = rumble.update(kFrame);
+        require(many.deep <= 1 && many.sharp <= 1 && many.deep == 1, "Several at once stay within what a motor can do");
+        Rumble quiet;
+        quiet.blast(200, 1);
+        quiet.bump(0.1f);
+        require(quiet.update(kFrame) == Rumble::Motors{}, "A distant blast, and leaning on a tree, are not felt");
+        Rumble slow, fast;
+        slow.bump(1);
+        fast.bump(5);
+        require(slow.update(0).deep > 0 && fast.update(0).deep > slow.update(0).deep, "Hitting something faster is felt more");
+    }
+
+    // Which of Windows's numbers each controller has.
+    {
+        std::array<std::optional<PadNumbers::Buttons>, PadNumbers::kPads> windows{};
+        int asked = 0;
+        auto state = [&](int pad) { ++asked; return windows[static_cast<size_t>(pad)]; };
+        PadNumbers numbers;
+        PadNumbers::Slots slots;
+        numbers.update(slots, state);
+        require(numbers.of(0) == -1 && numbers.of(-1) == -1, "With none there is nothing to shake");
+        windows[2] = 0;
+        slots[5] = 0;
+        numbers.update(slots, state);
+        require(numbers.of(5) == 2, "The only one is the only one");
+        asked = 0;
+        slots[5] = windows[2] = 0x1000;
+        numbers.update(slots, state);
+        require(asked == 0, "And is not asked after every frame");
+        // A second, which Windows numbers before it but GLFW after.
+        windows[0] = 0;
+        slots[7] = 0;
+        slots[5] = windows[2] = 0;
+        numbers.update(slots, state);
+        require(numbers.of(5) == 0 && numbers.of(7) == 2, "Two are first taken in order");
+        slots[5] = 0x1000;
+        numbers.update(slots, state);
+        require(numbers.of(5) == 0, "A button caught between two looks changes nothing");
+        windows[2] = 0x1000;
+        numbers.update(slots, state);
+        require(numbers.of(5) == 2 && numbers.of(7) == 0, "What is pressed shows which is which");
+        windows[0] = slots[7] = 0x2000;
+        numbers.update(slots, state);
+        require(numbers.of(5) == 2 && numbers.of(7) == 0, "And it stays so");
+        windows[2] = {};
+        slots[5] = {};
+        numbers.update(slots, state);
+        require(numbers.of(5) == -1 && numbers.of(7) == 0, "Unplugged, the other keeps its own");
     }
 }

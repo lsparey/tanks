@@ -1967,6 +1967,7 @@ void Application::mainLoop() {
         audio_->setRain(weather().rain);
         engineSound(AudioEngine::kPlayer, tank_.get(), CombatantId::Player);
         engineSound(AudioEngine::kOpponent, matchEnabled_ && hasOpponent_ ? opponentTank_.get() : nullptr, CombatantId::Opponent);
+        updateVibration(deltaTime);
 
         // The other tank: the computer's, or resting until its player's turn.
         if (hasOpponent_) {
@@ -2160,6 +2161,30 @@ void Application::updateGamepad(float deltaTime) {
     for (int key = GLFW_KEY_SPACE; key <= GLFW_KEY_LAST && !typing; ++key)
         typing = glfwGetKey(window_, key) == GLFW_PRESS;
     if (typing || gamepad_.disconnected()) inputDevice_ = InputDevice::Keyboard;
+}
+
+Rumble* Application::felt(CombatantId id) {
+    if (!twoPlayer_ && id != viewer()) return nullptr;  // the computer's
+    const auto& owned = gamepadDevice_.owned();
+    if (twoPlayer_ && owned[0] >= 0 && owned[1] >= 0) return &rumble_[static_cast<size_t>(id)];
+    // They share one, so it is for whoever is playing, and only if they are using it.
+    return id == viewer() && inputDevice_ != InputDevice::Keyboard ? &rumble_[static_cast<size_t>(id)] : nullptr;
+}
+
+void Application::updateVibration(float deltaTime) {
+    std::array<Rumble::Motors, GamepadPicker::kSlots> wanted{};
+    const auto& owned = gamepadDevice_.owned();
+    const bool each = twoPlayer_ && owned[0] >= 0 && owned[1] >= 0;
+    for (CombatantId id : {CombatantId::Player, CombatantId::Opponent}) {
+        if (Tank* tank = id == CombatantId::Player ? tank_.get() : opponentTank_.get()) {
+            const float bump = tank->takeBump();
+            if (Rumble* rumble = felt(id)) rumble->bump(bump);
+        }
+        const Rumble::Motors motors = rumble_[static_cast<size_t>(id)].update(deltaTime);
+        const int slot = each ? owned[static_cast<size_t>(id)] : id == viewer() ? gamepadDevice_.slot() : -1;
+        if (slot >= 0) wanted[static_cast<size_t>(slot)] = Rumble::scaled(motors, float(volumes_.vibration) / 100);
+    }
+    gamepadDevice_.shake(window_, wanted);
 }
 
 void Application::changeView(CameraMode mode) {
@@ -2448,6 +2473,12 @@ void Application::changeVolume(int PauseMenu::Graphics::*volume, int percent) {
     if (volumes_.*volume == percent) return;
     volumes_.*volume = savedGraphics_.*volume = percent;
     useVolumes();
+    if (volume == &PauseMenu::Graphics::vibration) {
+        // To feel what was chosen, even if it was chosen with the mouse.
+        rumble_[static_cast<size_t>(viewer())].jolt(Rumble::kShot, Rumble::kShotSeconds);
+        saveGraphics();
+        return;
+    }
     // The engine is running all along, so only the others need something to be heard by.
     if (volume != &PauseMenu::Graphics::engineVolume) audio_->playPickup();
     saveGraphics();
@@ -2492,6 +2523,7 @@ PauseMenu::Graphics Application::graphicsOptions() const {
     g.masterVolume = volumes_.masterVolume;
     g.engineVolume = volumes_.engineVolume;
     g.effectsVolume = volumes_.effectsVolume;
+    g.vibration = volumes_.vibration;
     return g;
 }
 
@@ -3641,6 +3673,9 @@ void Application::spawnExplosion(glm::vec3 position, WeaponEffects::Burst burst,
     using Surface = AudioEngine::Surface;
     audio_->playExplosion(heardFrom(position), onArmour ? Surface::Armour : burst == WeaponEffects::Burst::Ground ? Surface::Earth
                           : burst == WeaponEffects::Burst::Crate ? Surface::Crate : Surface::Solid, charge.reach);
+    for (CombatantId id : {CombatantId::Player, CombatantId::Opponent})
+        if (const Tank* tank = id == CombatantId::Player ? tank_.get() : opponentTank_.get())
+            if (Rumble* rumble = felt(id)) rumble->blast(glm::distance(tank->position(), position), charge.reach);
 
     // Lights nearby ground and smoke, unshadowed (see DynamicLight.h), for about
     // as long as the fire lasts.
@@ -3726,6 +3761,7 @@ void Application::collectBox(Box& box, CombatantId collector) {
     matchState_.collectPowerUp(collector, box.powerUp);
     if (collector == viewer()) {
         audio_->playPickup();
+        if (Rumble* rumble = felt(collector)) rumble->jolt(Rumble::kPickup, Rumble::kPickupSeconds);
         collected_ = Collected{box.powerUp, box.position - viewersTank().position()};
     }
 
@@ -3761,8 +3797,11 @@ void Application::updateTrackMarks(float deltaTime) {
         const glm::vec2 forward(tank->forward().x, tank->forward().z);
         Hedgerows::drive(hedges_, {tank->position().x, tank->position().z}, glm::normalize(forward),
                          tank->hullWidth() * 0.5f, tank->hullLength() * 0.5f);
-        wallFell(StoneWall::drive(wall_, {tank->position().x, tank->position().z}, glm::normalize(forward),
-                                  tank->hullWidth() * 0.5f, tank->hullLength() * 0.5f));
+        const auto pieces = StoneWall::drive(wall_, {tank->position().x, tank->position().z}, glm::normalize(forward),
+                                             tank->hullWidth() * 0.5f, tank->hullLength() * 0.5f);
+        wallFell(pieces);
+        if (!pieces.empty())
+            if (Rumble* rumble = felt(tank == tank_.get() ? CombatantId::Player : CombatantId::Opponent)) rumble->jolt(Rumble::kWall, Rumble::kWallSeconds);
     }
     Hedgerows::update(hedges_, deltaTime);
     for (TankDirt& dirt : dirt_) dirt.dry(deltaTime);
@@ -3925,6 +3964,7 @@ void Application::countMatch() {
 }
 
 void Application::reportHit(CombatantId on, const ArmourHit::Hit& hit) {
+    if (Rumble* rumble = felt(on)) rumble->hit(hit.damage);
     // One blast can catch both; the target's matters more than the firer's own.
     if (on == matchState_.activeCombatant() && lastHit_.age <= 0.0f) return;
     lastHit_ = {on, hit, 0.0f};
@@ -4507,6 +4547,10 @@ void Application::fireProjectile(Tank& firingTank, CombatantId firer, std::optio
 
     const glm::vec3 mouth = mortarAt ? firingTank.mortarWorldPosition() : firingTank.muzzleWorldPosition();
     audio_->playShot(heardFrom(mouth));
+    if (Rumble* rumble = felt(firer)) {
+        if (mortarAt) rumble->jolt(Rumble::kMortar, Rumble::kMortarSeconds);
+        else rumble->jolt(Rumble::kShot, Rumble::kShotSeconds);
+    }
 
     // Shot dispersion (see MatchState::dispersionDegrees) -- zero outside
     // --match, so free play's exact aim (and existing --weapon-preview
@@ -4876,6 +4920,7 @@ void Application::updateProjectilesAndCollisions(float deltaTime) {
             if (std::abs(glm::dot(to, ahead)) < (collector.tank->hullLength() + box.size) * 0.5f &&
                 std::abs(glm::dot(to, aside)) < (collector.tank->hullWidth() + box.size) * 0.5f) {
                 collapseBox(box, *collector.tank);
+                if (Rumble* rumble = felt(collector.id)) rumble->jolt(Rumble::kCrush, Rumble::kCrushSeconds);
                 // --match also hands over its power-up and puts a new crate
                 // elsewhere (see collectBox). Shot crates explode instead.
                 if (matchEnabled_) collectBox(box, collector.id); else box.alive = false;

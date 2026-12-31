@@ -232,6 +232,7 @@ add_executable(tanks
     src/scene/InputManager.cpp
     src/scene/Gamepad.cpp
     src/scene/GamepadDevice.cpp
+    src/scene/ControllerMotors.cpp
     src/scene/GroundMaterials.cpp
     src/scene/TrackTextureGenerator.cpp
     src/scene/WaterGenerator.cpp
@@ -466,7 +467,7 @@ if(BUILD_TESTING)
     target_include_directories(sighting_test PRIVATE src)
     target_link_libraries(sighting_test PRIVATE glm::glm)
     add_test(NAME sighting COMMAND sighting_test)
-    add_executable(gamepad_test tests/GamepadTest.cpp src/scene/Gamepad.cpp)
+    add_executable(gamepad_test tests/GamepadTest.cpp src/scene/Gamepad.cpp src/scene/ControllerMotors.cpp)
     target_include_directories(gamepad_test PRIVATE src)
     target_link_libraries(gamepad_test PRIVATE glm::glm)
     add_test(NAME gamepad COMMAND gamepad_test)

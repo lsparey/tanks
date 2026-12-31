@@ -80,7 +80,7 @@ struct RootOption { const char* title; const char* description; };
 constexpr RootOption kRootOptions[] = {
     {"CONTROLS", "WHAT EACH KEY OR BUTTON DOES"},
     {"GRAPHICS", "DISPLAY, SHADOWS, DETAIL AND REFLECTIONS"},
-    {"SOUND", "HOW LOUD, AND HOW MUCH OF IT IS THE ENGINE"},
+    {"SOUND AND VIBRATION", "HOW LOUD, AND HOW HARD THE CONTROLLER SHAKES"},
     {"HELP", "HOW TO PLAY AND WHAT THE CRATES HOLD"},
     {"CREDITS", "WHO MADE IT, AND LICENCES"},
     {"NEW GAME", "CHANGE THE LEVEL, PLAYERS OR MAP"},
@@ -146,6 +146,7 @@ const char* soundLabel(SoundRow row) {
         case SoundRow::Master: return "MASTER VOLUME";
         case SoundRow::Engine: return "ENGINE";
         case SoundRow::Effects: return "GUNS AND EFFECTS";
+        case SoundRow::Vibration: return "VIBRATION";
         case SoundRow::Count: break;
     }
     return "";
@@ -287,7 +288,7 @@ const char* pageTitle(Page page) {
         case Page::Root: return "PAUSED";
         case Page::Controls: return "CONTROLS";
         case Page::Graphics: return "GRAPHICS";
-        case Page::Sound: return "SOUND";
+        case Page::Sound: return "SOUND AND VIBRATION";
         case Page::Help: return "HELP";
         case Page::Credits: return "CREDITS";
         case Page::Dlss: return "NVIDIA DLSS";
@@ -302,6 +303,7 @@ int Graphics::*volumeOf(SoundRow row) {
         case SoundRow::Master: return &Graphics::masterVolume;
         case SoundRow::Engine: return &Graphics::engineVolume;
         case SoundRow::Effects: return &Graphics::effectsVolume;
+        case SoundRow::Vibration: return &Graphics::vibration;
         case SoundRow::On: case SoundRow::Count: break;
     }
     return nullptr;
@@ -420,13 +422,14 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
                 const auto row = SoundRow(f.buttons[i].item - ItemSoundRow);
                 const Rect& r = f.buttons[i].rect;
                 const auto volume = volumeOf(row);
-                const glm::vec3 ink = s.graphics.sound || !volume ? white : grey;
+                const bool works = s.graphics.sound || !volume || row == SoundRow::Vibration;
+                const glm::vec3 ink = works ? white : grey;
                 c.text(soundLabel(row), r.x + 18, r.y + 9, body, ink);
                 if (volume) {
                     const int percent = s.graphics.*volume;
                     c.rect(r.x + kBarX, r.y + kRowH / 2 - 2, kBarW, 4, grey, .45f);
                     c.rect(r.x + kBarX, r.y + kRowH / 2 - 2, kBarW * percent / 100, 4, ink);
-                    c.rect(r.x + kBarX + kBarW * percent / 100 - 3, r.y + 7, 6, kRowH - 14, int(i) == s.focus && s.graphics.sound ? accent : ink);
+                    c.rect(r.x + kBarX + kBarW * percent / 100 - 3, r.y + 7, 6, kRowH - 14, int(i) == s.focus && works ? accent : ink);
                     c.right(std::to_string(percent) + "%", r.x + r.w - 18, r.y + 9, body, ink);
                 } else c.right(s.graphics.sound ? "ON" : "OFF", r.x + r.w - 18, r.y + 9, body, s.graphics.sound ? white : grey);
             }
@@ -522,7 +525,7 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
     const Rect& back = f.buttons.back().rect;
     if (s.page != Page::Root) c.centered("BACK", back.x + back.w / 2, back.y + 18, body, white);
     const std::string hint = std::string(names.back) + (s.page == Page::Root ? "  RESUME      " : "  BACK      ") +
-                             names.move + "  MOVE      " + (s.page == Page::Sound ? "LEFT / RIGHT  VOLUME      "
+                             names.move + "  MOVE      " + (s.page == Page::Sound ? "LEFT / RIGHT  CHANGE      "
                               : s.page == Page::Dlss && s.dlss.stage == DlssOffer::Stage::Licence ? "LEFT / RIGHT  TURN PAGE      " : "") + names.select + "  SELECT";
     c.text(hint, f.panel.x + kPad, f.panel.y + f.panel.h - kFooterH + 8, small, grey);
 }

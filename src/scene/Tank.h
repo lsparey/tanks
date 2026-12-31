@@ -164,6 +164,8 @@ public:
     float rightTrackContactAmount() const { return rightTrackContactAmount_; }
     // How far each track has slipped since this was last asked, backwards below zero.
     float takeSlip(bool left) { return std::exchange(slipTravel_[left ? 0 : 1], 0.0f); }
+    // The most speed lost at once to a tree, rock, tank or the boundary since this was last asked.
+    float takeBump() { return std::exchange(bump_, 0.0f); }
     float trackWidth() const { return hullWidth_ * 0.18f; }
     float longitudinalAcceleration() const { return longitudinalAcceleration_; }
     float lateralSlipSpeed() const { return lateralSlipSpeed_; }
@@ -278,6 +280,7 @@ private:
     float longitudinalAcceleration_ = 0.0f;
     float lateralSlipSpeed_ = 0.0f;
     std::array<float, 2> slipSpeed_{}, slipTravel_{};  // left, right; see TrackSlip
+    float bump_ = 0.0f;
 
     float turretYaw_ = 0.0f;  // radians, relative to the hull, about local +Y
     float gunElevation_ = 0.0f;  // radians; positive raises the muzzle

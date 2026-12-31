@@ -321,7 +321,7 @@ the swapchain and dependent render targets are recreated automatically.
 
 ### Settings
 
-Graphics and sound are set on the pause menu's Graphics and Sound pages (`Esc`), and only there, apart
+Graphics and sound are set on the pause menu's Graphics and Sound and Vibration pages (`Esc`), and only there, apart
 from `Alt`+`Enter`. Choices are remembered between runs in a small text file:
 `%LOCALAPPDATA%\Tanks\settings.txt` on Windows and `~/.config/tanks/settings.txt` on Linux.
 Delete it to go back to the defaults. A build folder's game keeps its own
@@ -374,6 +374,10 @@ on-screen hints name the buttons of whichever was used last.
 | `X` (Square) | After a match: back to the start menu |
 
 In free-camera mode the sticks and bumpers move the camera instead of the tank.
+On Windows an Xbox controller, or one that passes for one, shakes when you fire, are hit, are near a blast or drive
+into something; not from driving itself. **VIBRATION** on the pause menu's Sound and Vibration page sets how hard, down to
+not at all. PlayStation controllers used directly do not shake. `src/scene/Rumble.h` holds what each thing feels like.
+
 Unplugging the controller in use pauses the game. A seed can only be typed on the
 keyboard. `src/scene/Gamepad.cpp` holds the dead zone and repeat times.
 
@@ -599,7 +603,7 @@ Click the landform to cycle it; click the seed to replace it, or use
 quits. Invalid seeds disable Start Game.
 See the [menu preview](docs/archive/terrain-menu.png).
 
-Sound is on unless **SOUND** on the pause menu's Sound page is switched off. That page also sets how loud everything is, and
+Sound is on unless **SOUND** on the pause menu's Sound and Vibration page is switched off. That page also sets how loud everything is, and
 the engines and all else apart. There is an engine modelled on the Challenger 2's CV12 diesel (its firing
 and its turbo), the 120 mm
 gun, shells bursting in earth, on trees and boulders or on armour, splashes, crates

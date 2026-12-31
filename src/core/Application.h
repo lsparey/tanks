@@ -280,7 +280,7 @@ private:
     bool prevEscapeKeyDown_ = false;
     bool prevMenuEnterDown_ = false, prevMenuUpDown_ = false, prevMenuDownDown_ = false;
     bool prevMenuMouseDown_ = false, prevMenuLeftDown_ = false, prevMenuRightDown_ = false;
-    PauseMenu::Graphics volumes_;  // only the three volumes of it
+    PauseMenu::Graphics volumes_;  // only the three volumes and the vibration of it
     void useVolumes();
     void changeVolume(int PauseMenu::Graphics::*volume, int percent);
     // Reads the controller, once per frame, here and in the start menu's own loop.
@@ -405,6 +405,10 @@ private:
     // is whose. False to go back to the menu.
     bool chooseControllers(bool startedWithController);
     Gamepad gamepad_;
+    // Vibration, by whose tank it is. Only felt() when that player has a controller to hand.
+    std::array<Rumble, 2> rumble_;
+    Rumble* felt(CombatantId id);
+    void updateVibration(float deltaTime);
     InputDevice inputDevice_ = InputDevice::Keyboard;  // names the buttons in hints
     std::unique_ptr<AudioEngine> audio_;
     Camera camera_;

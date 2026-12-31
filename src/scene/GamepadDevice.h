@@ -3,6 +3,7 @@
 #include <array>
 #include <optional>
 
+#include "ControllerMotors.h"
 #include "Gamepad.h"
 #include "GamepadPicker.h"
 
@@ -18,6 +19,8 @@ public:
     static bool isPlayStation(int slot);
     bool passedOn() const { return picker_.passedOn(); }
     int slot() const { return picker_.slot(); }
+    // Once a frame, after read: how hard each controller should shake. Still while the window is not focused.
+    void shake(GLFWwindow* window, std::array<Rumble::Motors, GamepadPicker::kSlots> wanted);
 
     // Which controller is whose, when two players have one each.
     void setOwned(GamepadPicker::Owned owned) { picker_.owned = owned; }
@@ -32,6 +35,7 @@ private:
     void look();
 
     GamepadPicker picker_;
+    ControllerMotors motors_;
     GamepadPicker::Pads pads_{};
     std::array<Gamepad::Raw, GamepadPicker::kSlots> raw_{};
     unsigned int unsupported_ = 0, named_ = 0;  // bit per slot already reported, as unusable or in use

@@ -23,7 +23,7 @@ enum class Page { Root, Controls, Graphics, Sound, Help, Credits, Dlss };
 
 // One row of the Graphics page; the order here is the order drawn.
 enum class GraphicsRow { Display, Dlss, Fsr, Resolution, Shadows, TreeShadows, BouncedLight, RayQuality, AmbientOcclusion, TreeDetail, Reflections, AntiAliasing, Glow, Count };
-enum class SoundRow { On, Master, Engine, Effects, Count };
+enum class SoundRow { On, Master, Engine, Effects, Vibration, Count };
 struct Graphics {
     bool fullScreen = false;
     bool shadows = true;
@@ -42,6 +42,7 @@ struct Graphics {
     bool glow = true;
     bool sound = true;
     int masterVolume = 100, engineVolume = 100, effectsVolume = 100;  // percent, in steps of kVolumeStep
+    int vibration = 100;  // of a controller, likewise
 };
 
 inline constexpr int kVolumeStep = 10;

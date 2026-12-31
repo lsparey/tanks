@@ -40,6 +40,7 @@ constexpr Level kLevels[] = {
     {"master-volume", &Graphics::masterVolume, 100},
     {"engine-volume", &Graphics::engineVolume, 100},
     {"effects-volume", &Graphics::effectsVolume, 100},
+    {"vibration", &Graphics::vibration, 100},
 };
 constexpr const char* kResolution = "render-resolution";  // percent
 
