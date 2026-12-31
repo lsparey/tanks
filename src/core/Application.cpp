@@ -1007,6 +1007,11 @@ void Application::initialize(bool animateTracks, bool weaponPreview, uint32_t te
         for (int i = 0; i < PlantGeometry::kWeedVariants; ++i)
             weedMeshes_.push_back(upload(PlantGeometry::weed(i, lod)));
     }
+    for (int lod = 0; lod <= StoneWall::kProxyLod; ++lod)
+        for (int i = 0; i < StoneWall::kVariants; ++i) {
+            const Mesh::Geometry mesh = StoneWall::piece(i, lod);
+            wallMeshes_.push_back(std::make_unique<Mesh>(*context_, *commands_, mesh.vertices, mesh.indices));
+        }
     for (int lod = 0; lod < PlantGeometry::kHedgeLodCount; ++lod)
         for (int i = 0; i < PlantGeometry::kHedgeVariants; ++i) {
             const Mesh::Geometry mesh = PlantGeometry::hedge(i, lod);
@@ -1042,10 +1047,11 @@ void Application::initialize(bool animateTracks, bool weaponPreview, uint32_t te
     spawnShrubs();
     spawnSmallRocks();
     buildCrags();
+    plantHedges();  // after the rest, so that they give way to it
+    buildWall();
     buildSolidReach();
     spawnReeds();
     spawnLilies();
-    plantHedges();  // after the rest, so that they give way to it
     spawnWeeds();
     showLoading(Stage::Ground, 0.6f, "SOWING GRASS");
     grassField_ = std::make_unique<GrassField>(*context_, *commands_, *terrain_,
@@ -1346,6 +1352,7 @@ void Application::cleanup() noexcept {
     treeLeafShadowBLAS_.clear();
     shrubBLAS_.clear();
     hedgeBLAS_.clear();
+    wallBLAS_.clear();
     treeBarkBLAS_.clear();
     rockBLAS_.clear();
     cragBLAS_.reset();
@@ -1396,6 +1403,7 @@ void Application::cleanup() noexcept {
     treeBarkMeshes_.clear();
     shrubMeshes_.clear();
     hedgeMeshes_.clear();
+    wallMeshes_.clear();
     reedMeshes_.clear();
     lilyMeshes_.clear();
     weedMeshes_.clear();
@@ -2698,6 +2706,14 @@ void Application::applyReferenceCamera() {
         target = hedge.position + along * (edge ? 6.0f : 2.0f) + glm::vec3(0.0f, 0.6f, 0.0f);
         const glm::vec3 eye = hedge.position - along * 6.0f + side * 3.4f;
         offset = glm::vec3(eye.x, terrain_->heightAt(eye.x, eye.z) + 2.4f, eye.z) - target;
+    } else if (referenceView_ == "wall" && !wall_.empty()) {
+        // Along the old wall from its lit side.
+        const auto& piece = wall_[wall_.size() / 2];
+        const glm::vec3 along(piece.along.x, 0.0f, piece.along.z), across(-along.z, 0.0f, along.x);
+        target = piece.position + glm::vec3(0.0f, 0.4f, 0.0f);
+        const float side = glm::dot(across, glm::vec3(weather().sunlight)) > 0.0f ? -1.0f : 1.0f;
+        const glm::vec3 eye = target - along * 5.5f + across * side * 4.5f;
+        offset = glm::vec3(eye.x, terrain_->heightAt(eye.x, eye.z) + 1.9f, eye.z) - target;
     } else if (referenceView_ == "meadow") {
         // Down into the grass where a commander would look, for its plants.
         glm::vec2 at = spawnXZ_ + glm::vec2(-6, 9);
@@ -2814,7 +2830,10 @@ glm::vec2 Application::findScenerySpot(std::mt19937& rng, const std::vector<glm:
         const bool hidden = std::any_of(hedges_.begin(), hedges_.end(), [&](const auto& hedge) {
             return glm::distance(glm::vec2(hedge.position.x, hedge.position.z), candidate) < 1.8f;
         });
-        if (tooCloseToSpawn || tooCloseToOther || wet || hidden || !allowsScenery(candidate, allowsSceneryRadius) ||
+        const bool onWall = std::any_of(wall_.begin(), wall_.end(), [&](const auto& piece) {
+            return glm::distance(glm::vec2(piece.position.x, piece.position.z), candidate) < 2.0f;
+        });
+        if (tooCloseToSpawn || tooCloseToOther || wet || hidden || onWall || !allowsScenery(candidate, allowsSceneryRadius) ||
             !sameComponentAsSpawn(candidate))
             continue;
         *found = true;
@@ -3380,6 +3399,40 @@ void Application::spawnLilies() {
     std::cout << "Water lilies: " << lilies_.size() << "\n";
 }
 
+void Application::buildWall() {
+    auto near = [](glm::vec2 p, glm::vec3 other, float distance) { return glm::distance(p, glm::vec2(other.x, other.z)) < distance; };
+    auto free = [&](glm::vec2 p) {
+        if (glm::distance(p, spawnXZ_) < 7.0f || (hasOpponent_ && glm::distance(p, opponentSpawnXZ_) < 7.0f)) return false;
+        for (int k = 0; k < 8; ++k) {
+            const float angle = k * 0.7853982f;
+            const glm::vec2 bank = p + 1.6f * glm::vec2(std::cos(angle), std::sin(angle));
+            if (isUnderwater(bank.x, bank.y)) return false;
+        }
+        if (const auto& materials = terrain_->state().materials; materials && materials->rockAt(p.x, p.y) > 0.35f) return false;
+        for (const auto& box : boxes_) if (near(p, box.position, 2.0f)) return false;
+        for (const auto& tree : trees_) if (near(p, tree.position, 1.1f)) return false;
+        for (const auto& rock : rocks_) if (near(p, rock.position, 0.9f + 0.7f * rock.scale)) return false;
+        for (const auto& shrub : shrubs_) if (near(p, shrub.position, 1.0f)) return false;
+        return true;
+    };
+    std::vector<glm::vec2> hedge;
+    for (const auto& piece : hedges_) hedge.emplace_back(piece.position.x, piece.position.z);
+    wall_ = StoneWall::plan(worldSeed_, terrain_->worldSize() * 0.5f, [&](glm::vec2 p) { return terrain_->heightAt(p.x, p.y); }, free, hedge);
+    std::cout << "Wall: " << wall_.size() * StoneWall::kLength << " units";
+    if (!wall_.empty()) std::cout << " by " << wall_[wall_.size() / 2].position.x << ", " << wall_[wall_.size() / 2].position.z;
+    std::cout << "\n";
+}
+
+void Application::wallFell(const std::vector<size_t>& pieces) {
+    for (size_t i : pieces) {
+        const glm::vec3 foot = wall_[i].position + glm::vec3(0.0f, 0.15f, 0.0f);
+        if (i == pieces.front()) audio_->playCrunch(heardFrom(foot));
+        WeaponEffects::Ground stone;
+        stone.colour = glm::vec3(0.42f, 0.40f, 0.36f);
+        for (float end : {-0.4f, 0.4f}) WeaponEffects::crushDust(particles_, foot + wall_[i].along * end, stone, effectsRng_);
+    }
+}
+
 void Application::spawnWeeds() {
     // Each kind where it would really grow, a patch at a time: ferns in the
     // shade of trees, nettles at the edge of it and along the hedge, thistles
@@ -3416,7 +3469,8 @@ void Application::spawnWeeds() {
             };
             if (treeWithin(p, 0.30f) || blocked(rocks_, 0.55f) || blocked(shrubs_, 0.50f) || blocked(weeds_, 0.26f) ||
                 std::any_of(boxes_.begin(), boxes_.end(), [&](const auto& box) { return near(p, box.position, 0.8f * box.size); }) ||
-                std::any_of(hedges_.begin(), hedges_.end(), [&](const auto& hedge) { return near(p, hedge.position, 0.75f); })) continue;
+                std::any_of(hedges_.begin(), hedges_.end(), [&](const auto& hedge) { return near(p, hedge.position, 0.75f); }) ||
+                std::any_of(wall_.begin(), wall_.end(), [&](const auto& piece) { return near(p, piece.position, 0.95f); })) continue;
             weeds_.push_back({glm::vec3(p.x, terrain_->heightAt(p.x, p.y) - 0.01f, p.y), yaw, scale, variant});
         }
     };
@@ -3545,6 +3599,7 @@ void Application::spawnExplosion(glm::vec3 position, WeaponEffects::Burst burst,
     glm::vec3 base = position;
     if (burst != WeaponEffects::Burst::Hard) base.y = std::max(base.y, terrain_->heightAt(base.x, base.z));
     WeaponEffects::explosion(particles_, base, groundAt(base), burst, effectsRng_, charge);
+    wallFell(StoneWall::blast(wall_, position, 0.8f * charge.reach));
 
     // Splinters from a crate, clods from the ground, a few charred scraps from
     // anything solid. They bounce, rest a moment, then shrink away.
@@ -3655,6 +3710,8 @@ void Application::updateTrackMarks(float deltaTime) {
         const glm::vec2 forward(tank->forward().x, tank->forward().z);
         Hedgerows::drive(hedges_, {tank->position().x, tank->position().z}, glm::normalize(forward),
                          tank->hullWidth() * 0.5f, tank->hullLength() * 0.5f);
+        wallFell(StoneWall::drive(wall_, {tank->position().x, tank->position().z}, glm::normalize(forward),
+                                  tank->hullWidth() * 0.5f, tank->hullLength() * 0.5f));
     }
     Hedgerows::update(hedges_, deltaTime);
     for (TankDirt& dirt : dirt_) dirt.dry(deltaTime);
@@ -3939,6 +3996,7 @@ void Application::restartMatch() {
     particles_.clear();  // a wreck's smoke would hang over the new match
     spawnBoxes();
     for (auto& hedge : hedges_) hedge.crushed = 0.0f, hedge.crushing = false;
+    for (auto& piece : wall_) piece.fallen = false;
     matchStartFrame_ = frameCounter_;
 }
 
@@ -3952,6 +4010,11 @@ void Application::buildSolidReach() {
         reach.addSolid({rock.position.x, rock.position.z}, mesh.horizontalBoundingRadius() * rock.scale,
                        rock.position.y + mesh.highestPoint() * rock.scale);
     }
+    for (const auto& piece : wall_)
+        for (float along : {-0.5f, 0.0f, 0.5f}) {  // it is thin, so in three small steps
+            const glm::vec3 at = piece.position + piece.along * along;
+            reach.addSolid({at.x, at.z}, 0.42f, at.y + StoneWall::kHeight + 0.1f);
+        }
     for (const auto& tree : trees_)
         reach.addContact({tree.position.x, tree.position.z}, treeFootRadii_[tree.meshVariant] * tree.scale);
     solidReach_ = std::make_unique<Texture>(Texture::fromPixels(
@@ -4034,6 +4097,10 @@ void Application::buildAccelerationStructures() {
     plants(shrubMeshes_, 1, PlantGeometry::kShrubVariants, shrubBLAS_);
     plants(hedgeMeshes_, 2, PlantGeometry::kHedgeVariants, hedgeBLAS_);
 
+    for (int i = 0; i < StoneWall::kVariants; ++i)
+        wallBLAS_.push_back(std::make_unique<AccelerationStructure>(AccelerationStructure::buildBLAS(
+            *context_, *commands_, *wallMeshes_[StoneWall::kProxyLod * StoneWall::kVariants + i])));
+
     auto initialInstances = gatherRayTracingInstances();
     sceneAS_ =
         std::make_unique<SceneAccelerationStructure>(*context_, *commands_, initialInstances);
@@ -4100,6 +4167,8 @@ void Application::followTank(const Tank& tank, bool alongGun, float deltaTime) {
                     from.y < 1.1f * piece->height * (1.0f - piece->crushed))
                     leaf += 8.0f;
             }
+            for (const auto& piece : wall_)
+                if (piece.standing() && glm::distance(point, piece.position + glm::vec3(0, 0.4f, 0)) < 0.8f) leaf += 8.0f;
             return leaf;
         },
         [&](glm::vec3 from, glm::vec3 to) {
@@ -4235,6 +4304,8 @@ std::vector<AccelerationStructure::Instance> Application::gatherRayTracingInstan
         instances.push_back({rockBLAS_[rock.meshVariant]->deviceAddress(), rock.worldMatrix(),
                              RayInstance::kSolidMask | RayInstance::kFixedMask, RayInstance::kRock});
     }
+    for (const auto& piece : wall_)
+        instances.push_back({wallBLAS_[piece.drawn()]->deviceAddress(), piece.worldMatrix(), RayInstance::kSolidMask, RayInstance::kRock});
     for (CombatantId id : {CombatantId::Player, CombatantId::Opponent})
         if ((id == CombatantId::Player || hasOpponent_) && !(id == other() && hidesOther())) appendTankRayInstances(id, instances);
     for (const auto& box : boxes_) {
@@ -4456,6 +4527,12 @@ void Application::fireProjectile(Tank& firingTank, CombatantId firer, std::optio
 
 std::optional<Application::ShellImpact> Application::findShellImpact(
     const Projectile& shell, const Hulls& hulls, std::span<const TreeInstance> trees, std::span<const RockInstance> rocks) const {
+    // The old wall first: a hull close behind it could otherwise be reached
+    // in the same step that passes through the stones.
+    for (const auto& piece : wall_)
+        if (float t = 0.0f; piece.blocks(shell.previousPosition, shell.position, &t))
+            return ShellImpact{ShellImpact::Kind::Wall, glm::mix(shell.previousPosition, shell.position, t)};
+
     // Direct tank hit: nothing else below knows about tanks, so a shot
     // flying straight at one (not near the ground/a tree/rock/box)
     // would otherwise pass through untouched. A plain per-frame point
@@ -4559,6 +4636,8 @@ float Application::firstSolidAlong(glm::vec3 from, glm::vec3 to) const {
         if (CollisionSystem::segmentIntersectsSphere(from, to, rock.position + glm::vec3(0.0f, 0.4f * rock.scale, 0.0f),
                                                      0.85f * rock.scale, &t))
             nearest = std::min(nearest, t);
+    for (const auto& piece : wall_)
+        if (piece.blocks(from, to, &t)) nearest = std::min(nearest, t);
     return nearest;
 }
 
@@ -5105,7 +5184,7 @@ void Application::drawFrame() {
     std::vector<std::vector<glm::mat4>> shrubGroups(shrubMeshes_.size());
     std::vector<std::vector<glm::mat4>> reedGroups(reedMeshes_.size()), lilyGroups(lilyMeshes_.size());
     std::vector<std::vector<glm::mat4>> weedGroups(weedMeshes_.size());
-    std::vector<std::vector<glm::mat4>> hedgeGroups(hedgeMeshes_.size());
+    std::vector<std::vector<glm::mat4>> hedgeGroups(hedgeMeshes_.size()), wallGroups(StoneWall::kLodCount * StoneWall::kVariants);
     // Projected sizes in *rendered* pixels: below full render scale, detail
     // finer than an internal pixel is lost before TAA ever upsamples it, so
     // LOD bands follow the internal resolution rather than the window's.
@@ -5198,6 +5277,14 @@ void Application::drawFrame() {
             /*nearThreshold=*/42.0f, /*farThreshold=*/17.0f);
         shrubGroups[shrub.lod * PlantGeometry::kShrubVariants + shrub.meshVariant].push_back(shrub.worldMatrix());
     }
+    for (StoneWall::Piece& piece : wall_) {
+        const glm::vec3 center = piece.position + glm::vec3(0.0f, 0.4f, 0.0f);
+        const float radius = 1.2f;
+        if (!sphereIntersectsFrustum(planes, center, radius)) continue;
+        piece.lod = selectLodWithHysteresis(piece.lod, projectedRadiusPixels(ubo.view, ubo.proj, viewportHeight, center, radius),
+                                            /*nearThreshold=*/60.0f, /*farThreshold=*/22.0f);
+        wallGroups[piece.lod * StoneWall::kVariants + piece.drawn()].push_back(piece.worldMatrix());
+    }
     for (Hedgerows::Piece& hedge : hedges_) {
         const glm::vec3 center = hedge.position + glm::vec3(0.0f, 0.5f * hedge.height, 0.0f);
         const float radius = 1.35f;
@@ -5283,6 +5370,7 @@ void Application::drawFrame() {
     std::vector<InstanceBatch> treeBatches = appendGroups(treeGroups);
     std::vector<InstanceBatch> rockBatches = appendGroups(rockGroups);
     std::vector<InstanceBatch> smallRockBatches = appendGroups(smallRockGroups);
+    std::vector<InstanceBatch> wallBatches = appendGroups(wallGroups);
     std::vector<InstanceBatch> shrubBatches = appendGroups(shrubGroups, true);
     std::vector<InstanceBatch> reedBatches = appendGroups(reedGroups, true);
     std::vector<InstanceBatch> lilyBatches = appendGroups(lilyGroups); // flat on the water, out of the wind
@@ -6082,6 +6170,19 @@ void Application::drawFrame() {
                             VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                             sizeof(rockPc), &rockPc);
         smallRockMeshes_[variant]->bindAndDrawInstanced(frame.commandBuffer, batch.count, batch.first);
+    }
+
+    // The old wall, of the same stone.
+    if (std::any_of(wallBatches.begin(), wallBatches.end(), [](const auto& batch) { return batch.count > 0; })) {
+        vkCmdBindDescriptorSets(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_->layout(),
+                                 1, 1, &whiteMaterialSet_, 0, nullptr);
+        Pipeline::PushConstants wallPc{};
+        wallPc.materialType = 3.0f;
+        wallPc.isInstanced = 1.0f;
+        vkCmdPushConstants(frame.commandBuffer, pipeline_->layout(),
+                            VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(wallPc), &wallPc);
+        for (size_t i = 0; i < wallBatches.size(); ++i)
+            if (wallBatches[i].count) wallMeshes_[i]->bindAndDrawInstanced(frame.commandBuffer, wallBatches[i].count, wallBatches[i].first);
     }
 
     // Bushes and reeds carry their colours themselves; see PlantGeometry.

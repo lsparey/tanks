@@ -99,19 +99,17 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 | T4 | **Finish the landforms.** Knolls, scarps, hollows and breaks of slope at tank scale are done on both kinds of map (`GroundRelief`). Left: sunken lanes and ditches, which belong with T10, and scree slopes. | S | Base | new |
 | T5 | **Finish the rock faces.** Broken ledges, side-projected stone and fallen blocks are done. Left: cliffs tall enough to be landmarks, which needs the ground itself to change, and rock faces on the hills outside the play area. | M | Base | new |
 | T7 | **More kinds of plant**, such as cow parsley, foxgloves and brambles, to join the bushes, reeds, nettles, thistles, docks and ferns (`PlantGeometry`), which are done. | M | Base | new |
-| T10 | **Man-made features on the map.** One hedge crosses each map (`Hedgerows`). More looked wrong: a pattern of fields needs something to explain it. Anything further, such as a track with its gate and walls, should be placed together as one believable group. | M | Base | new |
+| T10 | **More man-made features, if any.** One hedge and one short, broken dry stone wall (`Hedgerows`, `StoneWall`) stand on field boundaries near each other. More hedges looked wrong, and Luke wants ruins kept minimal. Anything further, such as a track with its gate, should be placed with them as one believable group. | M | Base | new |
 | T11 | Dropped: the orange boundary stripe stays as it is, by choice (December 2026). | - | - | - |
 | T13 | Lasting ground damage: ruts, craters and flattened grass. Craters also affect collision, water and routes. | L | Base | carried |
 | T14 | Extended driving checks on generated maps, across seeds and landforms. | S | Base | carried |
 | T15 | Climate and biomes from temperature and rainfall. Deferred at Luke's request while British summer is refined. | L | Base | carried |
 | T16 | **Finish the surrounding land.** Fields, hedges, woods, farms and a village are done. Left: animals in the fields, and lanes that join the farms and village up. | S | Base | new |
-| T17 | Let water reflect the surrounding hills. They are left out of the ray-traced scene, so lakes facing outwards reflect sky. | S | Base | new |
 
 ## Rendering realism
 
 | ID | Item | Size | Tier | Source |
 | --- | --- | --- | --- | --- |
-| R8 | **Wheelspin.** Wheels follow the ground and the track sags and bends with them (`RunningGear`). Left: tracks that slip when the tank struggles for grip, visually only. | S | Base | carried |
 | R16 | **Shafts of light in mist.** Clear, evening, overcast, mist and rain are done (`Weather`). | M | High | carried |
 
 ## Gameplay and audio
@@ -125,7 +123,7 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 | G9 | Physics tuning panel, if a specific handling problem needs it. | S | carried |
 | G10 | Full suspension, jumping and rollover. | L | carried |
 | G11 | Real-time multiplayer. | L | carried |
-| G12 | Ruins, landmarks and more prop families, placed for navigation and cover. | M | carried |
+| G12 | More landmarks and prop families, placed for navigation and cover. Keep it minimal: the old wall is the first. | M | carried |
 
 ## Engineering
 
@@ -228,6 +226,10 @@ cost no longer lands on the others. Never give a trace its own ray query object.
   roughness is relative and its last channel is worn paint (`TankWearMaps`).
 - **No sunlight patterns or wavering on the lake bed.** Tried and taken out (December 2026): murky, shallow water does not
   show them in life, and they cost about half a millisecond.
+- **The old wall is cover, not an obstacle.** It stops one shell, falls where it is hit or driven over, and is never in
+  `obstacles_`, so it cannot cut off a route or trap the computer.
+- **Tracks slip for show only** (`TrackSlip`): on slopes too steep to climb, against something solid, and a little in deep
+  water. It must never change how the tank moves, and never show in ordinary driving.
 - **The land beyond the map is in the ray-traced scene for reflections only** (`kReflectionMask`). Water looks as far as
   800 m for it; shadow, ambient and bounce rays must never hit it.
 - **Weather is chosen before a game and does not change in it**, as the countryside's shade and `SolidReach` are made once

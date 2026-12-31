@@ -196,6 +196,7 @@ add_executable(tanks
     src/render/RockGeometry.cpp
     src/render/CragGeometry.cpp
     src/render/Countryside.cpp src/render/Buildings.cpp src/render/Hedgerows.cpp
+    src/render/StoneWall.cpp
     src/render/VoxelSurface.cpp
     src/scene/PowerUpShape.cpp
     src/render/Pipeline.cpp
@@ -372,6 +373,13 @@ if(BUILD_TESTING)
     target_include_directories(hedgerow_test PRIVATE src)
     target_link_libraries(hedgerow_test PRIVATE terrain_generation Vulkan::Vulkan glfw)
     add_test(NAME hedgerow COMMAND hedgerow_test)
+    add_executable(stone_wall_test tests/StoneWallTest.cpp src/render/Countryside.cpp src/render/Buildings.cpp
+        src/render/StoneWall.cpp src/scene/CollisionSystem.cpp
+        src/render/Mesh.cpp src/render/VoxelSurface.cpp src/render/Buffer.cpp
+        src/render/SingleTimeCommands.cpp src/scene/TreeGenerator.cpp)
+    target_include_directories(stone_wall_test PRIVATE src)
+    target_link_libraries(stone_wall_test PRIVATE terrain_generation Vulkan::Vulkan glfw)
+    add_test(NAME stone_wall COMMAND stone_wall_test)
     add_executable(terrain_scenery_test tests/TerrainSceneryTest.cpp src/render/Mesh.cpp
         src/render/VoxelSurface.cpp src/render/Buffer.cpp src/render/SingleTimeCommands.cpp
         src/scene/TreeGenerator.cpp)

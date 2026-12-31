@@ -59,6 +59,7 @@
 #include "../scene/ReedInstance.h"
 #include "../scene/ShrubInstance.h"
 #include "../render/Hedgerows.h"
+#include "../render/StoneWall.h"
 #include "../scene/WaterRipple.h"
 #include "../scene/WaterWake.h"
 #include "HandOver.h"
@@ -502,6 +503,8 @@ private:
     std::array<std::vector<std::unique_ptr<Mesh>>,2> treeReflectionMeshes_;
     std::vector<std::unique_ptr<Mesh>> hedgeMeshes_;  // likewise
     std::vector<std::unique_ptr<AccelerationStructure>> shrubBLAS_, hedgeBLAS_;  // by variant, as the nearest shadow map draws them
+    std::vector<std::unique_ptr<Mesh>> wallMeshes_;   // likewise, the last level for rays
+    std::vector<std::unique_ptr<AccelerationStructure>> wallBLAS_;
     std::vector<std::unique_ptr<Mesh>> shrubMeshes_;  // by level of detail, then variant
     std::vector<std::unique_ptr<Mesh>> reedMeshes_;
     std::vector<std::unique_ptr<Mesh>> lilyMeshes_;
@@ -698,6 +701,7 @@ private:
     std::vector<RockInstance> rocks_;
     std::vector<ShrubInstance> shrubs_;
     std::vector<Hedgerows::Piece> hedges_;
+    std::vector<StoneWall::Piece> wall_;
     std::vector<Countryside::Land::Join> hedgeJoins_;  // where they leave the map, from Countryside
     // Small decorative scree/pebbles, biased toward the terrain's visible
     // gravel areas -- see spawnSmallRocks. Reuses RockInstance
@@ -810,6 +814,8 @@ private:
     void buildGroundFields();
     void spawnShrubs();
     void plantHedges();
+    void buildWall();
+    void wallFell(const std::vector<size_t>& pieces);
     void spawnSmallRocks();
     void spawnReeds();
     void spawnLilies();
@@ -892,7 +898,7 @@ private:
     // with how the real one resolves. `trees`/`rocks` are parameters so the
     // planner can pass a pre-filtered corridor instead of the whole map.
     struct ShellImpact {
-        enum class Kind { Tank, Box, Tree, Rock, Water, Terrain } kind;
+        enum class Kind { Tank, Box, Tree, Rock, Wall, Water, Terrain } kind;
         glm::vec3 point;
         size_t boxIndex = 0;
         std::optional<WeaponEffects::HitMark> mark = {}; // left on the trunk or boulder

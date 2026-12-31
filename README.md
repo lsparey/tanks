@@ -389,6 +389,8 @@ seconds to move again before the other's turn. The rules are the same for both s
   down steeply, behind hills and hedges, though trees still stop it. It does half a tank's
   health at best wherever it hits, scatters more with distance, and cannot be fired closer than
   18 m. A tank yours cannot see is not shown from above. Tighter accuracy helps both.
+- **Cover:** hills, trees and rocks stop shells. So does the one old dry stone wall on each map
+  that has room for it (`StoneWall`), but only once: it falls where it is hit or driven over. It hides a tank's hull, not its turret.
 - **Extra shells** are kept until used, any number of them. Each makes one shot free: the turn
   goes on after it.
 - **Holding ground:** a turn can be ended at any time. One ended without firing or being seen
@@ -737,7 +739,7 @@ view from 40 to 19 ms with ON and from 101 to 28 ms with FULL, where OFF is 16.
 ## Following camera
 
 The camera behind the tank or along its gun (`ChaseCamera`) normally keeps a fixed
-distance and height. When leaves, trunks, rocks, crates, the hedge or rising ground
+distance and height. When leaves, trunks, rocks, crates, the hedge, the wall or rising ground
 are in the way it moves closer, dips under branches or climbs, then eases back.
 `LeafVolume` records roughly where each kind of tree has leaves, for this purpose.
 The gun view never drops low enough for the turret to cover the sight.
