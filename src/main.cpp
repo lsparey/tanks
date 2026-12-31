@@ -53,7 +53,6 @@ int main(int argc, char** argv) {
         bool treeLodBenchmark = false, measure = false;
         std::optional<uint32_t> seed;
         std::string view;
-        bool originalTankModel = false;
         bool animateTracks = true;
         bool weaponPreview = false;
         bool matchEnabled = false;
@@ -230,11 +229,6 @@ int main(int argc, char** argv) {
                 auto parsed = std::from_chars(argv[i], end, terrainAttempts);
                 if (parsed.ec != std::errc{} || parsed.ptr != end || terrainAttempts < 1 || terrainAttempts > 8)
                     throw std::runtime_error("--terrain-attempts requires an integer from 1 to 8");
-            } else if (std::strcmp(argv[i], "--model") == 0) {
-                if (++i >= argc) throw std::runtime_error("--model requires original or refined");
-                if (std::strcmp(argv[i], "original") != 0 && std::strcmp(argv[i], "refined") != 0)
-                    throw std::runtime_error("--model requires original or refined");
-                originalTankModel = std::strcmp(argv[i], "original") == 0;
             } else if (std::strcmp(argv[i], "--view") == 0) {
                 if (++i >= argc) throw std::runtime_error("--view requires tank, tank-side, tank-front, tank-rear, tank-top, opponent, landscape, terrain, trees, props, rocks, crags, horizon, river, bank, lake, meadow, farm, village, mortar, or water");
                 view = argv[i];
@@ -316,7 +310,7 @@ int main(int argc, char** argv) {
             std::unique_ptr<Application> app;
             for (int tries = 1; !app; ++tries) {
                 try {
-                    app = std::make_unique<Application>(session, parseScreenshotRequest(argc, argv), profile, view, originalTankModel,
+                    app = std::make_unique<Application>(session, parseScreenshotRequest(argc, argv), profile, view,
                                                         animateTracks, weaponPreview, terrainAttempts, *fullScreen);
                 } catch (const MapRefused& e) {
                     constexpr int kMostTries = 8;

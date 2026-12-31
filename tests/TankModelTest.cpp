@@ -12,8 +12,6 @@ void require(bool condition, const char* message) {
 
 int main() {
     constexpr float turretRise = .08f;
-    const auto original = ModelLoader::load(std::string(ASSET_ROOT) + "/assets/models/tank.x");
-    require(original.parts.size() >= 4, "Original model remains loadable");
     auto refined = ModelLoader::load(std::string(ASSET_ROOT) + "/assets/models/challenger2.obj");
     std::map<std::string, size_t> triangles;
     glm::vec3 hullMin(1000), hullMax(-1000), barrelMin(1000), barrelMax(-1000);

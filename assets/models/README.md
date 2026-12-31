@@ -1,6 +1,6 @@
 # Tank assets
 
-`challenger2.obj` is the default, simplified Challenger 2 model. Its revised
+`challenger2.obj` is a simplified Challenger 2 model. Its revised
 side silhouette is based on the user-supplied 600×190 profile: hull ends at
 image X=156/554, ground at Y=181, turret roof at Y=57, and gun axis at Y=84.
 The generator records these landmarks and converts them into game units.
@@ -22,9 +22,8 @@ barrel geometry automatically. Adjust `TURRET_RISE` in the generator to tune it.
 The [British Army's Challenger 2 overview](https://www.army.mod.uk/learn-and-explore/equipment/combat-vehicles/challenger-2/)
 provides additional vehicle context. No third-party mesh or texture is incorporated.
 
-The original `tank.x`, made by Luke for this game, is unmodified. Installed copies leave it
-out, as nothing in the game uses it. From the source folder, compare with `--model original` or
-`--model refined` using the same seed and view. Try `--view tank-side` and
+It replaced a model Luke made for the first version, `tank.x`, which is in the git history
+up to v0.1.6. Try `--view tank-side` and
 `--view tank-front`, `--view tank-rear` and `--view tank-top` to inspect the model.
 
 ## Editing
@@ -116,8 +115,8 @@ both sides to check these clearances, including intermediate animation phases.
 
 The same transforms drive rasterization and ray tracing. Colliders retain the
 original full hull bounds; shoe/wheel movement does not affect handling.
-`--static-tracks` disables extraction/animation for A/B checks. `tank.x` has no
-named rig and remains a supported static fallback.
+`--static-tracks` disables extraction/animation for A/B checks. A model
+without the named rig is drawn without moving parts.
 
 Individual suspension articulation, track sag and powered wheelspin are not
 implemented. Motion follows resolved hull travel, not engine/throttle demand.

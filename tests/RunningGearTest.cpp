@@ -177,8 +177,9 @@ int main() {
         require(rig.phases.belt[s]>=0 && rig.phases.belt[s]<rig.paths[s].perimeter,"Long-run bounded belt phase");
         require(std::isfinite(rig.phases.road[s]),"Long-run finite wheel angle");
     }
-    require(!RunningGear::extract(ModelLoader::load(std::string(ASSET_ROOT)+"/assets/models/tank.x")).enabled(),
-            "Legacy model remains a rigid fallback");
+    auto plain=model;
+    std::erase_if(plain.parts,[](const auto& part) { return part.meshName.ends_with("_track_belt"); });
+    require(!RunningGear::extract(plain).enabled(),"A model without named running gear is left rigid");
     std::erase_if(model.parts,[](const auto& part) { return part.meshName=="left_wheel_hub_2"; });
     bool failed=false;
     try { RunningGear::extract(model); } catch (const std::runtime_error&) { failed=true; }

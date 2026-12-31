@@ -287,7 +287,7 @@ GameSession::~GameSession() {
 }
 
 Application::Application(GameSession& session, std::optional<ScreenshotRequest> screenshotRequest, bool performanceReporting,
-                         std::string referenceView, bool originalTankModel, bool animateTracks, bool weaponPreview,
+                         std::string referenceView, bool animateTracks, bool weaponPreview,
                          uint32_t terrainAttempts, bool fullScreen)
     : session_(session), worldSeed_(session.setup.seed),
       referenceView_(std::move(referenceView)), performanceReporting_(performanceReporting),
@@ -297,7 +297,7 @@ Application::Application(GameSession& session, std::optional<ScreenshotRequest> 
     inputDevice_ = session.inputDevice;
     gamepadDevice_.setOwned(session.controllers);
     try {
-        initialize(originalTankModel, animateTracks, weaponPreview, terrainAttempts);
+        initialize(animateTracks, weaponPreview, terrainAttempts);
     } catch (const std::exception& e) {
         const bool refused = makingMap_ && !glfwWindowShouldClose(window_);
         const std::string why = e.what();
@@ -328,7 +328,7 @@ std::pair<TerrainPlayability::Spawn, TerrainPlayability::Spawn> Application::cho
     return {*navigation.spawn, *opponentSpawn};
 }
 
-void Application::initialize(bool originalTankModel, bool animateTracks, bool weaponPreview, uint32_t terrainAttempts) {
+void Application::initialize(bool animateTracks, bool weaponPreview, uint32_t terrainAttempts) {
     loadingStart_ = std::chrono::steady_clock::now();
     weaponPreview_ = weaponPreview;
     initWindow();
@@ -468,15 +468,13 @@ void Application::initialize(bool originalTankModel, bool animateTracks, bool we
     powerUpRng_.seed(worldSeed_ ^ 0x501u);
 
     tank_ = std::make_unique<Tank>(*context_, *commands_,
-                                    gameFile(originalTankModel ? "/assets/models/tank.x"
-                                                               : "/assets/models/challenger2.obj"), animateTracks);
+                                    gameFile("/assets/models/challenger2.obj"), animateTracks);
     showLoading(Stage::Tanks, 0.5f, "BUILDING THE OTHER TANK");
     // Same model/animation choice as the player -- only its camo scheme and
     // (until later roadmap items give it AI/turn-driven input) staying put
     // set it apart. See MatchState::CombatantId::Opponent.
     opponentTank_ = std::make_unique<Tank>(*context_, *commands_,
-                                    gameFile(originalTankModel ? "/assets/models/tank.x"
-                                                               : "/assets/models/challenger2.obj"), animateTracks);
+                                    gameFile("/assets/models/challenger2.obj"), animateTracks);
     showLoading(Stage::Terrain, 0.0f, "SHAPING THE HILLS AND VALLEYS");
     makingMap_ = true;
     TerrainGenerator::Settings terrainSettings;

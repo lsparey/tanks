@@ -102,7 +102,7 @@ public:
     explicit Application(GameSession& session,
                          std::optional<ScreenshotRequest> screenshotRequest = std::nullopt,
                          bool performanceReporting = false,
-                         std::string referenceView = {}, bool originalTankModel = false,
+                         std::string referenceView = {},
                          bool animateTracks = true, bool weaponPreview = false,
                          uint32_t terrainAttempts = 1, bool fullScreen = false);
     ~Application();
@@ -180,7 +180,7 @@ private:
         Free,
     };
 
-    void initialize(bool originalTankModel, bool animateTracks, bool weaponPreview, uint32_t terrainAttempts);
+    void initialize(bool animateTracks, bool weaponPreview, uint32_t terrainAttempts);
     bool selectTerrain(GameSetup& setup);  // the start menu; false to quit
     // Player/opponent spawn pair for an accepted playability result: tries
     // TerrainPlayability::randomSpawnPair first (seeded from worldSeed_) so

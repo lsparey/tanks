@@ -11,8 +11,8 @@
 //
 // Geometry is kept as one Part per Assimp sub-mesh (Assimp always splits a
 // mesh into one aiMesh per material, so this naturally preserves any
-// material-based grouping baked into the source file -- e.g. tank.x has
-// separate "Tracks"/"Base"/"Detail"/"Turret"/"Barrel" materials, which is
+// material-based grouping baked into the source file -- the tank has
+// separate "Tracks"/"Base"/"Turret"/"Barrel" materials, which is
 // how Tank tells the turret/barrel apart from the hull without needing any
 // separate frame/node hierarchy in the file).
 class ModelLoader {
