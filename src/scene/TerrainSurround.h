@@ -25,8 +25,8 @@ struct Result {
 
 // macro continues the map's own landform outwards; null (legacy terrain) uses
 // generic rolling hills. waterLevel reports standing water at a point: a lake
-// cut off by the edge carries on for a short way and closes in a curved shore. On
-// a basic map it is the river, which winds on out of sight.
+// cut off by the edge carries on for a short way and closes in a curved shore. A
+// river, which is the only water at the edge of a basic map, winds on out of sight.
 Result build(const TerrainSurface& ground, uint32_t seed, const MacroTerrain::Settings* macro,
              const std::function<std::optional<float>(float, float)>& waterLevel);
 } // namespace TerrainSurround

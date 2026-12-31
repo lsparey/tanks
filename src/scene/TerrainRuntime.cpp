@@ -32,11 +32,13 @@ TerrainGenerator::Settings recipe(uint32_t seed, float hullWidth, float hullLeng
     // Retain the game's 18-second storm; water feature filtering happens after
     // settlement. The standalone erosion prototype keeps its 24-second default.
     s.erosion.duration = 18; s.erosion.rainDuration = 13.5;
+    s.gullies = 1.25f;    // side valleys running down to the river and lakes
     s.groundRelief = 1;   // knolls, banks and hollows for cover
     s.outcrops.emplace(); // strata ledges and crests on steep thin-soil faces
     MacroTerrain::landformName(landform); // fail invalid input before generation
     s.macro.landform = landform;
     s.macro.drainageBend = 10;
+    s.macro.river = true;
     s.lakes.emplace(); s.streams.emplace();
     // The stream prototype creates narrow channels. Keep substantial standing
     // water in the game, and skip incision entirely so no hidden trenches remain.
@@ -46,11 +48,14 @@ TerrainGenerator::Settings recipe(uint32_t seed, float hullWidth, float hullLeng
     s.streams->minimumDischarge = 7;
     s.streams->requireVisibleSource = true;
     s.maximumWaterDepth = tankHeight * .5f;
+    s.macro.riverDepth = std::max(std::min(s.macro.riverDepth, *s.maximumWaterDepth - .04f), .1f);
     s.streams->maximumDepth = std::min(s.streams->maximumDepth, *s.maximumWaterDepth * .5f);
     s.streams->depthAtThreshold = std::min(s.streams->depthAtThreshold, s.streams->maximumDepth);
     s.streams->spillHead = std::min(s.streams->spillHead, s.streams->maximumDepth);
     s.combinedWater = true; s.materials.emplace(); s.playability.emplace();
     s.playability->hullWidth = hullWidth; s.playability->hullLength = hullLength;
+    s.playability->fordDepth = tankHeight * kFordOfHeight;
+    s.playability->minimumConnectedArea = std::max(s.playability->minimumConnectedArea, 1000.0); // room for two tanks to manoeuvre
     TerrainPlayability::validate(*s.playability);
     return s;
 }

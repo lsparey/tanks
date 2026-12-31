@@ -16,6 +16,8 @@ template<class F> void rejects(F fn) {
 }
 auto smallRecipe(uint32_t seed = 7331u) {
     auto s = TerrainRuntime::recipe(seed, 2.222f, 4.48f, MacroTerrain::Landform::Valley);
+    // Too coarse a grid for a river, or for gullies; RiverTest covers both.
+    s.macro.river = false; s.gullies = 0;
     s.resolution = 33; s.erosion.duration = .25; s.erosion.rainDuration = .15; s.erosion.talusPasses = 1;
     return s;
 }

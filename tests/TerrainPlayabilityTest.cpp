@@ -235,6 +235,27 @@ int main() {
         require(!secondarySpawn(r, groundGrid).has_value(), "fully blocked route did not report failure");
     }
 
+    // A ford is a way through and nowhere to start; deeper water is a wall.
+    {
+        const auto wetStrip = [&](uint32_t triangle) { const uint32_t x = triangle / 2 % 40; return x >= 19 && x <= 20; };
+        const auto split = analyze(flat.surface.ground(), wetStrip, s);
+        const auto joined = analyze(flat.surface.ground(), wetStrip, s, {}, [](uint32_t) { return true; });
+        const size_t west = 20 * 40 + 8, east = 20 * 40 + 31, middle = 20 * 40 + 19;
+        require(split.component[west] >= 0 && split.component[east] >= 0 && split.component[west] != split.component[east] &&
+                split.component[middle] < 0, "deep water did not divide the map");
+        require(joined.status == Status::Ready && joined.component[west] == joined.component[east] &&
+                joined.component[middle] == joined.component[west], "a ford is not a way across");
+        require(joined.flags[middle] == SpawnSteep && joined.spawn && joined.flags[joined.spawn->cell] == 0, "a ford is a starting place");
+        std::mt19937 rng(7);
+        for (int i = 0; i < 50; ++i) {
+            const auto pair = randomSpawnPair(joined, flat.surface.ground(), rng, 5.0);
+            require(pair && joined.flags[pair->first.cell] == 0 && joined.flags[pair->second.cell] == 0, "a tank started in a ford");
+        }
+        Settings negative = s;
+        negative.fordDepth = -1;
+        rejects([&] { validate(negative); });
+    }
+
     // randomSpawnPair: unlike analyze()/secondarySpawn()'s single
     // deterministic candidates, this should vary with the RNG while still
     // respecting the component/clearness/separation constraints.

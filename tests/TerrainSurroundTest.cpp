@@ -4,6 +4,7 @@
 #include <cmath>
 #include <map>
 #include <stdexcept>
+#include <string>
 #include <utility>
 
 namespace {
@@ -51,7 +52,10 @@ void check(const TerrainSurface& ground, const TerrainGenerator::MeshData& mesh)
 }
 } // namespace
 
-int main() {
+// Given 0 or 1, every other seed, so the two halves can run side by side; otherwise all.
+int main(int argc, char** argv) {
+    const int half = argc > 1 ? std::stoi(argv[1]) : -1;
+    int turn = 0;
     auto dry = [](float, float) { return std::optional<float>(); };
     for (int resolution : {256, 257, 513}) {
         TerrainSurface hills(HeightmapGenerator::generateHills(resolution, 180, 2.2f, 7331));
@@ -60,6 +64,7 @@ int main() {
     // Every landform, on raw macro ground: the continuation must also join
     // smoothly, without a step just outside the edge.
     for (uint32_t seed : TerrainGenerator::kRegressionSeeds) {
+        if (half >= 0 && turn++ % 2 != half) continue;
         MacroTerrain::Settings macro;
         macro.landform = MacroTerrain::Landform::Mixed;
         macro.drainageBend = 10;
@@ -104,5 +109,26 @@ int main() {
             auto at = [&](size_t k) { return wet.water.vertices.at(wet.water.indices[i + k]).position; };
             require(glm::cross(at(1) - at(0), at(2) - at(0)).y >= 0, "continued lake faces down");
         }
+        // A river runs on out of sight at both ends, level and over its bed.
+        macro.river = true;
+        const auto river = MacroTerrain::river(seed, macro, 180);
+        if (!river) continue;
+        auto fields = MacroTerrain::generate(257, 180, seed, macro);
+        MacroTerrain::carve(fields, *river);
+        TerrainSurface valley(fields.crop());
+        auto stream = [&](float x, float z) {
+            const auto place = river->at({x, z});
+            return place.distance < place.half && valley.heightAt(x, z) < river->level() ? std::optional(river->level()) : std::nullopt;
+        };
+        auto flowing = TerrainSurround::build(valley, seed, &macro, stream);
+        check(valley, flowing.ground);
+        float farthest[2]{};
+        for (const auto& v : flowing.water.vertices) {
+            require(v.position.y == river->level() && v.depth >= 0, "continued river is not level over its bed");
+            const float out = std::max(std::abs(v.position.x), std::abs(v.position.z)) - 90;
+            float& end = farthest[river->at({v.position.x, v.position.z}).straight > 0];
+            end = std::max(end, out);
+        }
+        require(farthest[0] > 80 && farthest[1] > 80, "the river stops just outside the map");
     }
 }

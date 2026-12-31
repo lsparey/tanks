@@ -119,9 +119,9 @@ bool Application::clearDrive(glm::vec2 from, glm::vec2 to, float clearance) cons
     }
     for (float d = 2.0f; d <= length; d += 2.0f) {
         const glm::vec2 p = from + way * (d / length);
-        if (isUnderwater(p.x, p.y)) return false;
+        if (tooDeepToDrive(p.x, p.y)) return false;
     }
-    return !isUnderwater(to.x, to.y);
+    return !tooDeepToDrive(to.x, to.y);
 }
 
 bool Application::roomAt(glm::vec2 at, float clearance) const {
@@ -143,7 +143,7 @@ void Application::guessWhereTargetWent(const Tank& self, CombatantId selfId) {
     for (int i = 0; i < 24; ++i) {
         const float angle = turnDist(powerUpRng_), away = awayDist(powerUpRng_);
         const glm::vec2 at = left + away * glm::vec2(std::sin(angle), std::cos(angle));
-        if (hunting == 0 ? !clearDrive(left, at, last.radius) : !roomAt(at, last.radius)) continue;
+        if (isUnderwater(at.x, at.y) || (hunting == 0 ? !clearDrive(left, at, last.radius) : !roomAt(at, last.radius))) continue;
         ArmourHit::Hull there = last;
         there.position = {at.x, terrain_->heightAt(at.x, at.y), at.y};
         if (clearLine(me, there)) continue;
@@ -184,7 +184,8 @@ void Application::beginChoosing(const Tank& self, CombatantId selfId) {
         routes = look();
     }
     routes.each(turn.retreating ? 2 : 3, [&](glm::vec2 at, Routes::Route route) {
-        if (route.length <= reach && glm::length(at - target) >= kNearestToTarget) turn.candidates.push_back({at, {}, std::move(route)});
+        // Through a ford, but never stopping in one.
+        if (route.length <= reach && glm::length(at - target) >= kNearestToTarget && !isUnderwater(at.x, at.y)) turn.candidates.push_back({at, {}, std::move(route)});
     });
     // Last, so that they are weighed against the best spot. After firing there is only time
     // for one close by, which is well worth it for another shell.

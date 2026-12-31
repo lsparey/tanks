@@ -34,6 +34,7 @@ glm::vec2 perimeter(float s, float half) {
 struct Shore {
     float level = 0, reach = 0; // reach: distance from the edge to the new waterline
     float influence = 0;        // 1 beside water, falling to 0 a few columns along the dry edge
+    bool river = false;         // and so are the columns beside one
 };
 // A river leaving the map. It keeps to the columns it starts on, so its banks
 // lie along them, and it winds because they do.
@@ -44,7 +45,8 @@ struct Valley {
 constexpr float kRiverRun = 150.0f;   // where it is lost to sight
 constexpr int kValleyColumns = 44;
 
-std::vector<Shore> findShores(const std::vector<std::optional<float>>& water, float spacing, uint32_t seed, bool river) {
+std::vector<Shore> findShores(const std::vector<std::optional<float>>& water, float spacing, uint32_t seed,
+                              const std::vector<char>& isRiver) {
     const int n = int(water.size());
     std::vector<Shore> shores(n);
     auto joined = [&](int a, int b) { return water[a] && water[b] && std::abs(*water[a] - *water[b]) < .05f; };
@@ -52,19 +54,21 @@ std::vector<Shore> findShores(const std::vector<std::optional<float>>& water, fl
         if (!water[start] || joined((start + n - 1) % n, start)) continue;
         int length = 1;
         while (length < n && joined((start + length - 1) % n, (start + length) % n)) ++length;
+        bool river = false;
+        for (int k = 0; k < length; ++k) river |= isRiver[(start + k) % n] != 0;
         // A rounded bay, no deeper than it is wide, with an uneven outline.
         float depth = std::clamp(length * spacing * .38f, 1.5f, 20.0f);
         for (int k = 0; k < length; ++k) {
             float u = (k + .5f) / length * 2 - 1;
             float wobble = .72f + .5f * noise({k * spacing / 7.0f, float(start)}, seed ^ 0x5b0u);
-            shores[(start + k) % n] = {*water[start], river ? kRiverRun : std::max(depth * std::sqrt(1 - u * u) * wobble, .3f), 1};
+            shores[(start + k) % n] = {*water[start], river ? kRiverRun : std::max(depth * std::sqrt(1 - u * u) * wobble, .3f), 1, river};
         }
         // Keep the dry ground at each end above the water.
         constexpr int kEnds = 6;
         for (int k = 1; k <= kEnds; ++k)
             for (int c : {(start - k + 2 * n) % n, (start + length - 1 + k) % n})
                 if (!water[c] && shores[c].influence < 1 - float(k) / (kEnds + 1))
-                    shores[c] = {*water[start], 0, 1 - float(k) / (kEnds + 1)};
+                    shores[c] = {*water[start], 0, 1 - float(k) / (kEnds + 1), river};
     }
     return shores;
 }
@@ -72,7 +76,7 @@ std::vector<Valley> findValleys(const std::vector<Shore>& shores) {
     const int n = int(shores.size());
     std::vector<Valley> valleys(n);
     for (int c = 0; c < n; ++c) {
-        if (shores[c].reach <= 0) continue;
+        if (shores[c].reach <= 0 || !shores[c].river) continue;
         for (int k = -kValleyColumns; k <= kValleyColumns; ++k) {
             Valley& v = valleys[(c + k + n) % n];
             const float influence = 1 - glm::smoothstep(0.0f, 1.0f, std::abs(float(k)) / (kValleyColumns + 1));
@@ -131,15 +135,18 @@ Result build(const TerrainSurface& ground, uint32_t seed, const MacroTerrain::Se
     struct Column { glm::vec2 edge; float correction, broad; };
     std::vector<Column> columns(kColumns);
     std::vector<std::optional<float>> water(kColumns);
+    std::vector<char> isRiver(kColumns, !macro); // the only water at the edge of a basic map
+    const auto river = macro ? MacroTerrain::river(seed, *macro, hm.worldSize) : std::nullopt;
     for (int c = 0; c < kColumns; ++c) {
         glm::vec2 edge = perimeter(float(c) * 4 / kColumns, half);
         // Erosion, outcrops and lake beds moved the edge off the raw landform.
         columns[c] = {edge, ground.heightAt(edge.x, edge.y) - regional(edge, 0), 0};
         water[c] = waterLevel(edge.x, edge.y);
+        if (river)
+            if (const auto place = river->at(edge); place.distance < place.half) isRiver[c] = 1;
     }
-    const auto shores = findShores(water, half * 8 / kColumns, seed, !macro);
-    // Only a basic map has a river, and it is the only water at its edge.
-    const auto valleys = macro ? std::vector<Valley>(kColumns) : findValleys(shores);
+    const auto shores = findShores(water, half * 8 / kColumns, seed, isRiver);
+    const auto valleys = findValleys(shores);
     // Only the broad part of that difference is carried far out: gullies and
     // ledges would otherwise be drawn into straight furrows.
     constexpr int kReach = 20;
@@ -165,7 +172,7 @@ Result build(const TerrainSurface& ground, uint32_t seed, const MacroTerrain::Se
     constexpr int kShoreRing = 8;
     auto ringDistance = [&](int ring, const Shore& shore) {
         float distance = distances[ring], line = distances[kShoreRing];
-        if (!macro || shore.influence <= 0) return distance;
+        if (shore.river || shore.influence <= 0) return distance;
         float reach = shore.reach > 0 ? shore.reach : glm::mix(line, .5f, shore.influence);
         if (ring == kShoreRing) return reach;
         if (ring < kShoreRing) return distance * reach / line;
@@ -189,11 +196,14 @@ Result build(const TerrainSurface& ground, uint32_t seed, const MacroTerrain::Se
                            glm::mix(column.correction, column.broad, glm::smoothstep(0.0f, 9.0f, distance)) *
                                (1 - glm::smoothstep(0.0f, 45.0f, distance));
             float moisture = 0;
-            if (!macro) {
+            if (shore.influence <= 0 || shore.river) {
                 if (valley.influence > 0) {
                     // Low banks and a gentle valley side, as inside the map.
                     const float past = std::max(valley.columns - .5f, 0.0f) * half * 8 / kColumns * radius / edgeRadius;
-                    const float side = valley.level + .45f * (1 - std::exp(-past / 1.6f)) + .22f * std::max(past - 3.0f, 0.0f);
+                    const float up = std::max(past - 3.0f, 0.0f);
+                    // Soon steep enough to leave any hill beside the valley whole.
+                    const float side = valley.level + (river ? MacroTerrain::River::bank(past)
+                                                             : .45f * (1 - std::exp(-past / 1.6f)) + .22f * up + .012f * up * up);
                     const float here = 1 - glm::smoothstep(kRiverRun * .7f, kRiverRun * 1.3f, distance);
                     const float begun = glm::smoothstep(0.0f, 6.0f, distance);
                     float shaped = std::min(height, side);
@@ -216,10 +226,10 @@ Result build(const TerrainSurface& ground, uint32_t seed, const MacroTerrain::Se
                 // The damp margin narrows with the water at each end of the bay.
                 float margin = std::min(shore.reach / 4, 1.0f);
                 moisture = glm::clamp(1 - (past - .6f * margin) / (.3f + 2.7f * margin), 0.0f, 1.0f);
-            } else if (shore.influence > 0) {
+            } else {
                 height += std::max(shore.level + .3f - height, 0.0f) * shore.influence * glm::smoothstep(0.0f, 2.0f, distance);
             }
-            if (macro && shore.influence > 0) // no unexplained drop beyond the water
+            if (!shore.river && shore.influence > 0) // no unexplained drop beyond the water
                 height += std::max(shore.level + .3f - height, 0.0f) * shore.influence *
                           glm::smoothstep(shore.reach, shore.reach + 3, distance) * (1 - glm::smoothstep(30.0f, 80.0f, distance));
             add({p.x, height, p.y}, glm::vec3(0), moisture);
@@ -258,20 +268,21 @@ Result build(const TerrainSurface& ground, uint32_t seed, const MacroTerrain::Se
 
     // Clip each triangle that touches a wet column to its bed, as the lakes
     // inside do. Rings beyond the longest reach are dry.
-    auto levelAt = [&](uint32_t v) -> std::optional<float> {
+    auto shoreAt = [&](uint32_t v) -> const Shore& {
         int c = v >= firstRing ? int(v - firstRing) % kColumns
                                : int((int64_t(v) * kColumns + edgeCount / 2) / edgeCount) % kColumns;
-        return shores[c].reach > 0 ? std::optional(shores[c].level) : std::nullopt;
+        return shores[c];
     };
     for (size_t i = 0; i < mesh.indices.size(); i += 3) {
         std::optional<float> level;
+        bool flowing = false;
         glm::vec3 corner[3];
         for (int k = 0; k < 3; ++k) {
             uint32_t v = mesh.indices[i + k];
             corner[k] = mesh.vertices[v].position;
-            if (!level) level = levelAt(v);
+            if (const Shore& shore = shoreAt(v); !level && shore.reach > 0) level = shore.level, flowing = shore.river;
         }
-        if (!level || std::max(std::abs(corner[0].x), std::abs(corner[0].z)) > half + (macro ? 40 : kRiverRun * 1.2f)) continue;
+        if (!level || std::max(std::abs(corner[0].x), std::abs(corner[0].z)) > half + (flowing ? kRiverRun * 1.2f : 40)) continue;
         uint32_t first = uint32_t(result.water.vertices.size()), count = 0;
         auto emit = [&](glm::vec3 p) {
             result.water.vertices.push_back({{p.x, *level, p.z}, {0, 1, 0}, {0, 0}, std::max(*level - p.y, 0.0f)});

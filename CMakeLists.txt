@@ -28,6 +28,7 @@ target_link_libraries(hud_preview PRIVATE combat_hud)
 add_library(terrain_generation STATIC
     src/scene/HeightmapGenerator.cpp
     src/scene/GroundRelief.cpp
+    src/scene/Gullies.cpp
     src/scene/HeightmapFlood.cpp
     src/scene/MacroTerrain.cpp
     src/scene/TerrainRefinement.cpp
@@ -123,6 +124,11 @@ if(BUILD_TESTING)
     add_executable(terrain_water_test tests/TerrainWaterTest.cpp)
     target_link_libraries(terrain_water_test PRIVATE terrain_generation)
     add_test(NAME terrain_water COMMAND terrain_water_test)
+    add_executable(river_test tests/RiverTest.cpp)
+    target_link_libraries(river_test PRIVATE terrain_generation)
+    foreach(part course-valley course-hills course-ridges course-plain basin gullies valley hills ridges plain)
+        add_test(NAME river_${part} COMMAND river_test ${part})
+    endforeach()
     add_executable(shoreline_index_test tests/ShorelineIndexTest.cpp)
     target_link_libraries(shoreline_index_test PRIVATE terrain_generation)
     add_test(NAME shoreline_index COMMAND shoreline_index_test)
@@ -140,7 +146,9 @@ if(BUILD_TESTING)
     add_test(NAME terrain_runtime COMMAND terrain_runtime_test)
     add_executable(terrain_surround_test tests/TerrainSurroundTest.cpp)
     target_link_libraries(terrain_surround_test PRIVATE terrain_generation)
-    add_test(NAME terrain_surround COMMAND terrain_surround_test)
+    foreach(half 0 1)
+        add_test(NAME terrain_surround_${half} COMMAND terrain_surround_test ${half})
+    endforeach()
     add_executable(grass_tiles_test tests/GrassTilesTest.cpp)
     target_include_directories(grass_tiles_test PRIVATE src)
     target_link_libraries(grass_tiles_test PRIVATE glm::glm)

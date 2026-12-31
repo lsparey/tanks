@@ -47,7 +47,8 @@ void validate(const Settings& s) {
         !std::isfinite(s.maximumSlopeDegrees) || s.maximumSlopeDegrees < 0 || s.maximumSlopeDegrees >= 90 ||
         !std::isfinite(s.spawnSlopeDegrees) || s.spawnSlopeDegrees < 0 || s.spawnSlopeDegrees > s.maximumSlopeDegrees ||
         !std::isfinite(s.minimumConnectedArea) || s.minimumConnectedArea <= 0 ||
-        !std::isfinite(s.minimumRouteSpan) || s.minimumRouteSpan <= 0)
+        !std::isfinite(s.minimumRouteSpan) || s.minimumRouteSpan <= 0 ||
+        !std::isfinite(s.fordDepth) || s.fordDepth < 0)
         throw std::invalid_argument("invalid terrain playability settings");
 }
 size_t Result::payloadBytes() const {
@@ -57,7 +58,8 @@ size_t Result::payloadBytes() const {
 }
 
 Result analyze(const TerrainSurface& ground, const std::function<bool(uint32_t)>& triangleHasWater,
-               const Settings& s, std::span<const CollisionSystem::CircleObstacle> obstacles) {
+               const Settings& s, std::span<const CollisionSystem::CircleObstacle> obstacles,
+               const std::function<bool(uint32_t)>& triangleIsFord) {
     auto start = std::chrono::steady_clock::now();
     validate(s);
     int n = ground.heightmap().resolution, q = n - 1;
@@ -85,7 +87,8 @@ Result analyze(const TerrainSurface& ground, const std::function<bool(uint32_t)>
         uint32_t cell = uint32_t(z) * q + x;
         auto indices = TerrainSurface::quadIndices(n, x, z);
         for (int t = 0; t < 2; ++t) {
-            if (triangleHasWater(2 * cell + t)) r.terrainFlags[cell] |= Water;
+            if (triangleHasWater(2 * cell + t))
+                r.terrainFlags[cell] |= triangleIsFord && triangleIsFord(2 * cell + t) ? SpawnSteep : Water;
             auto position = [&](uint32_t i) { return glm::dvec3(ground.position(i % n, i / n)); };
             auto a = position(indices[t * 3]);
             auto normal = glm::cross(position(indices[t * 3 + 1]) - a, position(indices[t * 3 + 2]) - a);
@@ -217,7 +220,10 @@ Result analyze(const TerrainSurface& ground, const std::function<bool(uint32_t)>
 
 Result analyze(const TerrainWater::Surface& water, const Settings& s,
                std::span<const CollisionSystem::CircleObstacle> obstacles) {
-    return analyze(water.ground(), [&](uint32_t triangle) { return water.triangleHasWater(triangle); }, s, obstacles);
+    return analyze(water.ground(), [&](uint32_t triangle) { return water.triangleHasWater(triangle); }, s, obstacles,
+                   s.fordDepth > 0 ? std::function<bool(uint32_t)>([&](uint32_t triangle) {
+                       return water.triangleDepth(triangle) <= s.fordDepth;
+                   }) : nullptr);
 }
 
 std::optional<Spawn> secondarySpawn(const Result& result, const TerrainSurface& ground) {

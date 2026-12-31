@@ -105,6 +105,7 @@ int main() {
         // Exercise the optional carving prototype even though runtime now
         // keeps only substantial lakes and skips stream incision.
         s.channelCarving.emplace(); s.streams->enabled = true;
+        s.macro.river = false; // its bed is cut between the two soil budgets compared below
         s.resolution = 33; s.erosion.duration = .25; s.erosion.rainDuration = .15;
         auto coarse = TerrainGenerator::build(s);
         for (int passes : {1, 2}) {

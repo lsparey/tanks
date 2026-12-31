@@ -5,6 +5,9 @@
 
 // CPU-owned runtime data, independently testable without a window or uploads.
 namespace TerrainRuntime {
+// Water a tank drives through on its way somewhere, as a share of its height: below the
+// top of the tracks. Routes, and the computer, go round anything deeper.
+inline constexpr float kFordOfHeight = .22f;
 TerrainGenerator::Settings recipe(uint32_t seed, float hullWidth, float hullLength,
                                   MacroTerrain::Landform = MacroTerrain::Landform::Mixed, int resolution = 257, int refinementPasses = 0,
                                   float tankHeight = 1.8f);

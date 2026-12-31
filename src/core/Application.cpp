@@ -317,7 +317,7 @@ std::pair<TerrainPlayability::Spawn, TerrainPlayability::Spawn> Application::cho
     // a bit more generous than the inset boundary would give.
     double minimumSeparation = double(ground.heightmap().worldSize) * 0.5;
     std::mt19937 spawnRng(worldSeed_ ^ 0x5fa17u);
-    if (auto pair = TerrainPlayability::randomSpawnPair(navigation, ground, spawnRng, minimumSeparation))
+    if (auto pair = TerrainPlayability::randomSpawnPair(navigation, ground, spawnRng, minimumSeparation, 20000))
         return *pair;
     // Fell back: no random pair at least half the map width apart was found
     // within the attempt budget (e.g. a small or oddly-shaped playable
@@ -2752,6 +2752,11 @@ void Application::applyReferenceCamera() {
 bool Application::isUnderwater(float x, float z) const {
     if (const auto& water = terrain_->state().water) return water->sampleAt(x, z).has_value();
     return WaterGenerator::isUnderwater(legacyWaterField_, x, z);
+}
+
+bool Application::tooDeepToDrive(float x, float z) const {
+    const auto level = waterLevelAt(x, z);
+    return level && *level - terrain_->heightAt(x, z) > TerrainRuntime::kFordOfHeight * tank_->height();
 }
 
 std::optional<float> Application::waterLevelAt(float x, float z) const {

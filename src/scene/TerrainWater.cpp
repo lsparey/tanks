@@ -78,7 +78,8 @@ std::optional<float> Surface::shorelineDistanceAt(float x, float z) const {
     if (!distance) return std::nullopt;
     return sampleAt(x, z) ? -*distance : *distance;
 }
-bool Surface::triangleHasWater(uint32_t index) const {
+float Surface::triangleDepth(uint32_t index) const {
+    float depth = 0;
     const auto& triangle = triangles_.at(index);
     int n = ground_.heightmap().resolution;
     uint32_t quad = index / 2;
@@ -86,10 +87,10 @@ bool Surface::triangleHasWater(uint32_t index) const {
     for (int k = 0; k < 3; ++k) {
         uint32_t i = indices[(index % 2) * 3 + k];
         float ground = ground_.heightmap().heights[i];
-        if ((triangle.lake >= 0 && triangle.lakeLevel > ground) ||
-            (triangle.stream && streamLevels_[i] > ground)) return true;
+        if (triangle.lake >= 0) depth = std::max(depth, triangle.lakeLevel - ground);
+        if (triangle.stream) depth = std::max(depth, streamLevels_[i] - ground);
     }
-    return false;
+    return depth;
 }
 size_t Surface::payloadBytes() const {
     return ground_.heightmap().heights.capacity() * sizeof(float) + ground_.shadingNormals().capacity() * sizeof(glm::vec3) +

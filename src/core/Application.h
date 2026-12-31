@@ -773,6 +773,8 @@ private:
     uint32_t taaHistoryPrimedFrames_ = 0;
 
     bool isUnderwater(float x, float z) const;
+    // Deeper than a ford (TerrainRuntime::kFordOfHeight): the computer drives round it.
+    bool tooDeepToDrive(float x, float z) const;
     // Standing-water surface height wherever (x, z) is wet, empty where dry
     // -- one query over whichever water system this run generated (the
     // TerrainWater surface or the legacy flood field). Drives shell

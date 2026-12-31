@@ -613,14 +613,20 @@ WEATHER on the start menu, or `--weather clear` (the default), `evening`, `overc
 (`src/scene/Weather.h`). It is only for show: the computer sees as well in mist as in sun.
 Rain (`shaders/rain.glsl`, `rain.vert`) wets the ground, plants and tanks, stands in puddles,
 and is drawn over the finished picture so that smoothing between frames does not wipe it out.
-Advanced maps retain substantial lakes: at least 100 square metres of water,
+Advanced maps have a river that crosses from edge to edge and runs on out of
+sight, except the basin landform, which keeps its lake. It has pools up to 0.82
+metres deep and fords between them, and routes, crates and starting places make
+use of both banks. The computer uses the fords too. After the storm, side valleys are cut by how much ground
+drains through each point (`Gullies`), down to the river and the lakes.
+
+Advanced maps also retain substantial lakes: at least 100 square metres of water,
 with room for a 6-metre-wide circle. Narrow streams and channel carving are
 disabled, and smaller pond depressions are filled before rebuilding hydrology
 so they leave no hidden holes in the driving surface. Deep lake beds are also
 raised to keep water within half the loaded tank's height. Rendering and
 gameplay queries use the same final ground and water.
-The new path uses the loaded tank's dimensions to select a dry spawn and route,
-then preserves that route during scenery placement. `--terrain-attempts 1..8`
+The new path uses the loaded tank's dimensions to select a dry spawn, and a route that
+crosses water only at fords (0.22 of its height), then preserves that route during scenery placement. `--terrain-attempts 1..8`
 explicitly bounds seed selection (default 1); logs record both requested and
 selected seeds. See [terrain runtime notes](docs/archive/TERRAIN_RUNTIME.md) for status,
 replay instructions and remaining acceptance work.

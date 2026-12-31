@@ -31,7 +31,9 @@ public:
     const TerrainSurface& ground() const { return ground_; }
     // Any positive-depth candidate on this actual ground triangle, including
     // arbitrarily small wet corners that a centre sample can miss.
-    bool triangleHasWater(uint32_t triangle) const;
+    bool triangleHasWater(uint32_t triangle) const { return triangleDepth(triangle) > 0; }
+    // The deepest water anywhere on it; zero when dry.
+    float triangleDepth(uint32_t triangle) const;
     const Mesh& mesh() const { return mesh_; }
     const std::vector<LakeWater::Shore>& shores() const { return shoreline_.segments(); }
     size_t shorelineIndexBytes() const { return shoreline_.indexBytes(); }

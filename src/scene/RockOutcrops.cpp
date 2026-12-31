@@ -100,7 +100,9 @@ Result apply(MacroTerrain::Fields& f, uint32_t seed, const Settings& s) {
             double ridged = 1 - std::abs(2 * fbm(seed ^ 0x51edu, world * 0.55, 4) - 1);
             double strength = std::min(1.0, double(s.terraceStrength) + .15 * crag);
             double bound = double(s.maximumChange) * (1 + crag);
-            double displaced = std::lerp(h, terrace, strength * expose) +
+            // Ledges only a few samples apart come out as ribs across the slope.
+            double drawn = std::max(crag, smoothstepAt(4.5f, 8.0f, float(strata) / (std::max(slope, .01f) * f.spacing)));
+            double displaced = std::lerp(h, terrace, strength * expose * drawn) +
                                (ridged - .5) * s.reliefAmplitude * expose;
             change[i] = float(std::clamp(displaced - h, -bound, bound));
             strip[i] = s.soilStripping * expose;

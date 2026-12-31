@@ -13,7 +13,7 @@ constexpr const char* kLandforms[] = {"MIXED", "HILLS", "RIDGES", "PLAIN", "BASI
 struct Choice { const char* title; const char* description; };
 constexpr Choice kChoices[ItemCount] = {
     {"ORIGINAL TERRAIN", "ROLLING HILLS AND A WINDING RIVER. LOADS QUICKLY."},
-    {"ADVANCED TERRAIN", "RAIN-WORN HILLS, ROCK FACES AND LAKES. SLOWER TO LOAD."},
+    {"ADVANCED TERRAIN", "RAIN-WORN HILLS, ROCK FACES, RIVERS AND LAKES. SLOWER."},
     {}, {}, {},
     {}, {}, {}, {}, {},
     {"FREEROAM", "DRIVE AND EXPLORE. NO OPPONENT AND NO TURNS."},

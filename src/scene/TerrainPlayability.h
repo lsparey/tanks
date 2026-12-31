@@ -17,7 +17,11 @@ struct Settings {
     float boundaryInsetFraction = .1f; // matches the current wall of light
     float maximumSlopeDegrees = 30, spawnSlopeDegrees = 12;
     double minimumConnectedArea = 400, minimumRouteSpan = 30;
+    // Water no deeper than this may be driven through but not started in. Zero
+    // keeps routes dry.
+    float fordDepth = 0;
 };
+// SpawnSteep also marks a ford: a way through, but no place to start.
 enum Flag : uint8_t { Water = 1, Steep = 2, SpawnSteep = 4, Obstacle = 8, Boundary = 16 };
 inline constexpr uint8_t kRouteBlocked = Water | Steep | Obstacle | Boundary;
 enum class Status { Ready, NoTraversableRegion, InsufficientArea, NoDrySpawn, InsufficientRouteSpan };
@@ -56,10 +60,12 @@ struct Result {
 // below) can still be analyzed -- e.g. legacy terrain's own bare heightmap
 // plus HeightmapFlood as its water test.
 Result analyze(const TerrainSurface& ground, const std::function<bool(uint32_t triangle)>& triangleHasWater,
-               const Settings& = {}, std::span<const CollisionSystem::CircleObstacle> obstacles = {});
+               const Settings& = {}, std::span<const CollisionSystem::CircleObstacle> obstacles = {},
+               const std::function<bool(uint32_t triangle)>& triangleIsFord = {});
 
 // Convenience overload for the combined-water (drained-valley) pipeline;
-// forwards to the overload above using water's own triangleHasWater.
+// forwards to the overload above using water's own triangleHasWater, and its
+// depth where Settings::fordDepth allows fords.
 Result analyze(const TerrainWater::Surface& water, const Settings& = {},
                std::span<const CollisionSystem::CircleObstacle> obstacles = {});
 void validate(const Settings&);

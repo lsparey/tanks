@@ -90,7 +90,7 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 | P11 | Automatic dynamic resolution on top of the existing fixed render scale. | S | Base | carried |
 | P12 | Set and enforce a memory cap. Last observed GPU allocation was about 462 MiB, before terrain refinement. | S | Base | carried |
 | P13 | Uncapped present mode for benchmarking, so vsync does not hide gains. | S | Base | carried |
-| P14 | Generation speed: cache maps by seed and settings, or move erosion to compute. Loading takes 3.2-3.3 s on seed 7331 against a 5.3 s target, so only if T4 needs it. | M | Base | carried |
+| P14 | Generation speed: cache maps by seed and settings, or move erosion to compute. Making an advanced map takes 2.0-3.4 s on the development laptop, 0.4-0.6 s of it for the river and side valleys. A second storm on the refined grid cost 1-5 s more and changed nothing visible. | M | Base | carried |
 
 ## Terrain realism
 
@@ -99,10 +99,8 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 | T4 | **Finish the landforms.** Knolls, scarps, hollows and breaks of slope at tank scale are done on both kinds of map (`GroundRelief`). Left: sunken lanes and ditches, which belong with T10, and scree slopes. | S | Base | new |
 | T5 | **Finish the rock faces.** Broken ledges, side-projected stone and fallen blocks are done. Left: cliffs tall enough to be landmarks, which needs the ground itself to change, and rock faces on the hills outside the play area. | M | Base | new |
 | T7 | **More kinds of plant**, such as cow parsley, foxgloves and brambles, to join the bushes, reeds, nettles, thistles, docks and ferns (`PlantGeometry`), which are done. | M | Base | new |
-| T9 | **Streams on advanced maps.** Basic maps have a real river now. Advanced maps still have only lakes: their streams were disabled for looking too narrow and appearing from nowhere, so a course from edge to edge like the basic one is the way in. | M | Base | carried |
 | T10 | **Man-made features on the map.** One hedge crosses each map (`Hedgerows`). More looked wrong: a pattern of fields needs something to explain it. Anything further, such as a track with its gate and walls, should be placed together as one believable group. | M | Base | new |
 | T11 | Dropped: the orange boundary stripe stays as it is, by choice (December 2026). | - | - | - |
-| T12 | Finer erosion detail: a small-scale pass on the refined surface. Raising the whole erosion grid was tried and did not help. | M | Base | new |
 | T13 | Lasting ground damage: ruts, craters and flattened grass. Craters also affect collision, water and routes. | L | Base | carried |
 | T14 | Extended driving checks on generated maps, across seeds and landforms. | S | Base | carried |
 | T15 | Climate and biomes from temperature and rainfall. Deferred at Luke's request while British summer is refined. | L | Base | carried |
