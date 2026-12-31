@@ -1,21 +1,17 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
-#include <filesystem>
-#include <memory>
 #include <optional>
 #include <string>
-#include <vector>
 
 #include <glm/vec2.hpp>
 
-#include "CommandContext.h"
 #include "VulkanContext.h"
 
 // NVIDIA DLSS: takes the place of TaaBlendPass, making a full-size picture out of a smaller
-// one. Only in builds given NVIDIA's SDK (TANKS_DLSS_SDK in CMakeLists.txt), and only on their
-// RTX cards. Everywhere else this is an empty shell that says it is not available, and nothing
-// of NVIDIA's is called.
+// one. Only on their RTX cards on Windows, once a player has had the game download NVIDIA's files
+// (io/DlssFiles.h), which Streamline.h loads. Everywhere else it only says it is not available.
 class Dlss {
 public:
     // In the menu's order. Auto picks one of the others to suit the screen.
@@ -30,17 +26,9 @@ public:
     // For trying the other way round on a card we cannot sit in front of. See --dlss-try.
     struct Trial {
         glm::vec2 jitterSign{1.0f}, motionSign{1.0f};
-        bool fixedExposure = false;
         std::optional<float> textureBias;
     };
     static Trial trial;
-
-    // What it needs switched on when Vulkan starts, of what is there to be had.
-    static std::vector<std::string> instanceExtensions();
-    static std::vector<std::string> deviceExtensions(VkInstance instance, VkPhysicalDevice card);
-
-    // Whether this build has it at all.
-    static bool inBuild();
 
     explicit Dlss(VulkanContext& ctx);
     ~Dlss();
@@ -56,9 +44,9 @@ public:
     std::optional<VkExtent2D> renderExtent(int mode, VkExtent2D output) const;
 
     // The graphics card must be idle for these. False if it could not be set up.
-    bool start(CommandContext& commands, int mode, VkExtent2D render, VkExtent2D output);
+    bool start(int mode, VkExtent2D render, VkExtent2D output);
     void stop();
-    bool running() const { return feature_ != nullptr; }
+    bool running() const { return running_; }
 
     struct Input {
         VkImage colour, motion, depth;
@@ -66,7 +54,6 @@ public:
         VkFormat colourFormat, motionFormat, depthFormat;
         glm::vec2 jitter;  // how far the picture is shifted, in rendered pixels, right and down
         bool reset;        // nothing before this frame belongs with it
-        float milliseconds;
     };
     // The images in must be readable by compute shaders. What comes out is readable by fragment
     // shaders. False if it failed, when it holds nothing.
@@ -78,10 +65,14 @@ private:
     void destroyOutput();
 
     VulkanContext& ctx_;
-    bool available_ = false, initialised_ = false;
+    bool available_ = false, running_ = false;
+    bool proven_ = false;  // has drawn several frames without ending the game
+    uint32_t used_ = 0;    // frames since it was started
     std::string status_;
-    void* capabilities_ = nullptr;  // NVSDK_NGX_Parameter
-    void* feature_ = nullptr;       // NVSDK_NGX_Handle
+    void* sizes_ = nullptr;   // slDLSSGetOptimalSettings
+    void* choose_ = nullptr;  // slDLSSSetOptions
+    mutable VkExtent2D asked_{};
+    mutable std::array<std::optional<VkExtent2D>, ModeCount> answers_;  // for a screen of that size
     VkExtent2D render_{}, size_{};
     VkImage output_ = VK_NULL_HANDLE;
     VkDeviceMemory memory_ = VK_NULL_HANDLE;

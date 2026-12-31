@@ -8,9 +8,9 @@
 #include <string>
 #include <vector>
 
-#include "Dlss.h"
 #include "RayTracingFunctions.h"
 #include "RayTracingSupport.h"
+#include "Streamline.h"
 #include "VulkanCheck.h"
 
 namespace {
@@ -199,6 +199,7 @@ int scoreDevice(VkPhysicalDevice device, VkSurfaceKHR surface) {
 }  // namespace
 
 VulkanContext::VulkanContext(GLFWwindow* window) : window_(window) {
+    Streamline::load();
     createInstance();
     setupDebugMessenger();
     createSurface();
@@ -207,6 +208,7 @@ VulkanContext::VulkanContext(GLFWwindow* window) : window_(window) {
 }
 
 VulkanContext::~VulkanContext() {
+    Streamline::unload();
     if (device_ != VK_NULL_HANDLE) vkDestroyDevice(device_, nullptr);
     if (debugMessenger_ != VK_NULL_HANDLE) {
         destroyDebugUtilsMessengerEXT(instance_, debugMessenger_, nullptr);
@@ -230,7 +232,7 @@ void VulkanContext::createInstance() {
     appInfo.apiVersion = VK_API_VERSION_1_3;
 
     auto extensions = getRequiredInstanceExtensions();
-    const std::vector<std::string> forDlss = Dlss::instanceExtensions();
+    const std::vector<std::string> forDlss = Streamline::instanceExtensions();
     addMissing(extensions, forDlss);
 
     VkInstanceCreateInfo createInfo{};
@@ -347,6 +349,12 @@ void VulkanContext::createLogicalDevice() {
     features13.dynamicRendering = VK_TRUE;
     features13.synchronization2 = VK_TRUE;
     features13.pNext = &rtFeatures.bufferDeviceAddress;
+    // DLSS needs more of what came with Vulkan 1.2, which has to be asked for in one place.
+    VkPhysicalDeviceVulkan12Features features12{};
+    features12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+    features12.bufferDeviceAddress = VK_TRUE;
+    features12.pNext = &rtFeatures.accelerationStructure;
+    if (Streamline::addFeatures(physicalDevice_, features12)) features13.pNext = &features12;
 
     VkPhysicalDeviceFeatures2 features2{};
     features2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
@@ -371,7 +379,7 @@ void VulkanContext::createLogicalDevice() {
     maxIndirectDrawCount_ = properties.limits.maxDrawIndirectCount;
 
     std::vector<const char*> extensions = kDeviceExtensions;
-    const std::vector<std::string> forDlss = Dlss::deviceExtensions(instance_, physicalDevice_);
+    const std::vector<std::string> forDlss = Streamline::deviceExtensions(physicalDevice_);
     addMissing(extensions, forDlss);
 
     VkDeviceCreateInfo createInfo{};
@@ -392,4 +400,5 @@ void VulkanContext::createLogicalDevice() {
     vkGetDeviceQueue(device_, presentQueueFamily_, 0, &presentQueue_);
 
     loadRayTracingFunctions(device_);
+    Streamline::connect(instance_, physicalDevice_, device_, graphicsQueueFamily_);
 }

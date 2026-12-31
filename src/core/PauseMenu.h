@@ -2,6 +2,8 @@
 
 #include <cstdint>
 #include <span>
+#include <string>
+#include <string_view>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -17,7 +19,7 @@
 // through layout()'s hit rectangles and applies the results (toggling
 // renderer options, quitting) itself.
 namespace PauseMenu {
-enum class Page { Root, Controls, Graphics, Sound, Help, Credits };
+enum class Page { Root, Controls, Graphics, Sound, Help, Credits, Dlss };
 
 // One row of the Graphics page; the order here is the order drawn.
 enum class GraphicsRow { Display, Dlss, Fsr, Resolution, Shadows, TreeShadows, BouncedLight, RayQuality, AmbientOcclusion, TreeDetail, Reflections, AntiAliasing, Glow, Count };
@@ -52,7 +54,23 @@ const char* fsrName(int mode);  // and Fsr::Mode's
 
 // Item ids reported by layout(). Graphics rows are ItemGraphicsRow +
 // int(GraphicsRow), and Sound rows likewise.
-enum Item : int { ItemControls, ItemGraphics, ItemSound, ItemHelp, ItemCredits, ItemNewGame, ItemQuit, ItemBack, ItemLicences, ItemGraphicsRow, ItemSoundRow = ItemGraphicsRow + int(GraphicsRow::Count) };
+enum Item : int { ItemControls, ItemGraphics, ItemSound, ItemHelp, ItemCredits, ItemNewGame, ItemQuit, ItemBack, ItemLicences,
+                   ItemDlssText, ItemDlssAccept, ItemDlssFile, ItemDlssStop, ItemDlssAgain, ItemGraphicsRow, ItemSoundRow = ItemGraphicsRow + int(GraphicsRow::Count) };
+
+// NVIDIA DLSS where the card could use it but NVIDIA's files are not there yet. Its row then leads
+// to a page that shows their licence and fetches the files once it is accepted.
+struct DlssOffer {
+    enum class Stage { None, Offered, FetchingLicence, Licence, Fetching, Done, Failed, Unavailable };
+    Stage stage = Stage::None;
+    int percent = 0;
+    std::string why;                 // it did not work
+    bool endedBadly = false;         // the game ended while it was starting last time
+    std::vector<std::string> lines;  // the licence, from wrapped()
+    int sheet = 0;                   // which part of it is shown
+};
+// A long text in lines that fit the page, in letters the lettering has.
+std::vector<std::string> wrapped(std::string_view text);
+int sheets(const DlssOffer& offer);
 
 struct State {
     Page page = Page::Root;
@@ -62,6 +80,7 @@ struct State {
     Graphics graphics;
     InputDevice device = InputDevice::Keyboard;  // whose buttons are named
     Credits::About about;
+    DlssOffer dlss;
 };
 
 struct Rect {

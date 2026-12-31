@@ -171,6 +171,14 @@ find_package(Stb REQUIRED)
 # Header-only, like Stb; no imported target to link.
 find_path(MINIAUDIO_INCLUDE_DIR "miniaudio.h" REQUIRED)
 
+# Fetches and checks NVIDIA's files for DLSS, when a player asks for them.
+add_library(dlss_files STATIC src/io/DlssFiles.cpp)
+target_include_directories(dlss_files PUBLIC src PRIVATE ${Stb_INCLUDE_DIR})
+target_link_libraries(dlss_files PUBLIC combat_hud Threads::Threads)
+if(WIN32)
+    target_link_libraries(dlss_files PUBLIC winhttp wintrust crypt32)
+endif()
+
 add_executable(audio_probe tools/AudioProbe.cpp src/audio/AudioEngine.cpp)
 target_include_directories(audio_probe PRIVATE src ${MINIAUDIO_INCLUDE_DIR})
 target_link_libraries(audio_probe PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
@@ -209,6 +217,7 @@ add_executable(tanks
     src/render/GroundLightPass.cpp
     src/render/TaaBlendPass.cpp
     src/render/Dlss.cpp
+    src/render/Streamline.cpp
     src/render/Fsr.cpp
     src/render/Backdrop.cpp
     src/render/Texture.cpp
@@ -270,6 +279,7 @@ target_link_libraries(tanks PRIVATE
     Threads::Threads
     terrain_generation
     combat_hud
+    dlss_files
     # miniaudio dlopens the platform audio backend (ALSA/PulseAudio) at
     # runtime rather than linking it.
     ${CMAKE_DL_LIBS}
@@ -282,7 +292,14 @@ if(WIN32)
         OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/tools/icon/tanks.ico")
 endif()
 
-include(cmake/Dlss.cmake)
+# Only what describes NVIDIA's libraries. Nothing links to them: see src/render/Streamline.h.
+target_include_directories(tanks SYSTEM PRIVATE third_party/streamline)
+if(WIN32)
+    add_executable(dlss_probe tools/DlssProbe.cpp src/render/Streamline.cpp src/io/GameFiles.cpp)
+    target_compile_definitions(dlss_probe PRIVATE ASSET_ROOT="${CMAKE_SOURCE_DIR}")
+    target_include_directories(dlss_probe SYSTEM PRIVATE third_party/streamline)
+    target_link_libraries(dlss_probe PRIVATE dlss_files Vulkan::Vulkan)
+endif()
 include(cmake/CompileShaders.cmake)
 compile_shaders(tanks basic.vert basic.frag grass.vert tree_shadow.vert foliage_depth.vert foliage_depth.frag leaf_cutout.frag hud.vert hud.frag tonemap.vert tonemap.frag bloom.frag ground_light.frag taa_blend.frag particle.vert particle.frag rain.vert rain.frag)
 
@@ -300,6 +317,7 @@ install(DIRECTORY shaders/ DESTINATION shaders FILES_MATCHING PATTERN "*.spv")
 install(DIRECTORY assets/ DESTINATION assets)
 install(FILES LICENSE.md DESTINATION .)
 install(FILES third_party/fsr3/LICENSE.txt DESTINATION licenses RENAME amd-fsr.txt)
+install(FILES third_party/streamline/license.txt DESTINATION licenses RENAME nvidia-streamline-headers.txt)
 # The libraries built into the program ask for their licences to go with it.
 foreach(LIBRARY assimp glfw3 glm jhasse-poly2tri kubazip miniaudio minizip polyclipping pugixml rapidjson stb utfcpp zlib)
     install(FILES "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/${LIBRARY}/copyright"
@@ -313,6 +331,20 @@ set(CPACK_PACKAGE_FILE_NAME "tanks-${CMAKE_SYSTEM_NAME}")
 include(CPack)
 
 if(BUILD_TESTING)
+    add_executable(dlss_files_test tests/DlssFilesTest.cpp)
+    target_link_libraries(dlss_files_test PRIVATE dlss_files)
+    add_test(NAME dlss_files COMMAND dlss_files_test)
+    if(NOT WIN32)
+        # In place of NVIDIA's library, to run the game's side of DLSS on any card. See its first lines.
+        set(STAND_IN_SHADER "${CMAKE_BINARY_DIR}/stand_in/stand_in_upscale.comp.inc")
+        file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/stand_in")
+        add_custom_command(OUTPUT ${STAND_IN_SHADER}
+            COMMAND ${GLSLC_EXECUTABLE} --target-env=vulkan1.3 -mfmt=c ${CMAKE_SOURCE_DIR}/tests/stand_in_upscale.comp -o ${STAND_IN_SHADER}
+            DEPENDS tests/stand_in_upscale.comp VERBATIM)
+        add_library(streamline_stand_in MODULE tests/StreamlineStandIn.cpp ${STAND_IN_SHADER})
+        target_include_directories(streamline_stand_in SYSTEM PRIVATE third_party/streamline "${CMAKE_BINARY_DIR}/stand_in")
+        target_link_libraries(streamline_stand_in PRIVATE Vulkan::Vulkan ${CMAKE_DL_LIBS})
+    endif()
     add_executable(ground_material_test tests/GroundMaterialTest.cpp src/scene/GroundMaterials.cpp)
     target_compile_definitions(ground_material_test PRIVATE ASSET_ROOT="${CMAKE_SOURCE_DIR}")
     target_include_directories(ground_material_test PRIVATE src ${Stb_INCLUDE_DIR})

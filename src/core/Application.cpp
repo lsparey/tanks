@@ -39,6 +39,7 @@
 #include "../render/Buffer.h"
 #include "../render/DrawStatistics.h"
 #include "../render/ScreenshotWriter.h"
+#include "../render/Streamline.h"
 #include "../render/VulkanCheck.h"
 #include "../scene/BarkTextureGenerator.h"
 #include "../scene/BoundaryGenerator.h"
@@ -1121,7 +1122,7 @@ void Application::showLoading(LoadingScreen::Stage stage, float fraction, std::s
     presentOverlay([&] { darkenBackdrop(); loadingScreen_.draw(*hud_, {swapchain_->extent().width, swapchain_->extent().height}); });
 }
 
-Credits::About Application::about() const { return {TANKS_REVISION, Dlss::inBuild()}; }
+Credits::About Application::about() const { return {TANKS_REVISION, Streamline::loaded()}; }
 
 // So that lettering on it is easy to read, with the picture still there.
 void Application::darkenBackdrop() {
@@ -1184,7 +1185,7 @@ void Application::presentOverlay(const std::function<void()>& draw) {
 
     uint32_t imageIndex = 0;
     VkResult acquireResult =
-        vkAcquireNextImageKHR(context_->device(), swapchain_->handle(), 50'000'000,
+        Streamline::calls().acquireNextImage(context_->device(), swapchain_->handle(), 50'000'000,
                                frame.imageAvailable, VK_NULL_HANDLE, &imageIndex);
     if (acquireResult != VK_SUCCESS && acquireResult != VK_SUBOPTIMAL_KHR) return;
 
@@ -1305,7 +1306,7 @@ void Application::presentOverlay(const std::function<void()>& draw) {
     presentInfo.swapchainCount = 1;
     presentInfo.pSwapchains = swapchains;
     presentInfo.pImageIndices = &imageIndex;
-    VkResult presentResult = vkQueuePresentKHR(context_->presentQueue(), &presentInfo);
+    VkResult presentResult = Streamline::calls().queuePresent(context_->presentQueue(), &presentInfo);
     if (presentResult != VK_SUCCESS && presentResult != VK_SUBOPTIMAL_KHR &&
         presentResult != VK_ERROR_OUT_OF_DATE_KHR) {
         throw std::runtime_error("failed to present loading progress frame");
@@ -1339,6 +1340,7 @@ void Application::cleanup() noexcept {
     bloomPass_.reset();
     groundLight_.reset();
     particlePass_.reset();
+    dlssDownload_.reset();
     dlss_.reset();
     fsr_.reset();
     backdrop_.reset();
@@ -1648,10 +1650,11 @@ void Application::mainLoop() {
             closePauseMenu();
         } else if ((escapeKeyDown && !prevEscapeKeyDown_) || back || gamepad_.pressed(Gamepad::Menu)) {
             if (!pauseMenuOpen_) openPauseMenu();
-            else if (pauseMenu_.page != PauseMenu::Page::Root) { pauseMenu_.page = PauseMenu::Page::Root; pauseMenu_.focus = 0; }
+            else if (pauseMenu_.page != PauseMenu::Page::Root) activatePauseMenuItem(PauseMenu::ItemBack);
             else closePauseMenu();
         }
         prevEscapeKeyDown_ = escapeKeyDown;
+        if (dlssDownload_ && !pauseMenuOpen_) updateDlssOffer();  // it goes on while they play
 
         double now = glfwGetTime();
         float deltaTime = (weaponPreview_ || shadowPreview_ || drivePreview_ || matchPreview_) ? 1.0f/60.0f : static_cast<float>(now - lastFrameTime_);
@@ -2238,11 +2241,45 @@ void Application::closePauseMenu() {
     input_->resetMouse();
 }
 
+void Application::updateDlssOffer() {
+    using Stage = PauseMenu::DlssOffer::Stage;
+    using Fetching = DlssFiles::Download::Stage;
+    PauseMenu::DlssOffer& offer = pauseMenu_.dlss;
+    offer.endedBadly = Streamline::endedBadly();
+    if (!dlssDownload_) {
+        const VkExtent2D screen = swapchain_->extent();
+        const bool useful = Streamline::couldUse(context_->physicalDevice()) && screen.width >= 1920 && screen.height >= 1080;
+        offer.stage = !useful || dlss_->modes(screen) ? Stage::None : Streamline::missing() ? Stage::Offered : Stage::Unavailable;
+        if (offer.stage == Stage::Unavailable) offer.why = dlss_->status();
+        return;
+    }
+    offer.percent = dlssDownload_->percent();
+    const Stage before = offer.stage;
+    switch (dlssDownload_->stage()) {
+        case Fetching::FetchingLicence: offer.stage = Stage::FetchingLicence; break;
+        case Fetching::Licence: offer.stage = Stage::Licence; break;
+        case Fetching::Fetching: offer.stage = Stage::Fetching; break;
+        case Fetching::Done: offer.stage = Stage::Done; break;
+        case Fetching::Failed: offer.stage = Stage::Failed; break;
+    }
+    if (offer.stage == before) return;
+    if (offer.stage == Stage::Licence && offer.lines.empty()) offer.lines = PauseMenu::wrapped(dlssDownload_->licence());
+    if (offer.stage == Stage::Failed) offer.why = dlssDownload_->why();
+    if (offer.stage == Stage::Done) {
+        // Looked at afresh by the next game, whose Vulkan is started anew.
+        Streamline::filesChanged();
+        Streamline::tryAgain();
+        std::cout << "NVIDIA's files for DLSS are ready for the next game\n";
+    }
+    if (pauseMenu_.page == PauseMenu::Page::Dlss) pauseMenu_.focus = 0;
+}
+
 void Application::updatePauseMenu() {
     auto extent = swapchain_->extent();
     glm::vec2 viewport(extent.width, extent.height);
     pauseMenu_.matchActive = matchEnabled_;
     pauseMenu_.device = inputDevice_;
+    updateDlssOffer();
     auto buttons = PauseMenu::layout(viewport, pauseMenu_);
     if (buttons.empty()) return;
     pauseMenu_.focus = std::clamp(pauseMenu_.focus, 0, int(buttons.size()) - 1);
@@ -2272,6 +2309,8 @@ void Application::updatePauseMenu() {
     prevMenuLeftDown_ = left;
     prevMenuRightDown_ = right;
     const auto volumeRow = [&](int button) { return PauseMenu::volumeOf(PauseMenu::SoundRow(buttons[button].item - PauseMenu::ItemSoundRow)); };
+    if (pauseMenu_.page == PauseMenu::Page::Dlss && turned)
+        pauseMenu_.dlss.sheet = std::clamp(pauseMenu_.dlss.sheet + turned, 0, PauseMenu::sheets(pauseMenu_.dlss) - 1);
     if (pauseMenu_.page == PauseMenu::Page::Sound) {
         if (const auto volume = volumeRow(pauseMenu_.focus); volume && turned) changeVolume(volume, volumes_.*volume + turned * PauseMenu::kVolumeStep);
         if (mouse && pauseMenu_.hovered >= 0)
@@ -2307,7 +2346,12 @@ void Application::activatePauseMenuItem(int item) {
             return;
         case PauseMenu::ItemNewGame: playAnother(true); return;
         case PauseMenu::ItemQuit: glfwSetWindowShouldClose(window_, GLFW_TRUE); return;
-        case PauseMenu::ItemBack: open(PauseMenu::Page::Root); return;
+        case PauseMenu::ItemBack: open(pauseMenu_.page == PauseMenu::Page::Dlss ? PauseMenu::Page::Graphics : PauseMenu::Page::Root); return;
+        case PauseMenu::ItemDlssText: pauseMenu_.dlss.sheet = (pauseMenu_.dlss.sheet + 1) % PauseMenu::sheets(pauseMenu_.dlss); return;
+        case PauseMenu::ItemDlssAccept: dlssDownload_->accept(); pauseMenu_.focus = 0; return;
+        case PauseMenu::ItemDlssFile: showTextFile(dlssDownload_->licenceFile()); return;
+        case PauseMenu::ItemDlssStop: dlssDownload_->stop(); pauseMenu_.focus = 0; return;
+        case PauseMenu::ItemDlssAgain: dlssDownload_->again(); pauseMenu_.focus = 0; return;
         default: break;
     }
     const PauseMenu::Graphics before = chosenGraphics();
@@ -2322,6 +2366,13 @@ void Application::activatePauseMenuItem(int item) {
         case PauseMenu::GraphicsRow::Display: fullScreenRequested_ = true; break;
         case PauseMenu::GraphicsRow::Dlss: {
             const uint32_t modes = dlss_->modes(swapchain_->extent());
+            if (!modes) {
+                // Nothing goes online until the player opens this page, and then only for the licence.
+                if (pauseMenu_.dlss.stage == PauseMenu::DlssOffer::Stage::Offered) dlssDownload_ = std::make_unique<DlssFiles::Download>(DlssFiles::folder());
+                pauseMenu_.dlss.sheet = 0;
+                open(PauseMenu::Page::Dlss);
+                return;
+            }
             int next = before.dlss;
             do next = (next + 1) % Dlss::ModeCount; while (next != Dlss::Off && !(modes >> next & 1u));
             setUpscaling(next, next == Dlss::Off ? before.fsr : int(Fsr::Off));
@@ -4378,7 +4429,7 @@ void Application::chooseUpscaler() {
     VkExtent2D exact{};
     if (dlssMode_ != Dlss::Off && (dlss_->modes(screen) >> dlssMode_ & 1u)) {
         const auto drawn = dlss_->renderExtent(dlssMode_, screen);
-        if (drawn && dlss_->start(*commands_, dlssMode_, *drawn, screen)) exact = *drawn;
+        if (drawn && dlss_->start(dlssMode_, *drawn, screen)) exact = *drawn;
     }
     if (!dlss_->running()) {
         const auto drawn = fsr_->renderExtent(fsrMode_, screen);
@@ -4923,7 +4974,7 @@ void Application::drawFrame() {
     uint32_t imageIndex = 0;
     phaseStart = FrameProfiler::Clock::now();
     VkResult acquireResult =
-        vkAcquireNextImageKHR(context_->device(), swapchain_->handle(), UINT64_MAX,
+        Streamline::calls().acquireNextImage(context_->device(), swapchain_->handle(), UINT64_MAX,
                                frame.imageAvailable, VK_NULL_HANDLE, &imageIndex);
     performanceSample_.ms[FrameProfiler::Acquire] = FrameProfiler::elapsedMs(phaseStart);
     if (acquireResult == VK_ERROR_OUT_OF_DATE_KHR) {
@@ -6587,7 +6638,6 @@ void Application::drawFrame() {
             in.depthFormat = swapchain_->depthFormat();
             in.jitter = shift;
             in.reset = viewCut;
-            in.milliseconds = milliseconds;
             // If it ever fails, this frame is lost and the next is drawn without it.
             dlssFailed_ = !dlss_->evaluate(frame.commandBuffer, in);
         }
@@ -6849,7 +6899,7 @@ void Application::drawFrame() {
     presentInfo.pImageIndices = &imageIndex;
 
     phaseStart = FrameProfiler::Clock::now();
-    VkResult presentResult = vkQueuePresentKHR(context_->presentQueue(), &presentInfo);
+    VkResult presentResult = Streamline::calls().queuePresent(context_->presentQueue(), &presentInfo);
     performanceSample_.ms[FrameProfiler::Present] = FrameProfiler::elapsedMs(phaseStart);
     performanceFrameValid_ = !captureScreenshot;
     if (presentResult == VK_ERROR_OUT_OF_DATE_KHR || presentResult == VK_SUBOPTIMAL_KHR ||

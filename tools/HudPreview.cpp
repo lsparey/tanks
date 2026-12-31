@@ -9,7 +9,7 @@
 #include <vector>
 
 int main(int argc,char** argv) {
-    if (argc<2) { std::cerr<<"Usage: hud_preview output.svg [width height] [help] [start|over|menu|controls|graphics|help-page|sound|credits|dlss|fsr|splash|loading|new-game|join|sight|on-target|mortar|too-close|free|out-of-sight|supply|hold|end|-] [xbox|playstation]\n"; return 1; }
+    if (argc<2) { std::cerr<<"Usage: hud_preview output.svg [width height] [help] [start|over|menu|controls|graphics|help-page|sound|credits|dlss|dlss-licence|dlss-download|dlss-done|dlss-failed|fsr|splash|loading|new-game|join|sight|on-target|mortar|too-close|free|out-of-sight|supply|hold|end|-] [xbox|playstation]\n"; return 1; }
     float width=argc>2 ? std::stof(argv[2]) : 1280;
     float height=argc>3 ? std::stof(argv[3]) : 720;
     if (width<=0 || height<=0) return 1;
@@ -111,6 +111,17 @@ int main(int argc,char** argv) {
     else if (banner=="sound") { menu.page=PauseMenu::Page::Sound; menu.graphics.masterVolume=70; menu.graphics.engineVolume=40; }
     else if (banner=="credits") menu.page=PauseMenu::Page::Credits;
     else if (banner=="dlss") { menu.page=PauseMenu::Page::Graphics; menu.graphics.dlss=2; menu.graphics.dlssModes=0x7e; }
+    else if (banner.starts_with("dlss-")) {
+        using Stage=PauseMenu::DlssOffer::Stage;
+        menu.page=PauseMenu::Page::Dlss;
+        menu.hovered=-1;
+        menu.dlss.percent=42;
+        menu.dlss.why="nvngx_dlss.dll: GitHub could not be reached (12007)";
+        menu.dlss.stage=banner=="dlss-licence" ? Stage::Licence : banner=="dlss-download" ? Stage::Fetching : banner=="dlss-done" ? Stage::Done : Stage::Failed;
+        // The licence is not here to be shown, so a file of any words can be given in its place.
+        std::ifstream words(argc>7 ? argv[7] : "");
+        menu.dlss.lines=PauseMenu::wrapped(std::string(std::istreambuf_iterator<char>(words),{}));
+    }
     else if (banner=="fsr") { menu.page=PauseMenu::Page::Graphics; menu.graphics.fsr=1; menu.graphics.fsrModes=0x3e; menu.graphics.dlssModes=0x7e; }
     else if (banner=="help-page") menu.page=PauseMenu::Page::Help;
     else showMenu=false;

@@ -2,21 +2,15 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 #include <iostream>
-#include <sstream>
-#include <system_error>
+#include <iterator>
 
-#include "SingleTimeCommands.h"
+#include <sl.h>
+#include <sl_dlss.h>
+
+#include "Streamline.h"
 #include "VulkanCheck.h"
 #include "VulkanUtils.h"
-#include "../core/SavedSettings.h"
-#include "../io/GameFiles.h"
-
-#ifdef TANKS_DLSS
-#include <nvsdk_ngx_helpers.h>
-#include <nvsdk_ngx_helpers_vk.h>
-#endif
 
 Dlss::Trial Dlss::trial;
 
@@ -40,84 +34,34 @@ float Dlss::textureBias(VkExtent2D render, VkExtent2D output) {
     return std::min(0.0f, float(std::log2(double(render.width) / output.width)) - 1.0f);
 }
 
-#ifdef TANKS_DLSS
-
 namespace {
-constexpr uint32_t kNvidia = 0x10DE;
-// Tells NVIDIA's driver this game from others. Never change it.
-constexpr const char* kProject = "b3f0a6de-7c1b-4d0e-9a4c-2f8e6b51d7a3";
-constexpr const char* kEngineVersion = "1.0";
+const sl::ViewportHandle kPicture{0u};  // there is only ever the one
 
-// A place it may write its logs, and where its library is besides the program's own folder.
-struct Places {
-    std::wstring data;
-    std::wstring library;
-    const wchar_t* list[1];
-    NVSDK_NGX_FeatureCommonInfo common{};
-    NVSDK_NGX_FeatureDiscoveryInfo discovery{};
+template <typename Function>
+Function* core(const char* name) { return reinterpret_cast<Function*>(Streamline::function(name)); }
 
-    Places() {
-        std::error_code error;
-        std::filesystem::path folder = SavedSettings::file(isPackagedGame()).parent_path();
-        if (folder.empty()) folder = std::filesystem::temp_directory_path(error);
-        std::filesystem::create_directories(folder, error);
-        data = folder.wstring();
-        library = programFolder().wstring();
-        list[0] = library.c_str();
-        common.PathListInfo.Path = list;
-        common.PathListInfo.Length = 1;
-        discovery.SDKVersion = NVSDK_NGX_Version_API;
-        discovery.FeatureID = NVSDK_NGX_Feature_SuperSampling;
-        discovery.Identifier.IdentifierType = NVSDK_NGX_Application_Identifier_Type_Project_Id;
-        discovery.Identifier.v.ProjectDesc.ProjectId = kProject;
-        discovery.Identifier.v.ProjectDesc.EngineType = NVSDK_NGX_ENGINE_TYPE_CUSTOM;
-        discovery.Identifier.v.ProjectDesc.EngineVersion = kEngineVersion;
-        discovery.ApplicationDataPath = data.c_str();
-        discovery.FeatureInfo = &common;
-    }
-};
-Places& places() {
-    static Places p;
-    return p;
-}
+std::string describe(sl::Result result) { return "error " + std::to_string(int(result)); }
 
-std::string describe(NVSDK_NGX_Result result) {
-    std::string text;
-    for (const wchar_t* c = GetNGXResultAsString(result); c && *c; ++c) text += *c < 128 ? char(*c) : '?';
-    std::ostringstream code;
-    code << text << " (0x" << std::hex << uint32_t(result) << ')';
-    return code.str();
-}
-
-bool isNvidia(VkPhysicalDevice card) {
-    VkPhysicalDeviceProperties properties;
-    vkGetPhysicalDeviceProperties(card, &properties);
-    return properties.vendorID == kNvidia;
-}
-
-std::vector<std::string> ofThose(const VkExtensionProperties* wanted, uint32_t count, const std::vector<VkExtensionProperties>& had) {
-    std::vector<std::string> names;
-    for (uint32_t i = 0; i < count; ++i) {
-        // Part of Vulkan itself since 1.2, which the game asks for; the two may not be mixed.
-        if (std::strcmp(wanted[i].extensionName, "VK_EXT_buffer_device_address") == 0) continue;
-        const bool there = std::any_of(had.begin(), had.end(), [&](const auto& e) { return std::strcmp(e.extensionName, wanted[i].extensionName) == 0; });
-        if (there) names.emplace_back(wanted[i].extensionName);
-        else std::cerr << "DLSS asks for " << wanted[i].extensionName << ", which is missing\n";
-    }
-    return names;
-}
-
-NVSDK_NGX_PerfQuality_Value quality(int mode) {
+sl::DLSSMode quality(int mode) {
     switch (mode) {
-        case Dlss::Quality: return NVSDK_NGX_PerfQuality_Value_MaxQuality;
-        case Dlss::Balanced: return NVSDK_NGX_PerfQuality_Value_Balanced;
-        case Dlss::UltraPerformance: return NVSDK_NGX_PerfQuality_Value_UltraPerformance;
-        case Dlss::Dlaa: return NVSDK_NGX_PerfQuality_Value_DLAA;
-        default: return NVSDK_NGX_PerfQuality_Value_MaxPerf;
+        case Dlss::Quality: return sl::DLSSMode::eMaxQuality;
+        case Dlss::Balanced: return sl::DLSSMode::eBalanced;
+        case Dlss::UltraPerformance: return sl::DLSSMode::eUltraPerformance;
+        case Dlss::Dlaa: return sl::DLSSMode::eDLAA;
+        default: return sl::DLSSMode::eMaxPerformance;
     }
 }
 
-NVSDK_NGX_Parameter* parameters(void* p) { return static_cast<NVSDK_NGX_Parameter*>(p); }
+// The scene's own linear light, before exposure and tone.
+sl::DLSSOptions options(int mode, VkExtent2D output) {
+    sl::DLSSOptions o;
+    o.mode = quality(mode);
+    o.outputWidth = output.width;
+    o.outputHeight = output.height;
+    o.colorBuffersHDR = sl::Boolean::eTrue;
+    o.useAutoExposure = sl::Boolean::eTrue;
+    return o;
+}
 
 void moveOutput(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImageLayout to, VkPipelineStageFlags2 after,
                 VkAccessFlags2 written, VkPipelineStageFlags2 before, VkAccessFlags2 used) {
@@ -138,86 +82,36 @@ void moveOutput(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImageL
 }
 }  // namespace
 
-bool Dlss::inBuild() { return true; }
-
-// Asked before any card is known. The SDK answers this from a list of its own.
-std::vector<std::string> Dlss::instanceExtensions() {
-    uint32_t count = 0;
-    VkExtensionProperties* wanted = nullptr;
-    if (NVSDK_NGX_FAILED(NVSDK_NGX_VULKAN_GetFeatureInstanceExtensionRequirements(&places().discovery, &count, &wanted)) || !wanted) return {};
-    uint32_t total = 0;
-    vkEnumerateInstanceExtensionProperties(nullptr, &total, nullptr);
-    std::vector<VkExtensionProperties> had(total);
-    vkEnumerateInstanceExtensionProperties(nullptr, &total, had.data());
-    return ofThose(wanted, count, had);
+Dlss::Dlss(VulkanContext& ctx) : ctx_(ctx), status_(Streamline::status()) {
+    if (!Streamline::loaded()) return;
+    sizes_ = Streamline::dlssFunction("slDLSSGetOptimalSettings");
+    choose_ = Streamline::dlssFunction("slDLSSSetOptions");
+    available_ = sizes_ && choose_ && Streamline::function("slGetNewFrameToken") && Streamline::function("slSetConstants") &&
+                 Streamline::function("slEvaluateFeature") && Streamline::function("slFreeResources");
+    if (!available_) status_ = "its library is not the one expected";
 }
 
-std::vector<std::string> Dlss::deviceExtensions(VkInstance instance, VkPhysicalDevice card) {
-    if (!isNvidia(card)) return {};
-    uint32_t count = 0;
-    VkExtensionProperties* wanted = nullptr;
-    if (NVSDK_NGX_FAILED(NVSDK_NGX_VULKAN_GetFeatureDeviceExtensionRequirements(instance, card, &places().discovery, &count, &wanted)) || !wanted) return {};
-    uint32_t total = 0;
-    vkEnumerateDeviceExtensionProperties(card, nullptr, &total, nullptr);
-    std::vector<VkExtensionProperties> had(total);
-    vkEnumerateDeviceExtensionProperties(card, nullptr, &total, had.data());
-    return ofThose(wanted, count, had);
-}
-
-Dlss::Dlss(VulkanContext& ctx) : ctx_(ctx) {
-    if (!isNvidia(ctx.physicalDevice())) {
-        status_ = "not an NVIDIA card";
-        return;
-    }
-    NVSDK_NGX_Result result = NVSDK_NGX_VULKAN_Init_with_ProjectID(
-        kProject, NVSDK_NGX_ENGINE_TYPE_CUSTOM, kEngineVersion, places().data.c_str(), ctx.instance(), ctx.physicalDevice(), ctx.device(),
-        vkGetInstanceProcAddr, vkGetDeviceProcAddr, &places().common);
-    if (NVSDK_NGX_FAILED(result)) {
-        status_ = "did not start: " + describe(result);
-        return;
-    }
-    initialised_ = true;
-    NVSDK_NGX_Parameter* found = nullptr;
-    result = NVSDK_NGX_VULKAN_GetCapabilityParameters(&found);
-    if (NVSDK_NGX_FAILED(result)) {
-        status_ = "did not say what it can do: " + describe(result);
-        return;
-    }
-    capabilities_ = found;
-    int oldDriver = 0, there = 0, allowed = 0;
-    unsigned int major = 0, minor = 0;
-    found->Get(NVSDK_NGX_Parameter_SuperSampling_NeedsUpdatedDriver, &oldDriver);
-    found->Get(NVSDK_NGX_Parameter_SuperSampling_MinDriverVersionMajor, &major);
-    found->Get(NVSDK_NGX_Parameter_SuperSampling_MinDriverVersionMinor, &minor);
-    found->Get(NVSDK_NGX_Parameter_SuperSampling_Available, &there);
-    const NVSDK_NGX_Result asked = found->Get(NVSDK_NGX_Parameter_SuperSampling_FeatureInitResult, &allowed);
-    if (oldDriver) status_ = "needs driver " + std::to_string(major) + '.' + std::to_string(minor) + " or later";
-    else if (!there) status_ = "not available on this card or driver: " + describe(NVSDK_NGX_Result(allowed));
-    else if (NVSDK_NGX_SUCCEED(asked) && !allowed) status_ = "refused for this game";
-    else {
-        available_ = true;
-        status_ = "available";
-    }
-}
-
-Dlss::~Dlss() {
-    stop();
-    if (capabilities_) NVSDK_NGX_VULKAN_DestroyParameters(parameters(capabilities_));
-    if (initialised_) NVSDK_NGX_VULKAN_Shutdown1(ctx_.device());
-}
+Dlss::~Dlss() { stop(); }
 
 std::optional<VkExtent2D> Dlss::renderExtent(int mode, VkExtent2D output) const {
     if (mode == Auto) mode = automatic(output);
     if (!available_ || mode <= Off || mode >= ModeCount || output.width < 64 || output.height < 32) return {};
-    unsigned int w = 0, h = 0, mostW = 0, mostH = 0, leastW = 0, leastH = 0;
-    float sharpness = 0.0f;
-    const NVSDK_NGX_Result result = NGX_DLSS_GET_OPTIMAL_SETTINGS(parameters(capabilities_), output.width, output.height, quality(mode), &w, &h,
-                                                                  &mostW, &mostH, &leastW, &leastH, &sharpness);
-    if (NVSDK_NGX_FAILED(result) || !w || !h) return {};
-    return VkExtent2D{w, h};
+    // The menu asks several times a frame.
+    if (output.width != asked_.width || output.height != asked_.height) {
+        asked_ = output;
+        answers_.fill({});
+    }
+    auto& answer = answers_[size_t(mode)];
+    if (!answer) {
+        sl::DLSSOptimalSettings best;
+        const sl::Result result = reinterpret_cast<PFun_slDLSSGetOptimalSettings*>(sizes_)(options(mode, output), best);
+        answer = result == sl::Result::eOk ? VkExtent2D{best.optimalRenderWidth, best.optimalRenderHeight} : VkExtent2D{};
+    }
+    if (!answer->width || !answer->height) return {};
+    return *answer;
 }
 
-bool Dlss::start(CommandContext& commands, int mode, VkExtent2D render, VkExtent2D output) {
+bool Dlss::start(int mode, VkExtent2D render, VkExtent2D output) {
     stop();
     if (!available_) return false;
     if (mode == Auto) mode = automatic(output);
@@ -246,84 +140,98 @@ bool Dlss::start(CommandContext& commands, int mode, VkExtent2D render, VkExtent
     view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     VK_CHECK(vkCreateImageView(ctx_.device(), &view, nullptr, &outputView_));
 
-    NVSDK_NGX_DLSS_Create_Params create{};
-    create.Feature.InWidth = render.width;
-    create.Feature.InHeight = render.height;
-    create.Feature.InTargetWidth = output.width;
-    create.Feature.InTargetHeight = output.height;
-    create.Feature.InPerfQualityValue = quality(mode);
-    // The scene's own linear light, before exposure and tone; motion at the drawn size.
-    create.InFeatureCreateFlags = NVSDK_NGX_DLSS_Feature_Flags_IsHDR | NVSDK_NGX_DLSS_Feature_Flags_MVLowRes |
-                                  (trial.fixedExposure ? 0 : NVSDK_NGX_DLSS_Feature_Flags_AutoExposure);
-    NVSDK_NGX_Handle* handle = nullptr;
-    VkCommandBuffer cmd = beginSingleTimeCommands(ctx_, commands);
-    const NVSDK_NGX_Result result = NGX_VULKAN_CREATE_DLSS_EXT1(ctx_.device(), cmd, 1, 1, &handle, parameters(capabilities_), &create);
-    endSingleTimeCommands(ctx_, commands, cmd);
-    if (NVSDK_NGX_FAILED(result) || !handle) {
+    const sl::Result result = reinterpret_cast<PFun_slDLSSSetOptions*>(choose_)(kPicture, options(mode, output));
+    if (result != sl::Result::eOk) {
         status_ = "could not be set up: " + describe(result);
         std::cerr << "DLSS " << status_ << '\n';
         available_ = false;
         destroyOutput();
         return false;
     }
-    feature_ = handle;
+    running_ = true;
+    if (!proven_) Streamline::beginTrying();
     return true;
 }
 
 void Dlss::stop() {
-    if (feature_) NVSDK_NGX_VULKAN_ReleaseFeature(static_cast<NVSDK_NGX_Handle*>(feature_));
-    feature_ = nullptr;
+    // It keeps what it made for the last size until told otherwise.
+    if (running_ && used_) core<PFun_slFreeResources>("slFreeResources")(sl::kFeatureDLSS, kPicture);
+    if (running_ && !proven_) Streamline::worked();
+    running_ = false;
+    used_ = 0;
     destroyOutput();
 }
 
 bool Dlss::evaluate(VkCommandBuffer cmd, const Input& in) {
-    constexpr VkImageSubresourceRange kColour{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}, kDepth{VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
-    auto colour = NVSDK_NGX_Create_ImageView_Resource_VK(in.colourView, in.colour, kColour, in.colourFormat, render_.width, render_.height, false);
-    auto motion = NVSDK_NGX_Create_ImageView_Resource_VK(in.motionView, in.motion, kColour, in.motionFormat, render_.width, render_.height, false);
-    auto depth = NVSDK_NGX_Create_ImageView_Resource_VK(in.depthView, in.depth, kDepth, in.depthFormat, render_.width, render_.height, false);
-    auto out = NVSDK_NGX_Create_ImageView_Resource_VK(outputView_, output_, kColour, kOutputFormat, size_.width, size_.height, true);
+    // Kept until it has drawn a few and the card has finished with them.
+    if (!proven_ && used_ == 10) {
+        proven_ = true;
+        Streamline::worked();
+    }
+    const auto picture = [&](VkImage image, VkImageView view, VkFormat format, VkExtent2D extent, VkImageLayout layout, VkImageUsageFlags usage) {
+        sl::Resource r(sl::ResourceType::eTex2d, image, nullptr, view, uint32_t(layout));
+        r.width = extent.width;
+        r.height = extent.height;
+        r.nativeFormat = format;
+        r.mipLevels = r.arrayLayers = 1;
+        r.flags = 0;
+        r.usage = usage;
+        return r;
+    };
+    constexpr VkImageLayout kRead = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    constexpr VkImageUsageFlags kDrawn = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    sl::Resource colour = picture(in.colour, in.colourView, in.colourFormat, render_, kRead, kDrawn);
+    sl::Resource motion = picture(in.motion, in.motionView, in.motionFormat, render_, kRead, kDrawn);
+    sl::Resource depth = picture(in.depth, in.depthView, in.depthFormat, render_, kRead, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+    sl::Resource out = picture(output_, outputView_, kOutputFormat, size_, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+    const sl::Extent drawn{0, 0, render_.width, render_.height}, shown{0, 0, size_.width, size_.height};
+    const sl::ResourceTag tags[] = {
+        {&colour, sl::kBufferTypeScalingInputColor, sl::ResourceLifecycle::eValidUntilEvaluate, &drawn},
+        {&motion, sl::kBufferTypeMotionVectors, sl::ResourceLifecycle::eValidUntilEvaluate, &drawn},
+        {&depth, sl::kBufferTypeDepth, sl::ResourceLifecycle::eValidUntilEvaluate, &drawn},
+        {&out, sl::kBufferTypeScalingOutputColor, sl::ResourceLifecycle::eValidUntilEvaluate, &shown},
+    };
+
+    sl::Constants frame;
+    // Ours say how far things came, as a share of the picture; it wants the way back.
+    frame.mvecScale = {-trial.motionSign.x, -trial.motionSign.y};
+    frame.jitterOffset = {in.jitter.x * trial.jitterSign.x, in.jitter.y * trial.jitterSign.y};
+    frame.reset = in.reset ? sl::Boolean::eTrue : sl::Boolean::eFalse;
+    frame.depthInverted = frame.motionVectors3D = frame.motionVectorsJittered = sl::Boolean::eFalse;
+    frame.cameraMotionIncluded = sl::Boolean::eTrue;
+    // Where the camera is matters only to what is made without motion or to extra frames, neither
+    // of which this does. It is only looked at for having been filled in.
+    for (sl::float4x4* m : {&frame.cameraViewToClip, &frame.clipToCameraView, &frame.clipToLensClip, &frame.clipToPrevClip, &frame.prevClipToClip})
+        for (uint32_t i = 0; i < 4; ++i) m->setRow(i, {i == 0 ? 1.0f : 0.0f, i == 1 ? 1.0f : 0.0f, i == 2 ? 1.0f : 0.0f, i == 3 ? 1.0f : 0.0f});
+    frame.cameraPinholeOffset = {0.0f, 0.0f};
+    frame.cameraPos = {0.0f, 0.0f, 0.0f};
+    frame.cameraRight = {1.0f, 0.0f, 0.0f};
+    frame.cameraUp = {0.0f, 1.0f, 0.0f};
+    frame.cameraFwd = {0.0f, 0.0f, 1.0f};
+    frame.cameraNear = 0.1f;
+    frame.cameraFar = 1000.0f;
+    frame.cameraFOV = 1.0f;
+    frame.cameraAspectRatio = float(size_.width) / float(size_.height);
 
     // One image for every frame: the last one's reading of it comes first.
     moveOutput(cmd, output_, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-    NVSDK_NGX_VK_DLSS_Eval_Params eval{};
-    eval.Feature.pInColor = &colour;
-    eval.Feature.pInOutput = &out;
-    eval.pInDepth = &depth;
-    eval.pInMotionVectors = &motion;
-    eval.InJitterOffsetX = in.jitter.x * trial.jitterSign.x;
-    eval.InJitterOffsetY = in.jitter.y * trial.jitterSign.y;
-    eval.InRenderSubrectDimensions = {render_.width, render_.height};
-    eval.InReset = in.reset ? 1 : 0;
-    // Ours say how far things came, as a share of the picture; it wants the way back, in pixels.
-    eval.InMVScaleX = -float(render_.width) * trial.motionSign.x;
-    eval.InMVScaleY = -float(render_.height) * trial.motionSign.y;
-    eval.InPreExposure = 1.0f;
-    eval.InExposureScale = 1.0f;
-    eval.InFrameTimeDeltaInMsec = in.milliseconds;
-    const NVSDK_NGX_Result result = NGX_VULKAN_EVALUATE_DLSS_EXT(cmd, static_cast<NVSDK_NGX_Handle*>(feature_), parameters(capabilities_), &eval);
+    sl::FrameToken* token = nullptr;
+    sl::Result result = core<PFun_slGetNewFrameToken>("slGetNewFrameToken")(token, nullptr);
+    if (result == sl::Result::eOk) result = core<PFun_slSetConstants>("slSetConstants")(frame, *token, kPicture);
+    if (result == sl::Result::eOk) {
+        const sl::BaseStructure* inputs[] = {&kPicture, &tags[0], &tags[1], &tags[2], &tags[3]};
+        ++used_;
+        result = core<PFun_slEvaluateFeature>("slEvaluateFeature")(sl::kFeatureDLSS, *token, inputs, uint32_t(std::size(inputs)), cmd);
+    }
     moveOutput(cmd, output_, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-    if (NVSDK_NGX_SUCCEED(result)) return true;
+    if (result == sl::Result::eOk) return true;
     status_ = "stopped working: " + describe(result);
     std::cerr << "DLSS " << status_ << '\n';
     available_ = false;
     return false;
 }
-
-#else
-
-bool Dlss::inBuild() { return false; }
-std::vector<std::string> Dlss::instanceExtensions() { return {}; }
-std::vector<std::string> Dlss::deviceExtensions(VkInstance, VkPhysicalDevice) { return {}; }
-Dlss::Dlss(VulkanContext& ctx) : ctx_(ctx), status_("not in this build") {}
-Dlss::~Dlss() = default;
-std::optional<VkExtent2D> Dlss::renderExtent(int, VkExtent2D) const { return {}; }
-bool Dlss::start(CommandContext&, int, VkExtent2D, VkExtent2D) { return false; }
-void Dlss::stop() {}
-bool Dlss::evaluate(VkCommandBuffer, const Input&) { return false; }
-
-#endif
 
 uint32_t Dlss::modes(VkExtent2D output) const {
     if (output.width < 1920 || output.height < 1080) return 0;  // NVIDIA's least

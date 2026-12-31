@@ -30,6 +30,12 @@ jobs:
 
       - uses: ./.github/actions/windows-build
 
+      # NVIDIA's files are for each player to download, never for us to give out.
+      - name: Nothing of NVIDIA's is in the package
+        run: |
+          $theirs = Get-ChildItem -Recurse package | Where-Object { $_.Name -match '^(nvngx.*|sl\..*\.dll|.*dlss.*\.dll)$' }
+          if ($theirs) { throw "These must not be passed on: $theirs" }
+
       # With no GPU the game must get as far as saying so, which shows that the
       # program starts away from its build folder and is missing no library.
       - name: Start the packaged game
@@ -64,6 +70,18 @@ jobs:
           Start-Process -Wait "$installed\unins000.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES'
           for ($i = 0; (Test-Path "$installed\tanks.exe") -and $i -lt 20; ++$i) { Start-Sleep 1 }
           if (Test-Path "$installed\tanks.exe") { throw "Removing the game left it behind" }
+
+      # All of DLSS that can be tried without a card. What it fetches stays on this machine.
+      - name: Fetch, check and load NVIDIA's files
+        run: |
+          out\windows\dlss_probe.exe
+          if ($LASTEXITCODE) { throw "DLSS cannot be downloaded or loaded" }
+          $game = Start-Process -PassThru -RedirectStandardError error.txt -RedirectStandardOutput output.txt package\tanks\tanks.exe
+          if (!$game.WaitForExit(60000)) { $game.Kill(); throw "The game did not stop with NVIDIA's files there" }
+          Get-Content output.txt, error.txt
+          if (!(Select-String -Quiet "No graphics driver" error.txt)) { throw "Expected the game to report that it has no GPU" }
+          Get-ChildItem "$env:LOCALAPPDATA\Tanks" -Recurse | Select-Object Length, FullName
+          Get-Content "$env:LOCALAPPDATA\Tanks\sl.log" -Tail 60 -ErrorAction SilentlyContinue
 
       - uses: actions/upload-artifact@v7
         with:

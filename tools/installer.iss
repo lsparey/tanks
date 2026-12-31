@@ -19,7 +19,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
 DisableProgramGroupPage=yes
-; Written by cmake/Licences.cmake: the game's own licence, and NVIDIA's when DLSS is in it.
+; Written by cmake/Licences.cmake.
 LicenseFile={#GameFolder}\licenses\agreement.txt
 OutputBaseFilename=tanks-setup
 Compression=lzma2
@@ -45,6 +45,11 @@ Type: filesandordirs; Name: "{app}\shaders"
 Type: filesandordirs; Name: "{app}\assets"
 Type: filesandordirs; Name: "{app}\licenses"
 Type: files; Name: "{app}\nvngx_dlss.dll"
+
+[UninstallDelete]
+; NVIDIA's files, if the player had the game download them, and what their library writes.
+Type: filesandordirs; Name: "{localappdata}\Tanks\nvidia-dlss"
+Type: files; Name: "{localappdata}\Tanks\sl.log"
 
 [Files]
 Source: "{#GameFolder}\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion

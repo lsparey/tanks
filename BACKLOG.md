@@ -56,8 +56,6 @@ scale, Arc A370M, 26 December. GPU ms per frame:
   installing it and set `VK_DRIVER_FILES` to an ICD file naming its
   `libvulkan_intel.so` by absolute path.
 
-**Biggest visual gaps**, from captures at seeds 7331 and 42: nothing moves in the fields outside the map.
-
 **Corrections to the old notes**
 
 - The old index listed the fence wait, ray presets and upscaling as open. All
@@ -82,7 +80,7 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 | P4 | **Separate ray pass at reduced resolution.** Trace shadow, AO and reflection rays outside material shading, then upsample using depth and normals. | L | Base | carried |
 | P5 | Shrink tree reflection proxies in the ray scene (0.1-1.7M triangles depending on view). | M | Base | carried |
 | P6 | **Cut tree geometry cost further.** What leaves hide is no longer shaded, so the leaves themselves are now most of a wood's cost, in step with their triangle count (up to 7.4M a pass). Left: skip boughs hidden behind others, or fewer full-detail leaves. Tree appearance is protected. | M | Base | carried |
-| P15 | **Ray-traced modes on fast cards.** Bounced light and ray-traced tree shadows now cost a third to a half of what they did (December 2026). An RTX 5080 at 4K took 15.7 ms at maximum with v0.1.5, 5.6 of it for ray-traced tree shadows, since cut to about a quarter on the A370M. DLSS is a menu setting in builds given NVIDIA's SDK (README, "With NVIDIA DLSS"), so far run only with a stand-in on Intel: next, try it on the RTX 5080, then ask NVIDIA to approve how the game names them before a release has it. | M | Base | new |
+| P15 | **Ray-traced modes on fast cards.** Bounced light and ray-traced tree shadows now cost a third to a half of what they did (December 2026). An RTX 5080 at 4K took 15.7 ms at maximum with v0.1.5, 5.6 of it for ray-traced tree shadows, since cut to about a quarter on the A370M. DLSS is a menu setting for players who have the game download NVIDIA's files (README, "NVIDIA DLSS"). Built the earlier way, from NVIDIA's own SDK, it looked right on the RTX 5080: at 4K maximum, 12.0 ms without, 9.4 on Quality, 8.2 on Performance. Still to do: try the downloaded way on that card. | M | Base | new |
 | P7 | Batch track marks (up to 256 draws). Smoke, dust and fire are already one draw. | S | Base | carried |
 | P8 | Reuse per-frame CPU storage for instances, foliage draws and ray instances. Low value now: visibility and recording take under 2 ms. | S | Base | carried |
 | P9 | Terrain chunk culling and LOD. Needed before T4 adds much geometry. | M | Base | carried |
@@ -98,13 +96,11 @@ cost no longer lands on the others. Never give a trace its own ray query object.
 | --- | --- | --- | --- | --- |
 | T4 | **Finish the landforms.** Knolls, scarps, hollows and breaks of slope at tank scale are done on both kinds of map (`GroundRelief`). Left: sunken lanes and ditches, which belong with T10, and scree slopes. | S | Base | new |
 | T5 | **Finish the rock faces.** Broken ledges, side-projected stone and fallen blocks are done. Left: cliffs tall enough to be landmarks, which needs the ground itself to change, and rock faces on the hills outside the play area. | M | Base | new |
-| T7 | **More kinds of plant**, such as cow parsley, foxgloves and brambles, to join the bushes, reeds, nettles, thistles, docks and ferns (`PlantGeometry`), which are done. | M | Base | new |
 | T10 | **More man-made features, if any.** One hedge and one short, broken dry stone wall (`Hedgerows`, `StoneWall`) stand on field boundaries near each other. More hedges looked wrong, and Luke wants ruins kept minimal. Anything further, such as a track with its gate, should be placed with them as one believable group. | M | Base | new |
 | T11 | Dropped: the orange boundary stripe stays as it is, by choice (December 2026). | - | - | - |
 | T13 | Lasting ground damage: ruts, craters and flattened grass. Craters also affect collision, water and routes. | L | Base | carried |
 | T14 | Extended driving checks on generated maps, across seeds and landforms. | S | Base | carried |
 | T15 | Climate and biomes from temperature and rainfall. Deferred at Luke's request while British summer is refined. | L | Base | carried |
-| T16 | **Finish the surrounding land.** Fields, hedges, woods, farms and a village are done. Left: animals in the fields, and lanes that join the farms and village up. | S | Base | new |
 
 ## Rendering realism
 
@@ -269,6 +265,7 @@ Do not re-propose without new evidence.
 | Recoil camera movement | Read as a zoom |
 | Specular-only wreck darkening | Invisible in play; needs geometry or colour |
 | Colour grading (warm light, cool shade; deeper darks) | Barely visible when mild, and any stronger took the grass further from its reference green |
+| Animals and lanes in the land outside the map | Luke is not interested (December 2026) |
 | Glowing seams on a burning wreck | Looked like scribbles, or lava when broader |
 
 ## Accepting visual or performance changes

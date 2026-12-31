@@ -12,7 +12,7 @@
 namespace Credits {
 struct About {
     std::string version;
-    bool dlss = false;  // this build has NVIDIA's DLSS in it, whether or not the card can use it
+    bool dlss = false;  // the player has had NVIDIA's DLSS downloaded, and it is loaded
 };
 
 struct Library { const char* name; const char* use; const char* licence; };
@@ -21,7 +21,7 @@ std::span<const Library> libraries();
 inline constexpr const char* kCopyright = "(C) 2026 LUKE SPAREY";
 inline constexpr const char* kTerms = "FREE AND OPEN SOURCE UNDER THE MIT LICENCE";
 inline constexpr const char* kSource = "GITHUB.COM/LSPAREY/TANKS";
-inline constexpr const char* kDlss = "INCLUDES NVIDIA DLSS (C) NVIDIA CORPORATION";
+inline constexpr const char* kDlss = "NVIDIA DLSS (C) NVIDIA CORPORATION";
 inline constexpr const char* kDlssMarks = "NVIDIA AND DLSS ARE TRADEMARKS OF NVIDIA CORPORATION IN THE U.S. AND OTHER COUNTRIES";
 
 // The splash screen's lettering, over its picture. How much is hidden by black: 1 all of it.

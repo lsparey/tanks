@@ -152,9 +152,8 @@ int main(int argc, char** argv) {
                 else if (what == "jitter-y") Dlss::trial.jitterSign.y = -1.0f;
                 else if (what == "motion-x") Dlss::trial.motionSign.x = -1.0f;
                 else if (what == "motion-y") Dlss::trial.motionSign.y = -1.0f;
-                else if (what == "fixed-exposure") Dlss::trial.fixedExposure = true;
                 else if (what == "plain-textures") Dlss::trial.textureBias = 0.0f;
-                else throw std::runtime_error("--dlss-try requires jitter-x, jitter-y, motion-x, motion-y, fixed-exposure or plain-textures");
+                else throw std::runtime_error("--dlss-try requires jitter-x, jitter-y, motion-x, motion-y or plain-textures");
                 continue;
             }
             if (std::strcmp(argv[i], "--menu") == 0) showTerrainMenu = true;

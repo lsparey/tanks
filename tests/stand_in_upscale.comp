@@ -1,0 +1,12 @@
+#version 450
+// The stand-in for DLSS (StreamlineStandIn.cpp): stretches the picture, taking its shift back out.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0) uniform sampler2D colour;
+layout(binding = 1, rgba16f) uniform writeonly image2D result;
+layout(push_constant) uniform Push { vec2 jitter; };
+void main() {
+    ivec2 at = ivec2(gl_GlobalInvocationID.xy), size = imageSize(result);
+    if (any(greaterThanEqual(at, size))) return;
+    vec2 uv = (vec2(at) + 0.5) / vec2(size) + jitter / vec2(textureSize(colour, 0));
+    imageStore(result, at, vec4(textureLod(colour, uv, 0.0).rgb, 1.0));
+}

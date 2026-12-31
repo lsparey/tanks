@@ -397,6 +397,42 @@ int main() {
             }
         }
     }
+    // The page that offers NVIDIA's files, at every stage. Their licence can be read from end to end,
+    // and is never taken as accepted by pressing the same button again.
+    {
+        using Stage=PauseMenu::DlssOffer::Stage;
+        std::string text="A \xe2\x80\x9cquoted\xe2\x80\x9d word, NVIDIA\xe2\x80\x99s \xe2\x84\xa2 & $5; a_b@c.\r\n\n\n\n1.\tNext.\n";
+        const auto few=PauseMenu::wrapped(text);
+        require(few==std::vector<std::string>{"A \"QUOTED\" WORD, NVIDIA'S (TM) & $5; A_B@C.","","1. NEXT."},"A text is put into letters there are");
+        for (int i=0;i<4000;++i) text+="word"+std::to_string(i)+(i%97 ? " " : "\n");
+        PauseMenu::State menu;
+        menu.page=PauseMenu::Page::Dlss;
+        menu.dlss.lines=PauseMenu::wrapped(text);
+        menu.dlss.percent=42;
+        menu.dlss.why="a_long.dll: GitHub could not be reached (12007), and then a good deal more was said about it than would ever fit on one line";
+        std::string all;
+        for (const auto& line : menu.dlss.lines) all+=line+" ";
+        for (int i=0;i<4000;++i) require(all.find("WORD"+std::to_string(i)+" ")!=std::string::npos,"No word is lost");
+        for (auto stage : {Stage::FetchingLicence,Stage::Licence,Stage::Fetching,Stage::Done,Stage::Failed,Stage::Unavailable})
+            for (auto extent : {glm::vec2(640,480),glm::vec2(1920,1080),glm::vec2(3840,2160),glm::vec2(720,1280)})
+                for (int sheet=0;sheet<(stage==Stage::Licence ? PauseMenu::sheets(menu.dlss) : 1);++sheet) {
+                    menu.dlss.stage=stage;
+                    menu.dlss.sheet=sheet;
+                    menu.dlss.endedBadly=sheet%2;
+                    const auto buttons=PauseMenu::layout(extent,menu);
+                    const glm::vec2 canvas=extent/HudStyle::canvasScale(extent);
+                    const bool accept=std::any_of(buttons.begin(),buttons.end(),[](const auto& b) { return b.item==PauseMenu::ItemDlssAccept; });
+                    require(accept==(stage==Stage::Licence) && buttons.front().item!=PauseMenu::ItemDlssAccept && buttons.back().item==PauseMenu::ItemBack,
+                            "It can be accepted only where it is shown, and not by chance");
+                    for (const auto& b : buttons)
+                        require(b.rect.x>=0 && b.rect.y>=0 && b.rect.x+b.rect.w<=canvas.x && b.rect.y+b.rect.h<=canvas.y,"DLSS's buttons stay inside the canvas");
+                    hud.begin();
+                    PauseMenu::draw(hud,extent,menu);
+                    require(hud.missingGlyphs()==0 && hud.vertices().size()<HudGeometry::kMaxVertices,"DLSS's page can be drawn");
+                    for (auto& v : hud.vertices())
+                        require(std::abs(v.position.x)<=1.001f && std::abs(v.position.y)<=1.001f,"DLSS's page stays in the window");
+                }
+    }
     // DLSS has a row only where it can be used, and stands in for two others while it is on.
     {
         auto has=[](const PauseMenu::State& menu, PauseMenu::GraphicsRow row) {
@@ -413,6 +449,10 @@ int main() {
         menu.graphics.dlss=0;
         require(has(menu,Row::Dlss) && has(menu,Row::Resolution) && has(menu,Row::AntiAliasing),"and gives it back when off");
         menu.graphics.dlssModes=0;
+        menu.graphics.dlss=2;
+        menu.dlss.stage=PauseMenu::DlssOffer::Stage::Offered;
+        require(has(menu,Row::Dlss) && has(menu,Row::Resolution) && has(menu,Row::AntiAliasing),"DLSS can be offered before it is there, and changes nothing else");
+        menu.dlss.stage=PauseMenu::DlssOffer::Stage::None;
         menu.graphics.fsr=1;
         require(!has(menu,Row::Fsr) && has(menu,Row::Resolution),"FSR is not offered where it cannot be used");
         menu.graphics.fsrModes=0x3e;

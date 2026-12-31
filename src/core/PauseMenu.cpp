@@ -106,6 +106,18 @@ const char* graphicsLabel(GraphicsRow row) {
     }
     return "";
 }
+std::string offerValue(const DlssOffer& offer) {
+    using Stage = DlssOffer::Stage;
+    switch (offer.stage) {
+        case Stage::None: break;
+        case Stage::Offered: case Stage::FetchingLicence: case Stage::Licence: return "DOWNLOAD";
+        case Stage::Fetching: return "DOWNLOADING " + std::to_string(offer.percent) + "%";
+        case Stage::Done: return "READY FOR THE NEXT GAME";
+        case Stage::Failed: return "DOWNLOAD FAILED";
+        case Stage::Unavailable: return "NOT AVAILABLE";
+    }
+    return "";
+}
 std::string graphicsValue(GraphicsRow row, const Graphics& g) {
     auto onOff = [](bool v) { return std::string(v ? "ON" : "OFF"); };
     switch (row) {
@@ -168,12 +180,12 @@ constexpr const char* kHowToPlay[] = {
 };
 
 // These set the resolution and do the smoothing themselves, so those rows go while one is on.
-std::vector<GraphicsRow> graphicsRows(const Graphics& g) {
+std::vector<GraphicsRow> graphicsRows(const Graphics& g, const DlssOffer& offer) {
     const bool upscaled = (g.dlssModes && g.dlss) || (g.fsrModes && g.fsr);
     std::vector<GraphicsRow> rows;
     for (int i = 0; i < int(GraphicsRow::Count); ++i) {
         const auto row = GraphicsRow(i);
-        if (row == GraphicsRow::Dlss && !g.dlssModes) continue;
+        if (row == GraphicsRow::Dlss && !g.dlssModes && offer.stage == DlssOffer::Stage::None) continue;
         if (row == GraphicsRow::Fsr && !g.fsrModes) continue;
         if (upscaled && (row == GraphicsRow::Resolution || row == GraphicsRow::AntiAliasing)) continue;
         rows.push_back(row);
@@ -189,6 +201,8 @@ constexpr float kButtonH = 48, kButtonGap = 10, kRowH = 30, kRowGap = 4, kLineH 
 // keep it clear of the readings along the bottom of the minimum 700-high canvas.
 constexpr float kCreditsTopH = 92, kDlssCreditH = 62;
 constexpr float kIconBox = 30, kCrateRowH = 36;
+constexpr int kSheetLines = 26;
+constexpr float kSheetLineH = 15, kSheetTop = 50, kSheetH = kSheetTop + kSheetLines * kSheetLineH + 26;
 
 struct Frame {
     Rect panel;
@@ -205,7 +219,7 @@ size_t visibleControlCount(const State& s) {
 Frame frame(glm::vec2 canvas, const State& s) {
     Frame f;
     float contentH = 0;
-    const std::vector<GraphicsRow> rows = graphicsRows(s.graphics);
+    const std::vector<GraphicsRow> rows = graphicsRows(s.graphics, s.dlss);
     switch (s.page) {
         case Page::Root: contentH = std::size(kRootOptions) * (kButtonH + kButtonGap) - kButtonGap; break;
         case Page::Controls: contentH = visibleControlCount(s) * kLineH + kButtonGap + kButtonH; break;
@@ -215,6 +229,7 @@ Frame frame(glm::vec2 canvas, const State& s) {
             contentH = kCreditsTopH + Credits::libraries().size() * kLineH + (s.about.dlss ? kDlssCreditH : 0) + 2 * (kButtonGap + kButtonH);
             break;
         case Page::Help: contentH = std::size(kHowToPlay) * kLineH + 10 + std::size(kCrates) * kCrateRowH + kButtonGap + kButtonH; break;
+        case Page::Dlss: contentH = s.dlss.stage == DlssOffer::Stage::Licence ? kSheetH + 2 * kButtonH + kButtonGap : 90 + 2 * kButtonH + kButtonGap; break;
     }
     float panelH = kTitleH + contentH + kPad + kFooterH;
     f.panel = {canvas.x / 2 - kPanelW / 2, (canvas.y - panelH) * .4f, kPanelW, panelH};
@@ -248,6 +263,21 @@ Frame frame(glm::vec2 canvas, const State& s) {
         case Page::Help:
             back(f.contentY + std::size(kHowToPlay) * kLineH + 10 + std::size(kCrates) * kCrateRowH + kButtonGap);
             break;
+        case Page::Dlss: {
+            const float y = f.contentY + contentH - 2 * kButtonH - kButtonGap, below = y + kButtonH + kButtonGap;
+            if (s.dlss.stage == DlssOffer::Stage::Licence) {
+                const float half = (bw - kButtonGap) / 2;
+                f.buttons.push_back({{bx, f.contentY + kSheetTop - 8, bw, kSheetH - kSheetTop - 2}, ItemDlssText});
+                f.buttons.push_back({{bx, y, bw, kButtonH}, ItemDlssAccept});
+                f.buttons.push_back({{bx, below, half, kButtonH}, ItemDlssFile});
+                f.buttons.push_back({{bx + half + kButtonGap, below, half, kButtonH}, ItemBack});
+                break;
+            }
+            if (s.dlss.stage == DlssOffer::Stage::Fetching) f.buttons.push_back({{bx, y, bw, kButtonH}, ItemDlssStop});
+            if (s.dlss.stage == DlssOffer::Stage::Failed) f.buttons.push_back({{bx, y, bw, kButtonH}, ItemDlssAgain});
+            back(below);
+            break;
+        }
     }
     return f;
 }
@@ -260,6 +290,7 @@ const char* pageTitle(Page page) {
         case Page::Sound: return "SOUND";
         case Page::Help: return "HELP";
         case Page::Credits: return "CREDITS";
+        case Page::Dlss: return "NVIDIA DLSS";
     }
     return "";
 }
@@ -280,6 +311,42 @@ int volumeAt(const Rect& row, float x) {
     const float along = std::clamp((x - row.x - kBarX) / kBarW, 0.0f, 1.0f);
     return int(std::lround(along * 100 / kVolumeStep)) * kVolumeStep;
 }
+
+std::vector<std::string> wrapped(std::string_view text) {
+    std::vector<std::string> lines(1);
+    std::string word;
+    const float most = kPanelW - 2 * kPad - 24;
+    const auto place = [&] {
+        if (word.empty()) return;
+        std::string longer = lines.back().empty() ? word : lines.back() + ' ' + word;
+        if (textWidth(longer, small) > most && !lines.back().empty()) lines.push_back(word);
+        else lines.back() = std::move(longer);
+        word.clear();
+    };
+    constexpr struct { std::string_view from, to; } kOthers[] = {
+        {"\xe2\x80\x99", "'"}, {"\xe2\x80\x98", "'"}, {"\xe2\x80\x9c", "\""}, {"\xe2\x80\x9d", "\""}, {"\xe2\x84\xa2", "(TM)"}, {"\xc2\xa9", "(C)"}, {"\xc2\xae", "(R)"}};
+    for (size_t i = 0; i < text.size(); ++i) {
+        const char letter = text[i];
+        if (letter == '\n') {
+            place();
+            // Never more than one empty line together.
+            if (!lines.back().empty()) lines.emplace_back();
+            else if (lines.size() > 1 && !lines[lines.size() - 2].empty()) lines.emplace_back();
+        } else if (letter == ' ' || letter == '\t' || letter == '\r') place();
+        else if (static_cast<unsigned char>(letter) < 128) word += char(std::toupper(static_cast<unsigned char>(letter)));
+        else for (const auto& other : kOthers)
+            if (text.substr(i, other.from.size()) == other.from) {
+                word += other.to;
+                i += other.from.size() - 1;
+                break;
+            }
+    }
+    place();
+    while (lines.size() > 1 && lines.back().empty()) lines.pop_back();
+    return lines;
+}
+
+int sheets(const DlssOffer& offer) { return std::max(1, int(offer.lines.size() + kSheetLines - 1) / kSheetLines); }
 
 const char* dlssName(int mode) {
     constexpr const char* kNames[] = {"OFF", "AUTO", "QUALITY", "BALANCED", "PERFORMANCE", "ULTRA PERFORMANCE", "DLAA"};
@@ -341,7 +408,8 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
                 const auto row = GraphicsRow(f.buttons[i].item - ItemGraphicsRow);
                 const Rect& r = f.buttons[i].rect;
                 c.text(graphicsLabel(row), r.x + 18, r.y + 9, body, white);
-                std::string value = graphicsValue(row, s.graphics);
+                const bool offered = row == GraphicsRow::Dlss && !s.graphics.dlssModes;
+                std::string value = offered ? offerValue(s.dlss) : graphicsValue(row, s.graphics);
                 bool on = value != "OFF" && value != "REDUCED";
                 c.right(value, r.x + r.w - 18, r.y + 9, body, on ? white : grey);
                 if (row == GraphicsRow::Display) c.text("ALT+ENTER", r.x + r.w - 190, r.y + 11, small, grey);
@@ -381,7 +449,7 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
             }
             if (s.about.dlss) {
                 c.text(Credits::kDlss, x, y + 12, small, white);
-                c.text("USED UNDER THE NVIDIA RTX SDKS LICENCE.", x, y + 29, small, grey);
+                c.text("DOWNLOADED BY YOU, AND USED UNDER THE NVIDIA RTX SDKS LICENCE.", x, y + 29, small, grey);
                 c.text(Credits::kDlssMarks, x, y + 46, small, grey);
             }
             const Rect& r = f.buttons.front().rect;
@@ -401,11 +469,61 @@ void draw(HudGeometry& hud, glm::vec2 viewportPixels, const State& s) {
                 y += kCrateRowH;
             }
             break;
+        case Page::Dlss: {
+            using Stage = DlssOffer::Stage;
+            const DlssOffer& offer = s.dlss;
+            const auto label = [&](int item, const char* words, glm::vec3 ink = white) {
+                for (const Button& b : f.buttons) if (b.item == item) c.centered(words, b.rect.x + b.rect.w / 2, b.rect.y + 18, body, ink);
+            };
+            switch (offer.stage) {
+                case Stage::Licence: {
+                    c.text("DLSS BELONGS TO NVIDIA AND IS NOT PART OF THIS GAME. IF YOU ACCEPT THEIR LICENCE,", x, y, small, white);
+                    if (offer.endedBadly) c.text("IT IS TRIED AGAIN. LAST TIME, THE GAME ENDED WHILE DLSS WAS STARTING.", x, y + 16, small, warn);
+                    else c.text("IT IS DOWNLOADED FOR YOU FROM NVIDIA'S RELEASE ON GITHUB: 32 MB.", x, y + 16, small, white);
+                    y += kSheetTop;
+                    const int sheet = std::clamp(offer.sheet, 0, sheets(offer) - 1);
+                    for (int i = 0; i < kSheetLines; ++i) {
+                        const size_t line = size_t(sheet * kSheetLines + i);
+                        if (line < offer.lines.size()) c.text(offer.lines[line], x + 12, y + i * kSheetLineH, small, white);
+                    }
+                    c.centered("PAGE " + std::to_string(sheet + 1) + " OF " + std::to_string(sheets(offer)), c.size.x / 2, y + kSheetLines * kSheetLineH + 2, small, accent);
+                    label(ItemDlssAccept, "ACCEPT THE LICENCE AND DOWNLOAD");
+                    label(ItemDlssFile, "OPEN IT AS A FILE");
+                    break;
+                }
+                case Stage::Fetching: {
+                    const float width = kPanelW - 2 * kPad;
+                    c.text("DOWNLOADING FROM NVIDIA'S RELEASE ON GITHUB. YOU CAN GO ON PLAYING.", x, y, small, white);
+                    c.rect(x, y + 34, width, 8, grey, .45f);
+                    c.rect(x, y + 34, width * offer.percent / 100, 8, accent);
+                    c.right(std::to_string(offer.percent) + "%", x + width, y + 52, body, white);
+                    label(ItemDlssStop, "STOP");
+                    break;
+                }
+                case Stage::Done:
+                    c.text("NVIDIA'S FILES ARE HERE, AND ARE THE RIGHT ONES.", x, y, small, white);
+                    c.text("START A NEW GAME, AND NVIDIA DLSS CAN BE TURNED ON IN THE GRAPHICS MENU.", x, y + 20, small, white);
+                    break;
+                case Stage::Failed: case Stage::Unavailable: {
+                    c.text(offer.stage == Stage::Failed ? "THE DOWNLOAD DID NOT WORK. NOTHING ELSE IN THE GAME IS AFFECTED."
+                                                        : "NVIDIA'S FILES ARE HERE BUT DLSS CANNOT BE USED. THE REST OF THE GAME IS NOT AFFECTED.", x, y, small, white);
+                    const std::vector<std::string> why = wrapped(offer.why);
+                    for (size_t i = 0; i < std::min<size_t>(why.size(), 3); ++i) c.text(why[i], x, y + 24 + i * 16, small, warn);
+                    label(ItemDlssAgain, "TRY AGAIN");
+                    break;
+                }
+                case Stage::None: case Stage::Offered: case Stage::FetchingLicence:
+                    c.text("FETCHING NVIDIA'S LICENCE FOR YOU TO READ.", x, y, small, white);
+                    break;
+            }
+            break;
+        }
     }
     const Rect& back = f.buttons.back().rect;
     if (s.page != Page::Root) c.centered("BACK", back.x + back.w / 2, back.y + 18, body, white);
     const std::string hint = std::string(names.back) + (s.page == Page::Root ? "  RESUME      " : "  BACK      ") +
-                             names.move + "  MOVE      " + (s.page == Page::Sound ? "LEFT / RIGHT  VOLUME      " : "") + names.select + "  SELECT";
+                             names.move + "  MOVE      " + (s.page == Page::Sound ? "LEFT / RIGHT  VOLUME      "
+                              : s.page == Page::Dlss && s.dlss.stage == DlssOffer::Stage::Licence ? "LEFT / RIGHT  TURN PAGE      " : "") + names.select + "  SELECT";
     c.text(hint, f.panel.x + kPad, f.panel.y + f.panel.h - kFooterH + 8, small, grey);
 }
 }

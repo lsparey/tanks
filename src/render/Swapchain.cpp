@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <vector>
 
+#include "Streamline.h"
 #include "VulkanCheck.h"
 #include "VulkanUtils.h"
 
@@ -136,15 +137,15 @@ void Swapchain::create() {
     createInfo.presentMode = presentMode;
     createInfo.clipped = VK_TRUE;
 
-    VK_CHECK(vkCreateSwapchainKHR(ctx_.device(), &createInfo, nullptr, &swapchain_));
+    VK_CHECK(Streamline::calls().createSwapchain(ctx_.device(), &createInfo, nullptr, &swapchain_));
 
     imageFormat_ = surfaceFormat.format;
     extent_ = extent;
 
     uint32_t actualImageCount = 0;
-    vkGetSwapchainImagesKHR(ctx_.device(), swapchain_, &actualImageCount, nullptr);
+    Streamline::calls().getSwapchainImages(ctx_.device(), swapchain_, &actualImageCount, nullptr);
     images_.resize(actualImageCount);
-    vkGetSwapchainImagesKHR(ctx_.device(), swapchain_, &actualImageCount, images_.data());
+    Streamline::calls().getSwapchainImages(ctx_.device(), swapchain_, &actualImageCount, images_.data());
 }
 
 void Swapchain::createImageViews() {
@@ -247,7 +248,7 @@ void Swapchain::destroy() {
     }
     imageViews_.clear();
     if (swapchain_ != VK_NULL_HANDLE) {
-        vkDestroySwapchainKHR(ctx_.device(), swapchain_, nullptr);
+        Streamline::calls().destroySwapchain(ctx_.device(), swapchain_, nullptr);
         swapchain_ = VK_NULL_HANDLE;
     }
 }

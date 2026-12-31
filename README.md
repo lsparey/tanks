@@ -273,25 +273,34 @@ AMD FSR row on the Graphics page takes the place of RENDER RESOLUTION and ANTI-A
 times it. `--fsr-try jitter-x`, `jitter-y`, `motion-x` and `motion-y` each turn one thing round, for
 finding out why a picture shakes or smears.
 
-### With NVIDIA DLSS
+### NVIDIA DLSS
 
 DLSS draws fewer pixels and makes a full-size picture of them, on GeForce RTX cards. It is NVIDIA's
-and not open source, so none of it is in this repository and an ordinary build is without it. To
-build with it, get [their SDK](https://github.com/NVIDIA/DLSS), read its `LICENSE.txt` (using it
-accepts that), and add `-DTANKS_DLSS_SDK=<its folder>` when configuring. On a card that can use it,
-at 1920x1080 or more, the Graphics page then has an NVIDIA DLSS row, which takes the place of
-RENDER RESOLUTION and ANTI-ALIASING while it is on. Anywhere else the game is as it would be without.
+and not open source, so none of it is in this repository or in any build. On Windows with such a
+card, at 1920x1080 or more, the Graphics page has an NVIDIA DLSS row. Choosing it shows NVIDIA's
+licence, and accepting that has the game download their files (32 MB, from
+[their release on GitHub](https://github.com/NVIDIA-RTX/Streamline/releases)). From the next game on,
+the row chooses a mode, in place of RENDER RESOLUTION and ANTI-ALIASING. Anywhere else, and until
+then, the game is as it would be without.
 `--dlss off|auto|quality|balanced|performance|ultra-performance|dlaa` sets it for one run, and
 `--measure` times it.
 
-**Before a build with DLSS is released to anyone**, NVIDIA must have approved in writing how the
-splash screen, credits and any web page name them (send samples two weeks ahead), and the build must
-use their release library, not `TANKS_DLSS_DEBUG`. The `DLSS test build` workflow is only for trying it:
-started by hand, it puts a zip in a draft release that only people with write access can see.
+The files go in `%LOCALAPPDATA%\Tanks\nvidia-dlss`; removing the game removes them, and so does
+deleting that folder. `DlssFiles.cpp` names each by its size and SHA-256, and they are looked at again
+each time the game starts. **Never add them to a build or a release**: they would then be ours to pass
+on, which needs NVIDIA's approval in writing. The name is only used for the setting.
 
-`Dlss.cpp` holds everything that touches their SDK. If the picture shakes, smears or swims, the
-usual cause is a direction or sign: `--dlss-try jitter-x`, `jitter-y`, `motion-x`, `motion-y`,
-`fixed-exposure` and `plain-textures` each turn one thing round, and can be repeated.
+`Streamline.cpp` loads the files and `Dlss.cpp` uses them, through the headers in
+`third_party/streamline`. `sl.log`, beside the settings, is what NVIDIA's library has to say. If the
+game ends while DLSS is starting, it stays off until the player asks for it again. If the picture
+shakes, smears or swims, the usual cause is a direction or sign: `--dlss-try jitter-x`, `jitter-y`,
+`motion-x`, `motion-y` and `plain-textures` each turn one thing round, and can be repeated.
+
+Without such a card, a stand-in runs all of the game's side of it on Linux, with Vulkan's checks:
+
+```bash
+TANKS_STREAMLINE=build/libstreamline_stand_in.so ./build/tanks --fullscreen --dlss quality
+```
 
 ## Run
 
@@ -816,5 +825,4 @@ readback, so it does not depend on desktop screenshot support.
 ## License
 
 This project is licensed under the [MIT License](LICENSE.md). The libraries built into it have their
-own licences, which go with every packaged copy. `licenses/dlss-third-party.txt` is only for builds
-with DLSS. `assets/screens/splash.jpg` is a picture of the game.
+own licences, which go with every packaged copy. `assets/screens/splash.jpg` is a picture of the game.

@@ -42,8 +42,7 @@ void drawSplash(HudGeometry& hud, glm::vec2 viewportPixels, const About& about, 
     for (char& letter : version) letter = char(std::toupper(static_cast<unsigned char>(letter)));
     c.text(std::string(kCopyright) + "   " + kTerms, kLeft, foot + 16, small, white);
     c.right(version, c.size.x - kLeft, foot + 16, small, grey);
-    if (about.dlss) c.text(std::string(kDlss) + "   " + kDlssMarks, kLeft, foot + 42, small, grey);
-    else c.text(kSource, kLeft, foot + 42, small, grey);
+    c.text(kSource, kLeft, foot + 42, small, grey);
     if (hidden > 0) hud.addQuad({0, 0}, {1, 1}, glm::vec3(0), hidden);
 }
 }

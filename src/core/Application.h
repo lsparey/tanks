@@ -36,6 +36,7 @@
 #include "../render/Swapchain.h"
 #include "../render/ParticlePass.h"
 #include "../render/Backdrop.h"
+#include "../io/DlssFiles.h"
 #include "../render/Dlss.h"
 #include "../render/Fsr.h"
 #include "../render/TaaBlendPass.h"
@@ -766,6 +767,8 @@ private:
     std::unique_ptr<ParticlePass> particlePass_;
     std::unique_ptr<TaaBlendPass> taaBlendPass_;
     std::unique_ptr<Dlss> dlss_;
+    std::unique_ptr<DlssFiles::Download> dlssDownload_;  // once the player has asked about it
+    void updateDlssOffer();
     std::unique_ptr<Fsr> fsr_;
     std::unique_ptr<Backdrop> backdrop_;  // until the game itself is drawn
     int dlssMode_ = Dlss::Off, fsrMode_ = Fsr::Off;  // what was chosen; running() is whether it is in use
