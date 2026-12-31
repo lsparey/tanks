@@ -127,3 +127,9 @@ An old dry stone wall on each map with room for it, foxgloves, cow parsley and b
 NVIDIA DLSS, for players with an RTX card who choose to download it. The picture is without it: a river valley on an advanced map.
 
 ![v0.1.8](history/v0.1.8.jpg)
+
+## v0.1.9: 31 December
+
+A main menu, weather that changes from map to map, and a controller that shakes when you fire or are hit. The picture is an evening it picked by itself.
+
+![v0.1.9](history/v0.1.9.jpg)
