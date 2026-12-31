@@ -115,3 +115,9 @@ Rivers and side valleys on the advanced maps, an opening screen, a Sound page an
 And rain.
 
 ![v0.1.6-rain](history/v0.1.6-rain.jpg)
+
+## v0.1.7: 31 December
+
+An old dry stone wall on each map with room for it, foxgloves, cow parsley and brambles, and tracks that slip.
+
+![v0.1.7](history/v0.1.7.jpg)
