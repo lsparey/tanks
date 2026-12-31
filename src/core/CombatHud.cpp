@@ -232,10 +232,12 @@ void actionBar(HudCanvas& c, const State& s) {
             const glm::vec3 color=held ? accent : dim;
             if (s.device==InputDevice::Keyboard) c.text(std::to_string(slot+1),x+5,y+5,small,color);
             else {
-                // The way to press on the D-pad: left, up, right, down.
+                // The way to press on the D-pad: left, up, right, down. With a shaft, as a
+                // bare triangle this small seems to point three ways at once.
                 constexpr glm::vec2 kWays[]={{-1,0},{0,-1},{1,0},{0,1}};
-                const glm::vec2 way=kWays[std::min(slot,3)], side(-way.y,way.x), at(x+9,y+9);
-                c.hud.addTriangle(c.ndc(at+way*5.f),c.ndc(at-way*3.f-side*5.f),c.ndc(at-way*3.f+side*5.f),color);
+                const glm::vec2 way=kWays[std::min(slot,3)], side(-way.y,way.x), at(x+10.5f,y+10.5f), neck=at+way*.5f;
+                c.line(at-way*7.f,neck+way*.5f,3,color);
+                c.hud.addTriangle(c.ndc(at+way*7.f),c.ndc(neck-side*5.5f),c.ndc(neck+side*5.5f),color);
             }
             ++slot;
         }
