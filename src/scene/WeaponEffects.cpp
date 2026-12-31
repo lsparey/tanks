@@ -250,6 +250,23 @@ void trackDust(Particles& particles, glm::vec3 position, glm::vec3 velocity, con
     add(particles, p, glm::mix(.8f, 1.9f, dust), rng);
 }
 
+void slipClods(Particles& particles, glm::vec3 position, glm::vec3 velocity, const Ground& ground, std::mt19937& rng) {
+    for (int i = 0; i < 3; ++i) {
+        Particle p;
+        p.position = position + around(rng, .02f, .18f);
+        p.velocity = velocity * between(rng, .5f, 1.15f) + around(rng, between(rng, .1f, .5f), .5f);
+        p.colour = glm::mix(glm::vec3(.16f, .11f, .065f), ground.colour, .35f) * between(rng, .75f, 1.1f) * (1 - .3f * ground.damp);
+        p.startSize = between(rng, .035f, .07f);
+        p.endSize = p.startSize * 1.3f;
+        p.density = .95f;
+        p.appear = .01f;
+        p.drag = .5f;
+        p.gravity = 9.8f;
+        p.rise = 0;
+        add(particles, p, between(rng, .45f, .75f), rng);
+    }
+}
+
 void shellTrail(Particles& particles, glm::vec3 position, glm::vec3 direction, std::mt19937& rng) {
     Particle p;
     p.position = position;

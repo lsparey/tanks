@@ -49,7 +49,8 @@ struct Rig {
     static constexpr float kTravel = .09f; // either way
     Phases phases;
     bool enabled() const { return !batches.empty(); }
-    void advance(double longitudinalTravel, double yawTravel);
+    // slip: how much further each track runs than the ground it covers.
+    void advance(double longitudinalTravel, double yawTravel, std::array<double,2> slip = {});
     // The track as it runs under the wheels where they are, taking up slack along the top.
     Path shaped(unsigned side, const Phases& at) const;
     std::vector<std::vector<glm::mat4>> transforms(const glm::mat4& hull) const { return transforms(hull, phases); }

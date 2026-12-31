@@ -1,4 +1,5 @@
 #include "scene/RunningGear.h"
+#include "scene/TrackSlip.h"
 #include <algorithm>
 #include <cmath>
 #include <map>
@@ -172,6 +173,24 @@ int main() {
         least=std::min(least,moved); most=std::max(most,moved);
     }
     require(least<1e-4f && std::abs(most-.04f)<1e-3f,"Last frame's gear gives each shoe its real motion");
+    {
+        // A slipping track runs on while its tank stands still, and the other does not.
+        auto held=rig,rolled=rig;
+        held.advance(0,0,{.3,0});
+        rolled.advance(.3,0);
+        require(std::abs(held.phases.belt[0]-rolled.phases.belt[0])<1e-9 && held.phases.belt[1]==rig.phases.belt[1],"Slip turns one track only");
+        using namespace TrackSlip;
+        for (float demand : {-1.f,-.4f,.4f,1.f})
+            for (float going : {0.f,2.f,7.f})
+                require(speed({demand,going,7.5f,.3f*(demand<0 ? -1.f : 1.f),false,0})==0,"Good grip never slips, even pulling away uphill");
+        require(speed({1,0,7.5f,.62f,false,0})>3 && speed({-1,0,4.5f,-.62f,false,0})<-3,"Too steep to climb, forwards or backwards");
+        require(speed({1,0,7.5f,-.62f,false,0})==0,"Not downhill");
+        require(speed({1,0,7.5f,0,true,0})>3 && speed({0,0,7.5f,0,true,0})==0,"Pushing on a tree, but not leaning on it");
+        require(speed({1,7.5f,7.5f,0,false,1})==0 && speed({1,1,7.5f,0,false,1})>.5f,"A little in deep water, until it is up to speed");
+        float now=0;
+        for (int i=0;i<120;++i) now=follow(now,2,1/120.f);
+        require(now>1.9f && now<=2,"It takes hold within a second");
+    }
     for (int i=0;i<1000;++i) rig.advance(10000,-123);
     for (unsigned s=0;s<2;++s) {
         require(rig.phases.belt[s]>=0 && rig.phases.belt[s]<rig.paths[s].perimeter,"Long-run bounded belt phase");

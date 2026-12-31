@@ -3664,7 +3664,7 @@ void Application::updateTrackMarks(float deltaTime) {
     // Both tanks leave tracks, so either can be followed.
     for (size_t trailIndex = 0; trailIndex < trackTrails_.size(); ++trailIndex) {
         if (trailIndex >= 2 && !hasOpponent_) break;
-        const Tank& tank = tankOf(trailIndex < 2 ? CombatantId::Player : CombatantId::Opponent);
+        Tank& tank = trailIndex < 2 ? *tank_ : *opponentTank_;
         const size_t trackIndex = trailIndex % 2;
         // Dust hangs in the air, and from above would give it away.
         const bool unseen = trailIndex / 2 == static_cast<size_t>(other()) && !seesOther();
@@ -3676,6 +3676,31 @@ void Application::updateTrackMarks(float deltaTime) {
             trail.previousPosition = current;
             trail.initialized = true;
             continue;
+        }
+
+        // A track that slips digs in and throws out what it digs, even while the tank stands still.
+        const float slipped = tank.takeSlip(left);
+        if (slipped != 0.0f) {
+            const float contact = left ? tank.leftTrackContactAmount() : tank.rightTrackContactAmount();
+            const WeaponEffects::Ground ground = groundAt(current);
+            const auto level = waterLevelAt(current.x, current.z);
+            dirt_[trailIndex / 2].drive({ground.damp, ground.dust, level ? std::max(0.0f, *level - current.y) : 0.0f},
+                                        std::abs(slipped) * contact, 1.0f);
+            trail.slipSinceSpray += std::abs(slipped) * contact;
+            constexpr float kSpraySpacing = 0.22f;
+            while (trail.slipSinceSpray > kSpraySpacing) {
+                trail.slipSinceSpray -= kSpraySpacing;
+                if (unseen) continue;
+                const glm::vec3 back = tank.forward() * (slipped > 0.0f ? -1.0f : 1.0f);
+                glm::vec3 from = current + back * (tank.hullLength() * 0.40f);
+                from.y = terrain_->heightAt(from.x, from.z) + 0.06f;
+                if (const auto over = waterLevelAt(from.x, from.z); over && *over > from.y) {
+                    WeaponEffects::wadeSpray(particles_, {from.x, *over, from.z}, back * 1.2f, 0.6f, effectsRng_);
+                    continue;
+                }
+                WeaponEffects::slipClods(particles_, from, back * 2.2f + glm::vec3(0.0f, 2.0f, 0.0f), groundAt(from), effectsRng_);
+                WeaponEffects::trackDust(particles_, from, back * 0.9f + glm::vec3(0.0f, 0.5f, 0.0f), groundAt(from), 1.0f, effectsRng_);
+            }
         }
 
         glm::vec3 segment = current - trail.previousPosition;

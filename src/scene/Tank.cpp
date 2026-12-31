@@ -1,4 +1,6 @@
 #include "Tank.h"
+
+#include "TrackSlip.h"
 #include <limits>
 
 #include <algorithm>
@@ -474,6 +476,7 @@ void Tank::simulateMovement(
     float collisionExtentZ = std::abs(capsule.axis.y) * capsule.halfSegmentLength + capsule.radius;
     float clampExtentX = boundaryHalfExtent - collisionExtentX;
     float clampExtentZ = boundaryHalfExtent - collisionExtentZ;
+    const glm::vec2 unclamped(position_.x, position_.z);
     if (position_.x < -clampExtentX) {
         position_.x = -clampExtentX;
         if (velocity_.x < 0.0f) velocity_.x = 0.0f;
@@ -488,6 +491,8 @@ void Tank::simulateMovement(
         position_.z = clampExtentZ;
         if (velocity_.y > 0.0f) velocity_.y = 0.0f;
     }
+
+    const bool held = collision.collided || unclamped != glm::vec2(position_.x, position_.z);
 
     groundNormal = terrain.normalAt(position_.x, position_.z);
     if (groundNormal.y < kMinimumClimbNormalY) {
@@ -510,8 +515,19 @@ void Tank::simulateMovement(
     glm::vec2 acceleration = (velocity_ - velocityBeforeStep) / deltaTime;
     glm::vec2 currentForward(std::sin(yaw_), std::cos(yaw_));
     glm::vec2 currentRight(currentForward.y, -currentForward.x);
-    runningGear_.advance(glm::dot(velocity_,currentForward)*deltaTime,
-                         angularVelocity_*deltaTime);
+    // Yaw grows clockwise from above, so the turn that adds to it runs the left track faster.
+    const float along = glm::dot(velocity_, currentForward);
+    for (size_t side = 0; side < 2; ++side) {
+        const float demand = glm::clamp(side == 0 ? driveDemand + turnDemand : driveDemand - turnDemand, -1.0f, 1.0f);
+        // Pushing on something it cannot move, rather than sliding by it.
+        const bool blocked = held && std::abs(driveDemand) > 0.2f && std::abs(along) < 0.8f;
+        slipSpeed_[side] = TrackSlip::follow(slipSpeed_[side], TrackSlip::speed({demand, along, demand < 0.0f ? kReverseTopSpeed : kForwardTopSpeed,
+                                                                                 forward_.y, blocked, wade}), deltaTime);
+        if (std::abs(slipSpeed_[side]) < 0.01f) slipSpeed_[side] = 0.0f;
+        slipTravel_[side] += slipSpeed_[side] * deltaTime;
+    }
+    runningGear_.advance(along*deltaTime, angularVelocity_*deltaTime,
+                         {slipSpeed_[0]*deltaTime, slipSpeed_[1]*deltaTime});
     float longitudinalAcceleration = glm::dot(acceleration, currentForward);
     float feedbackBlend = 1.0f - std::exp(-kGroundFeedbackResponse * deltaTime);
     longitudinalAcceleration_ =
@@ -530,6 +546,7 @@ void Tank::placeAt(glm::vec3 position, glm::vec2 forward, const Terrain& terrain
     yaw_ = std::atan2(forward.x, forward.y);
     velocity_ = glm::vec2(0); angularVelocity_ = 0; movementAccumulator_ = 0;
     longitudinalAcceleration_ = 0; lateralSlipSpeed_ = 0;
+    slipSpeed_ = slipTravel_ = {};
     suspensionInitialized_ = false;
     suspensionHeightVelocity_ = suspensionPitchVelocity_ = suspensionRollVelocity_ = 0;
     updateGroundPose(terrain);

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <utility>
+#include <array>
 #include <cmath>
 #include <memory>
 #include <string>
@@ -160,6 +162,8 @@ public:
     float rightTrackGroundSpeed() const;
     float leftTrackContactAmount() const { return leftTrackContactAmount_; }
     float rightTrackContactAmount() const { return rightTrackContactAmount_; }
+    // How far each track has slipped since this was last asked, backwards below zero.
+    float takeSlip(bool left) { return std::exchange(slipTravel_[left ? 0 : 1], 0.0f); }
     float trackWidth() const { return hullWidth_ * 0.18f; }
     float longitudinalAcceleration() const { return longitudinalAcceleration_; }
     float lateralSlipSpeed() const { return lateralSlipSpeed_; }
@@ -273,6 +277,7 @@ private:
     float movementAccumulator_ = 0.0f;
     float longitudinalAcceleration_ = 0.0f;
     float lateralSlipSpeed_ = 0.0f;
+    std::array<float, 2> slipSpeed_{}, slipTravel_{};  // left, right; see TrackSlip
 
     float turretYaw_ = 0.0f;  // radians, relative to the hull, about local +Y
     float gunElevation_ = 0.0f;  // radians; positive raises the muzzle

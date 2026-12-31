@@ -690,6 +690,7 @@ private:
         glm::vec3 previousPosition{0.0f};
         float distanceSinceMark = 0.0f;
         float distanceSinceDust = 0.0f;
+        float slipSinceSpray = 0.0f;
         bool initialized = false;
     };
     std::array<TrackTrailState, 4> trackTrails_;  // each tank's left and right

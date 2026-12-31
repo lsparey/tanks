@@ -26,7 +26,8 @@ runtime/build libraries.
   original geometry.
 - Multipart tank model with independent turret and barrel transforms.
 - Editable Challenger-2-inspired mesh with sloped armour, road wheels, hubs,
-  track belts and tread shoes.
+  track belts and tread shoes. The tracks slip and throw up soil on slopes too steep
+  to climb or against something solid.
 - Distinct armour, track, and barrel finishes with subtle edge wear, lower-hull
   dust, and muzzle soot attached to the model through movement and aiming.
 - Projectiles, destructible crates, impacts, debris, smoke, shell trails, and

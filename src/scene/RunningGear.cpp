@@ -170,10 +170,10 @@ Rig extract(const ModelLoader::Result& model) {
     return rig;
 }
 
-void Rig::advance(double longitudinalTravel,double yawTravel) {
+void Rig::advance(double longitudinalTravel,double yawTravel,std::array<double,2> slip) {
     if (!enabled()) return;
     for (unsigned side=0;side<2;++side) {
-        double travel=signedTravel(longitudinalTravel,yawTravel,trackX[side]);
+        double travel=signedTravel(longitudinalTravel,yawTravel,trackX[side])+slip[side];
         // Forward hull travel sends the contacting bottom run backward.
         phases.belt[side]=wrap(phases.belt[side]-travel,paths[side].perimeter);
         phases.road[side]=wrap(phases.road[side]+travel/batches[1].placements.front().radius,tau);
