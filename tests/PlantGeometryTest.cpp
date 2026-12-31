@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 
@@ -25,7 +26,7 @@ Shape check(const Mesh::Geometry& mesh, const std::string& name, bool purple) {
         require(v.uv.x >= 0 && v.uv.x <= 1 && (v.uv.y == 0 || v.uv.y == 1), name + ": light terms in range");
         // Plants must stay a natural green or brown, and below what white
         // paint reflects: there is no texture to bring them down.
-        require(v.color.r > 0 && v.color.g < 0.35f && v.color.b < (purple ? v.color.r + v.color.g : v.color.g), name + ": natural colour");
+        require(v.color.r > 0 && v.color.g < (purple ? 0.55f : 0.35f) && v.color.b < (purple ? v.color.r + v.color.g : v.color.g), name + ": natural colour");
         require(v.position.y > -0.02f, name + ": rooted at the ground");
         shape.height = std::max(shape.height, v.position.y);
         shape.radius = std::max(shape.radius, std::hypot(v.position.x, v.position.z));
@@ -101,11 +102,14 @@ int main() {
             require(cover > closest * 0.7f && cover < closest * 1.3f, label + ": keeps its cover");
         }
     }
-    // Two variants of each; only thistles have purple flowers.
+    // Two variants of each, some with flowers that are not green.
     static int kind = 0;
-    static const char* const kNames[] = {"nettle", "thistle", "dock", "fern"};
+    struct Limits { const char* name; float height, least; bool flowers; };
+    static const Limits kKinds[] = {{"nettle", 0.75f, 0.4f, false}, {"thistle", 0.75f, 0.4f, true}, {"dock", 0.75f, 0.4f, false},
+                                    {"fern", 0.75f, 0.2f, false}, {"cow parsley", 1.1f, 0.8f, true}, {"foxglove", 1.15f, 0.9f, true},
+                                    {"bramble", 0.7f, 0.35f, true}};
+    static_assert(std::size(kKinds) == PlantGeometry::kWeedVariants / 2);
     for (kind = 0; kind < PlantGeometry::kWeedVariants / 2; ++kind)
-        family([](int variant, int lod) { return PlantGeometry::weed(kind * 2 + variant, lod); }, 2, kNames[kind],
-               {1600, 800, 450}, 0.65f, 0.75f, kind == static_cast<int>(PlantGeometry::Weed::Thistle),
-               kind == static_cast<int>(PlantGeometry::Weed::Fern) ? 0.2f : 0.4f);
+        family([](int variant, int lod) { return PlantGeometry::weed(kind * 2 + variant, lod); }, 2, kKinds[kind].name,
+               {1800, 900, 450}, 0.80f, kKinds[kind].height, kKinds[kind].flowers, kKinds[kind].least);
 }

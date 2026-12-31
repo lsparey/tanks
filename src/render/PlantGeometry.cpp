@@ -579,6 +579,168 @@ void fern(Builder& b, std::mt19937& rng, int lod) {
         }
     }
 }
+// A loose, domed cluster of tiny separate flowers, for close up.
+void cluster(Builder& b, std::mt19937& rng, glm::vec3 centre, glm::vec3 up, float radius, int flowers, float size, glm::vec3 color) {
+    const glm::vec3 x = perpendicular(up), z = glm::cross(up, x);
+    for (int i = 0; i < flowers; ++i) {
+        const float out = std::sqrt((i + 0.5f) / flowers), angle = i * 2.39996f + between(rng, -0.4f, 0.4f), turn = between(rng, 0.0f, 6.28f);
+        const glm::vec3 way = x * std::cos(angle) + z * std::sin(angle);
+        const glm::vec3 at = centre + way * radius * out + up * radius * (0.30f * (1.0f - out * out) + between(rng, -0.08f, 0.08f));
+        const glm::vec3 face = glm::normalize(up + way * out * 0.7f), u = perpendicular(face), v = glm::cross(face, u), shade = color * between(rng, 0.78f, 1.08f);
+        uint32_t corner[3];
+        for (int k = 0; k < 3; ++k) {
+            const float a = turn + k * 2.0944f;
+            corner[k] = b.add(at + (u * std::cos(a) + v * std::sin(a)) * size, face, shade, 0.95f, 1.0f);
+        }
+        b.sheet(corner[0], corner[1], corner[2]);
+    }
+}
+
+// A flat, ragged disc of tiny flowers, seen from above and below.
+void floret(Builder& b, glm::vec3 centre, glm::vec3 up, float radius, int points, float turn, glm::vec3 color) {
+    const glm::vec3 x = perpendicular(up), z = glm::cross(up, x);
+    const uint32_t middle = b.add(centre + up * radius * 0.25f, up, color, 1.0f, 1.0f);
+    const uint32_t first = static_cast<uint32_t>(b.mesh.vertices.size());
+    for (int i = 0; i < points; ++i) {
+        const float angle = turn + 2.0f * kPi * i / points, r = radius * (i % 2 ? 0.62f : 1.12f);
+        const glm::vec3 way = x * std::cos(angle) + z * std::sin(angle);
+        b.add(centre + way * r, up + way * 0.4f, color * (i % 2 ? 0.80f : 0.95f), 0.95f, 1.0f);
+    }
+    for (int i = 0; i < points; ++i) b.sheet(middle, first + (i + 1) % points, first + i);
+}
+
+void cowParsley(Builder& b, std::mt19937& rng, int lod) {
+    const glm::vec3 green(0.070f, 0.128f, 0.028f), white(0.46f, 0.47f, 0.40f);
+    // Ferny leaves round the foot.
+    constexpr int kLeaves = 7, kLeaflets = 6;
+    for (int i = 0; i < kLeaves; ++i) {
+        const glm::vec3 out = around(i * 2.39996f + between(rng, -0.3f, 0.3f)), side = glm::normalize(glm::cross(out, kUp));
+        const float length = between(rng, 0.24f, 0.34f), rise = between(rng, 0.55f, 1.05f), shade = between(rng, 0.85f, 1.2f);
+        auto at = [&](float t) { return length * (out * (t * std::cos(rise)) + kUp * (t * std::sin(rise) - 0.40f * t * t)); };
+        for (int j = 0; j < kLeaflets; ++j) {
+            const float t = 0.35f + 0.60f * j / (kLeaflets - 1);
+            if ((i + j) % kWeedKeep[lod] != 0) continue;
+            for (float s : {-1.0f, 1.0f})
+                leaf(b, at(t), side * s + out * 0.7f + kUp * 0.1f, kUp, kUp * 0.4f, length * (0.46f - 0.30f * t), length * 0.14f * kWeedWiden[lod],
+                     green * shade, 0.35f + 0.4f * t);
+        }
+    }
+    // Branching stems, each branch ending in a flat head of small white clusters.
+    constexpr int kStems = 3;
+    for (int i = 0; i < kStems; ++i) {
+        const float tall = (i == 0 ? 0.92f : between(rng, 0.66f, 0.84f)), angle = i * 2.39996f + between(rng, 0.0f, 1.0f);
+        const glm::vec3 base = around(angle) * 0.03f, top = around(angle) * between(rng, 0.05f, 0.16f) + kUp * tall;
+        rod<2>(b, base, top, {{{0.0f, 0.0075f}, {1.0f, 0.0032f}}}, lod == 0 ? 4 : 3, green * 1.25f, 0.3f, 0.95f);
+        for (int k = 0; k < 3; ++k) {
+            glm::vec3 head = top;
+            const float turn = angle + k * 2.4f, size = (k == 0 ? 0.105f : 0.080f) * between(rng, 0.9f, 1.12f);
+            if (k > 0) {
+                const glm::vec3 fork = glm::mix(base, top, 0.50f + 0.14f * k);
+                head = fork + around(turn) * between(rng, 0.11f, 0.17f) + kUp * (tall - fork.y) * between(rng, 0.70f, 0.95f);
+                rod<2>(b, fork, head, {{{0.0f, 0.0040f}, {1.0f, 0.0025f}}}, 3, green * 1.25f, 0.6f, 0.95f);
+            }
+            const int rays = lod == 0 ? 8 : lod == 1 ? 6 : 3;
+            for (int r = 0; r < rays; ++r) {
+                const float out = r == 0 ? 0.0f : size * (r % 2 ? 0.95f : 0.62f), a = turn + r * 2.39996f;
+                const glm::vec3 end = head + around(a) * out + kUp * (0.030f - 0.22f * out);
+                if (lod == 0 && r) {
+                    const glm::vec3 across = glm::normalize(glm::cross(around(a), kUp)) * 0.0012f;
+                    b.sheet(b.add(head - kUp * 0.018f, kUp, green, 0.8f, 1.0f), b.add(end - across, kUp, green * 1.2f, 0.9f, 1.0f),
+                            b.add(end + across, kUp, green * 1.2f, 0.9f, 1.0f));
+                }
+                const glm::vec3 up = glm::normalize(kUp + around(a) * out * 3.0f), tint = white * between(rng, 0.88f, 1.06f);
+                if (lod == 2) floret(b, end, up, size * 0.55f, 5, a, tint * 0.85f);
+                else cluster(b, rng, end, up, size * (lod == 0 ? 0.32f : 0.40f), lod == 0 ? 8 : 6, size * (lod == 0 ? 0.112f : 0.17f), tint);
+            }
+        }
+    }
+}
+
+void foxglove(Builder& b, std::mt19937& rng, int lod) {
+    const glm::vec3 green(0.066f, 0.118f, 0.034f), purple(0.300f, 0.066f, 0.185f), pale(0.340f, 0.170f, 0.250f);
+    for (int i = 0; i < 9; ++i) {
+        const float length = between(rng, 0.20f, 0.29f), rise = between(rng, 0.35f, 0.85f), droop = between(rng, 0.35f, 0.6f);
+        if (lod == 2 && i % 2) continue;
+        archingLeaf(b, around(i * 2.39996f) * 0.015f, around(i * 2.39996f), rise, length, length * 0.36f * (lod == 2 ? 1.6f : 1.0f), droop,
+                    lod == 0 ? 3 : 2, green * between(rng, 0.88f, 1.15f), 0.75f);
+    }
+    for (int i = 0; i < 2; ++i) {
+        const float tall = i ? between(rng, 0.62f, 0.76f) : between(rng, 0.96f, 1.04f), facing = between(rng, 0.0f, 6.28f);
+        const glm::vec3 base = around(i * 2.6f) * 0.03f * float(i), top = base + around(facing) * 0.035f + kUp * tall;
+        rod<2>(b, base, top, {{{0.0f, 0.0085f}, {1.0f, 0.0025f}}}, lod == 0 ? 5 : 3, green * 1.25f, 0.4f, 1.0f);
+        // Bells hang mostly to one side, largest low down, with green buds at the tip.
+        constexpr int kBells = 22;
+        for (int j = 0; j < kBells; ++j) {
+            const float up = glm::mix(0.40f, 0.985f, (j + 0.5f) / kBells), grown = 1.0f - (up - 0.40f) / 0.60f;
+            const float angle = facing + 1.25f * std::sin(j * 2.39996f) + between(rng, -0.2f, 0.2f), shade = between(rng, 0.85f, 1.15f);
+            const glm::vec3 out = around(angle), from = glm::mix(base, top, up);
+            if (grown < 0.16f) {
+                if (j % kWeedKeep[lod] == 0) leaf(b, from, out + kUp * 0.8f, kUp, out, 0.022f, 0.014f * kWeedWiden[lod], green * 1.5f, 1.0f);
+                continue;
+            }
+            if (lod == 2 && j % 2) continue;
+            const float length = 0.064f * (0.45f + 0.55f * grown), wide = length * 0.30f * (lod == 2 ? 1.5f : 1.0f);
+            const glm::vec3 way = glm::normalize(out - kUp * (0.25f + 0.65f * grown)), x = perpendicular(way), z = glm::cross(way, x);
+            const int sides = lod == 0 ? 5 : lod == 1 ? 4 : 3, rings = lod == 0 ? 3 : 2;
+            const uint32_t first = static_cast<uint32_t>(b.mesh.vertices.size());
+            for (int ring = 0; ring < rings; ++ring) {
+                const float t = float(ring) / (rings - 1), r = wide * glm::mix(0.38f, 1.0f, std::pow(t, 0.6f));
+                for (int s = 0; s < sides; ++s) {
+                    const float u = 2.0f * kPi * s / sides;
+                    const glm::vec3 n = x * std::cos(u) + z * std::sin(u);
+                    b.add(from + out * 0.006f + way * length * t + n * r, n + kUp * 0.3f, glm::mix(purple, pale, t * t * 0.6f) * shade,
+                          0.80f + 0.20f * t, 1.0f);
+                }
+            }
+            for (int ring = 0; ring + 1 < rings; ++ring)
+                for (int s = 0; s < sides; ++s) {
+                    const uint32_t a = first + ring * sides + s, c = first + ring * sides + (s + 1) % sides;
+                    b.sheet(a, c, a + sides);
+                    b.sheet(c, c + sides, a + sides);
+                }
+        }
+    }
+}
+
+void bramble(Builder& b, std::mt19937& rng, int lod) {
+    const glm::vec3 green(0.046f, 0.096f, 0.020f), stem(0.105f, 0.052f, 0.034f), pink(0.44f, 0.36f, 0.38f);
+    core(b, {0.0f, 0.05f, 0.0f}, {0.24f, 0.13f, 0.24f}, green * 0.8f);
+    // Long canes that arch over and root where they land, leaves in threes along them.
+    constexpr int kCanes = 13, kJoints = 7;
+    for (int i = 0; i < kCanes; ++i) {
+        const glm::vec3 out = around(i * 2.39996f + between(rng, -0.25f, 0.25f)), side = glm::normalize(glm::cross(out, kUp));
+        const float reach = between(rng, 0.42f, 0.62f), high = between(rng, 0.34f, 0.54f) * (i % 3 ? 1.0f : 0.72f), start = between(rng, 0.0f, 0.12f);
+        auto at = [&](float t) { return out * (start + (reach - start) * t) + kUp * (high * 4.0f * t * (1.0f - t) * (1.0f - 0.25f * t) + 0.02f); };
+        const int parts = lod == 0 ? 5 : lod == 1 ? 3 : 2;
+        uint32_t last[2] = {};
+        for (int s = 0; s <= parts; ++s) {
+            const float t = float(s) / parts;
+            const uint32_t now[2] = {b.add(at(t) - side * 0.0045f, kUp, stem, 0.5f, 1.0f), b.add(at(t) + side * 0.0045f, kUp, stem, 0.5f, 1.0f)};
+            if (s > 0) {
+                b.sheet(last[0], last[1], now[0]);
+                b.sheet(last[1], now[1], now[0]);
+            }
+            std::copy(now, now + 2, last);
+        }
+        for (int j = 0; j < kJoints; ++j) {
+            const float t = 0.10f + 0.86f * j / (kJoints - 1), size = between(rng, 0.085f, 0.120f), shade = between(rng, 0.80f, 1.30f);
+            const float lift = between(rng, 0.2f, 0.9f), s = (i + j) % 2 ? 1.0f : -1.0f;
+            // A few leaves already turning red.
+            const glm::vec3 color = glm::mix(green, glm::vec3(0.150f, 0.045f, 0.022f), between(rng, 0.0f, 1.0f) < 0.05f ? 0.6f : 0.0f) * shade;
+            const bool flower = between(rng, 0.0f, 1.0f) < 0.20f;
+            if ((i + j) % kWeedKeep[lod] == 0) {
+                const glm::vec3 way = glm::normalize(side * s + out * 0.4f + kUp * lift * 0.5f), across = glm::normalize(glm::cross(way, kUp));
+                const glm::vec3 from = at(t) + way * size * 0.25f;
+                const float open = 0.45f + 0.55f * glm::clamp(from.y / 0.45f, 0.0f, 1.0f);
+                for (int k = -1; k <= 1; ++k)
+                    leaf(b, from, way * (k ? 0.45f : 1.0f) + across * float(k) + kUp * 0.1f, kUp + way * 0.25f, kUp * 0.4f + out * 0.2f,
+                         size * (k ? 0.85f : 1.0f) * (lod == 2 ? 1.25f : 1.0f), size * 0.62f * (lod == 0 ? 1.0f : lod == 1 ? 1.5f : 1.9f), color, open);
+            }
+            if (flower && (lod == 0 || (lod == 1 && j % 2)) && t > 0.2f && t < 0.8f)
+                floret(b, at(t) + kUp * 0.045f, glm::normalize(kUp + out * 0.3f), 0.021f, lod == 0 ? 10 : 6, t * 9.0f, pink);
+        }
+    }
+}
 }  // namespace
 
 Mesh::Geometry PlantGeometry::weed(int variant, int lod) {
@@ -589,6 +751,9 @@ Mesh::Geometry PlantGeometry::weed(int variant, int lod) {
         case Weed::Thistle: thistle(b, rng, lod); break;
         case Weed::Dock: dock(b, rng, lod); break;
         case Weed::Fern: fern(b, rng, lod); break;
+        case Weed::CowParsley: cowParsley(b, rng, lod); break;
+        case Weed::Foxglove: foxglove(b, rng, lod); break;
+        case Weed::Bramble: bramble(b, rng, lod); break;
     }
     // Drooping tips rest on the ground.
     for (Vertex& v : b.mesh.vertices) v.position.y = std::max(v.position.y, 0.0f);

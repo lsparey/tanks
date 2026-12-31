@@ -32,8 +32,9 @@ constexpr int kLilyVariants = 5;
 constexpr float kLilyRadius = 0.62f;
 Mesh::Geometry lilies(int variant, int lod);
 // Taller weeds, two variants of each kind: a clump of nettles, a thistle in
-// flower, a dock gone to seed, and a fern for under the trees.
-enum class Weed { Nettle, Thistle, Dock, Fern };
-constexpr int kWeedVariants = 8;
+// flower, a dock gone to seed, a fern for under the trees, cow parsley,
+// a foxglove, and a mound of brambles.
+enum class Weed { Nettle, Thistle, Dock, Fern, CowParsley, Foxglove, Bramble };
+constexpr int kWeedVariants = 14;
 Mesh::Geometry weed(int variant, int lod);
 }  // namespace PlantGeometry

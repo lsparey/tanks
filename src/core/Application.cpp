@@ -3408,6 +3408,9 @@ void Application::spawnWeeds() {
                 (hasOpponent_ && near(p, {opponentSpawnXZ_.x, 0.0f, opponentSpawnXZ_.y}, 4.0f))) continue;
             if (isUnderwater(p.x, p.y) || terrainGravelAmount(*terrain_, p.x, p.y) > 0.35f || !allowsScenery(p, 0.0f) ||
                 terrain_->normalAt(p.x, p.y).y < 0.84f) continue;
+            // The tall flowers want light, and room above them.
+            if ((kind == PlantGeometry::Weed::CowParsley && treeWithin(p, 2.4f)) ||
+                (kind == PlantGeometry::Weed::Foxglove && treeWithin(p, 2.0f))) continue;
             auto blocked = [&](const auto& things, float distance) {
                 return std::any_of(things.begin(), things.end(), [&](const auto& t) { return near(p, t.position, distance * t.scale); });
             };
@@ -3433,9 +3436,29 @@ void Application::spawnWeeds() {
         if (unit(rng) < 0.42f + damp) plant(Weed::Dock, centre, 1 + int(range(0.0f, 4.0f)), 1.3f);
         else plant(Weed::Thistle, centre, 2 + int(range(0.0f, 5.0f)), 1.6f);
     }
+    // Cow parsley in drifts along the hedge and the edge of the trees, foxgloves in
+    // small stands at the edge of their shade and among rocks, and brambles against
+    // all three.
+    for (const auto& hedge : hedges_) {
+        const glm::vec2 at(hedge.position.x, hedge.position.z);
+        if (unit(rng) < 0.30f) plant(Weed::CowParsley, away(at, 0.9f, 1.3f), 2 + int(range(0.0f, 4.0f)), 0.9f);
+        if (unit(rng) < 0.12f) plant(Weed::Bramble, away(at, 0.8f, 1.1f), 1 + int(range(0.0f, 2.0f)), 0.7f);
+    }
+    for (const auto& tree : trees_) {
+        const glm::vec2 trunk(tree.position.x, tree.position.z);
+        if (unit(rng) < 0.34f) plant(Weed::CowParsley, away(trunk, 2.8f * tree.scale, 4.4f * tree.scale), 4 + int(range(0.0f, 6.0f)), 1.6f);
+        if (unit(rng) < 0.30f) plant(Weed::Foxglove, away(trunk, 2.3f * tree.scale, 3.4f * tree.scale), 2 + int(range(0.0f, 4.0f)), 1.0f);
+        if (unit(rng) < 0.12f) plant(Weed::Bramble, away(trunk, 1.2f, 2.6f), 1 + int(range(0.0f, 3.0f)), 1.0f);
+    }
+    for (const auto& rock : rocks_) {
+        const glm::vec2 at(rock.position.x, rock.position.z);
+        if (unit(rng) < 0.10f) plant(Weed::Foxglove, away(at, 0.7f, 1.3f), 1 + int(range(0.0f, 3.0f)), 0.6f);
+        if (unit(rng) < 0.10f) plant(Weed::Bramble, away(at, 0.7f, 1.2f), 1, 0.4f);
+    }
     std::array<int, PlantGeometry::kWeedVariants / 2> counts{};
     for (const auto& weed : weeds_) ++counts[weed.meshVariant / 2];
-    std::cout << "Weeds: " << counts[0] << " nettles, " << counts[1] << " thistles, " << counts[2] << " docks, " << counts[3] << " ferns\n";
+    std::cout << "Weeds: " << counts[0] << " nettles, " << counts[1] << " thistles, " << counts[2] << " docks, " << counts[3] << " ferns, "
+              << counts[4] << " cow parsley, " << counts[5] << " foxgloves, " << counts[6] << " brambles\n";
 }
 
 void Application::spawnDynamicLight(glm::vec3 position, glm::vec3 color, float radius,
@@ -5187,16 +5210,18 @@ void Application::drawFrame() {
     for (WeedInstance& weed : weeds_) {
         // They shrink into the grass before they go, or they would pop up all
         // over the open ground.
-        constexpr float kWeedFadeDistance = 34.0f, kWeedDrawDistance = 48.0f;
+        // The taller kinds stand above the grass, so they show from further off.
+        const bool tall = weed.meshVariant >= 2 * static_cast<int>(PlantGeometry::Weed::CowParsley);
+        const float fadeDistance = tall ? 55.0f : 34.0f, drawDistance = tall ? 75.0f : 48.0f;
         const float distance = glm::distance(camera_.position(), weed.position);
-        if (distance > kWeedDrawDistance) continue;
-        const glm::vec3 center = weed.position + glm::vec3(0.0f, 0.28f * weed.scale, 0.0f);
-        const float radius = 0.60f * weed.scale;
+        if (distance > drawDistance) continue;
+        const glm::vec3 center = weed.position + glm::vec3(0.0f, (tall ? 0.45f : 0.28f) * weed.scale, 0.0f);
+        const float radius = (tall ? 0.80f : 0.60f) * weed.scale;
         if (!sphereIntersectsFrustum(planes, center, radius)) continue;
         weed.lod = selectLodWithHysteresis(
             weed.lod, projectedRadiusPixels(ubo.view, ubo.proj, viewportHeight, center, radius),
             /*nearThreshold=*/70.0f, /*farThreshold=*/28.0f);
-        const float shown = 1.0f - glm::smoothstep(kWeedFadeDistance, kWeedDrawDistance, distance);
+        const float shown = 1.0f - glm::smoothstep(fadeDistance, drawDistance, distance);
         weedGroups[weed.lod * PlantGeometry::kWeedVariants + weed.meshVariant].push_back(
             glm::scale(weed.worldMatrix(), glm::vec3(shown)));
     }
